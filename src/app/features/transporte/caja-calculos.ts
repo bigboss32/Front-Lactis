@@ -1,0 +1,576 @@
+import { ChartData, ChartOptions } from 'chart.js';
+
+import {
+  ClienteAnalisis,
+  DeudaTurbo,
+  EstadoCajaTurbo,
+  GranularidadCaja,
+  Monto,
+  Pagador,
+  PuntoCajaTurbo,
+  ResumenTransporte,
+  TipoMovimientoTurbo,
+  ViajeAnalisis,
+} from '../../core/models';
+import { CHART_COLORS } from '../../shared/chart';
+import { pesosExactos } from '../../shared/pipes';
+import { CATEGORIAS_GASTO_VEHICULO, ETIQUETAS_CATEGORIA_GASTO } from './transporte-gastos.service';
+
+/**
+ * Las cuentas de la caja y las deudas de la turbo que NO dependen de la pantalla: reglas del
+ * pago, datos de las gráficas, indicadores. Son funciones puras para poder probarlas sin armar
+ * ningún componente, y para que un diálogo y una página nunca apliquen dos reglas distintas a
+ * lo mismo.
+ *
+ * El servidor calcula las cifras grandes; aquí solo se acomodan para mostrarlas. Nada de aquí
+ * inventa plata: lo que no se puede calcular (divisor en cero) se devuelve como `null` y la
+ * pantalla lo pinta "—", nunca NaN ni Infinity.
+ */
+
+// ------------------------------------------------------------------ números
+/** Un monto del servidor (string o number) como número; lo ilegible vale 0. */
+export function aNumero(valor: Monto | null | undefined): number {
+  const numero = Number(valor);
+  return Number.isFinite(numero) ? numero : 0;
+}
+
+/** Plata en centavos enteros: así 0,1 + 0,2 no estorba al comparar un pago con una deuda. */
+export function centavos(valor: number): number {
+  return Math.round(valor * 100);
+}
+
+/** a / b, o null si no se puede (divisor en cero o cifras que no son números). */
+export function dividir(dividendo: number, divisor: number): number | null {
+  if (!Number.isFinite(dividendo) || !Number.isFinite(divisor) || divisor === 0) return null;
+  return dividendo / divisor;
+}
+
+/** 12,3 % — o "—" si no hay cifra. */
+export function textoPorcentaje(valor: number | null): string {
+  if (valor === null || !Number.isFinite(valor)) return '—';
+  return `${valor.toLocaleString('es-CO', { maximumFractionDigits: 1 })} %`;
+}
+
+// ------------------------------------------------------------------- quién pagó
+export const ETIQUETAS_PAGADOR: Record<Pagador, string> = {
+  caja: 'Caja de la turbo',
+  conductor: 'El chofer, de su bolsillo',
+  quesera: 'La quesera',
+};
+
+/** Lo que llegue del servidor como Pagador; lo desconocido se trata como caja (lo de siempre). */
+export function normalizarPagador(valor: string | null | undefined): Pagador {
+  return valor === 'conductor' || valor === 'quesera' ? valor : 'caja';
+}
+
+/** Qué se manda al servidor: el nombre solo cuenta si pagó el chofer. */
+export function cuerpoPagador(
+  pagadoPor: Pagador,
+  nombre: string | null | undefined,
+): { pagado_por: Pagador; pagado_por_nombre: string | null } {
+  if (pagadoPor !== 'conductor') return { pagado_por: pagadoPor, pagado_por_nombre: null };
+  const limpio = (nombre ?? '').split(/\s+/).filter(Boolean).join(' ');
+  return { pagado_por: pagadoPor, pagado_por_nombre: limpio || null };
+}
+
+/**
+ * El chip "Pagó" de las tablas: null cuando pagó la caja (lo normal, no hace falta decirlo).
+ * Para el chofer incluye su nombre: es a quien hay que devolverle.
+ */
+export function etiquetaPagador(
+  pagadoPor: string | null | undefined,
+  nombre: string | null | undefined,
+): string | null {
+  const pagador = normalizarPagador(pagadoPor);
+  if (pagador === 'caja') return null;
+  if (pagador === 'quesera') return 'La quesera';
+  return nombre ? `Chofer: ${nombre}` : 'El chofer';
+}
+
+/**
+ * El chofer a quien más hay que reintegrarle de los gastos de un viaje: el nombre que más plata
+ * puso de su bolsillo (los nombres se juntan sin importar mayúsculas ni espacios de sobra).
+ * Null si el chofer no puso nada.
+ */
+export function choferQuePusoMas(
+  gastos: { valor: Monto; pagado_por?: string | null; pagado_por_nombre?: string | null }[],
+): { nombre: string; total: number } | null {
+  const porChofer = new Map<string, { nombre: string; centavos: number }>();
+  for (const gasto of gastos) {
+    if (normalizarPagador(gasto.pagado_por) !== 'conductor') continue;
+    const nombre = (gasto.pagado_por_nombre ?? '').split(/\s+/).filter(Boolean).join(' ');
+    if (!nombre) continue;
+    const clave = claveDeNombre(nombre);
+    const fila = porChofer.get(clave) ?? { nombre, centavos: 0 };
+    fila.centavos += centavos(aNumero(gasto.valor));
+    porChofer.set(clave, fila);
+  }
+  let mejor: { nombre: string; centavos: number } | null = null;
+  for (const fila of porChofer.values()) {
+    if (mejor === null || fila.centavos > mejor.centavos) mejor = fila;
+  }
+  return mejor ? { nombre: mejor.nombre, total: mejor.centavos / 100 } : null;
+}
+
+/**
+ * ¿Alguna fila la pagó alguien que no es la caja? Las tablas de gastos, mantenimientos y
+ * documentos solo muestran la columna «Pagó» cuando hay algo que decir.
+ */
+export function hayPagoAjeno(filas: { pagado_por?: string | null }[]): boolean {
+  return filas.some((fila) => normalizarPagador(fila.pagado_por) !== 'caja');
+}
+
+// ------------------------------------------------------------------- movimientos
+export const ETIQUETAS_MOVIMIENTO: Record<TipoMovimientoTurbo, string> = {
+  prestamo: 'Préstamo',
+  pago: 'Pago de deuda',
+  aporte: 'Aporte',
+  retiro: 'Retiro',
+};
+
+/** Las frases con las que el dueño elige qué hizo (en vez de "préstamo / pago / aporte / retiro"). */
+export const FRASES_MOVIMIENTO: { tipo: TipoMovimientoTurbo; frase: string; ayuda: string }[] = [
+  {
+    tipo: 'prestamo',
+    frase: 'Le presté plata a la turbo',
+    ayuda: 'Entra a la caja de la turbo y ella queda debiéndola.',
+  },
+  {
+    tipo: 'pago',
+    frase: 'La turbo paga lo que debe',
+    ayuda: 'Sale de la caja de la turbo y baja lo que debe.',
+  },
+  {
+    tipo: 'aporte',
+    frase: 'Puse plata que no se devuelve',
+    ayuda: 'Entra a la caja de la turbo y no queda como deuda.',
+  },
+  {
+    tipo: 'retiro',
+    frase: 'Saqué utilidades de la caja',
+    ayuda: 'Sale de la caja de la turbo; no es el pago de una deuda.',
+  },
+];
+
+/** Los dos tipos que mueven plata entre la turbo y alguien que se la presta o se la cobra. */
+export function tipoLlevaContraparte(tipo: TipoMovimientoTurbo): boolean {
+  return tipo === 'prestamo' || tipo === 'pago';
+}
+
+/** ¿Entra plata a la caja de la turbo (true) o sale de ella (false)? */
+export function entraALaCaja(tipo: string): boolean {
+  return tipo === 'prestamo' || tipo === 'aporte';
+}
+
+/** "La quesera" o el nombre del chofer. */
+export function nombreDeLaContraparte(contraparte: string, nombre: string | null): string {
+  return contraparte === 'conductor' ? (nombre?.trim() || 'Chofer sin nombre') : 'La quesera';
+}
+
+// ------------------------------------------------------------------------ deudas
+/**
+ * "Yojan" y "yojan  " son el mismo chofer (así los junta el servidor). También lo son
+ * "Pérez" con la é de una sola pieza y con la "e" más el acento suelto: se ven iguales y
+ * no son iguales para el computador (pasa con nombres pegados desde otro programa), por
+ * eso se normaliza a NFC antes de comparar, igual que el servidor.
+ */
+export function claveDeNombre(nombre: string | null | undefined): string {
+  return (nombre ?? '').normalize('NFC').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+}
+
+function esLaMisma(deuda: DeudaTurbo, contraparte: string, nombre: string | null): boolean {
+  if (contraparte === 'conductor') {
+    return deuda.contraparte === 'conductor' && claveDeNombre(deuda.nombre) === claveDeNombre(nombre);
+  }
+  return deuda.contraparte === 'quesera';
+}
+
+/**
+ * Identifica una deuda para elegirla en una lista: 'quesera' o 'conductor:yojan perez'. El
+ * chofer se junta por su nombre sin importar mayúsculas ni espacios de sobra, como en el servidor.
+ */
+export function llaveDeDeuda(contraparte: string, nombre: string | null): string {
+  return contraparte === 'conductor' ? `conductor:${claveDeNombre(nombre)}` : 'quesera';
+}
+
+/** Lo que la turbo debe a esa contraparte según el estado (0 si nunca le ha debido). */
+export function deudaCon(
+  estado: EstadoCajaTurbo | null | undefined,
+  contraparte: string,
+  nombre: string | null,
+): number {
+  const fila = estado?.deudas.find((d) => esLaMisma(d, contraparte, nombre));
+  return fila ? aNumero(fila.saldo) : 0;
+}
+
+/** Las contrapartes a las que la turbo SÍ les debe hoy (saldo mayor que cero). */
+export function deudasPendientes(estado: EstadoCajaTurbo | null | undefined): DeudaTurbo[] {
+  return (estado?.deudas ?? []).filter((d) => centavos(aNumero(d.saldo)) > 0);
+}
+
+export interface ResumenDeDeudas {
+  /** Saldo con la quesera (negativo = la turbo le pagó de más). */
+  quesera: number;
+  /** Suma de los saldos con todos los choferes. */
+  choferes: number;
+  /** quesera + choferes: es lo mismo que `total_deuda` del servidor. */
+  total: number;
+}
+
+/** Cuánto de lo que debe la turbo es a la quesera y cuánto a choferes (suma exacta, en centavos). */
+export function resumenDeDeudas(deudas: DeudaTurbo[]): ResumenDeDeudas {
+  let quesera = 0;
+  let choferes = 0;
+  for (const deuda of deudas) {
+    const cts = centavos(aNumero(deuda.saldo));
+    if (deuda.contraparte === 'conductor') choferes += cts;
+    else quesera += cts;
+  }
+  return { quesera: quesera / 100, choferes: choferes / 100, total: (quesera + choferes) / 100 };
+}
+
+/** Suma exacta (en centavos) de una columna de montos. */
+export function sumarMontos(valores: Monto[]): number {
+  return valores.reduce<number>((suma, valor) => suma + centavos(aNumero(valor)), 0) / 100;
+}
+
+/**
+ * Cómo se rotula el saldo de una deuda. Un saldo negativo NO se esconde ni se pinta en cero:
+ * quiere decir que la turbo le pagó de más a esa persona y le quedó a favor.
+ */
+export function rotuloDelSaldo(saldo: Monto): { texto: string; aFavor: boolean; alDia: boolean } {
+  const cts = centavos(aNumero(saldo));
+  if (cts < 0) return { texto: 'Pagó de más · a favor de la turbo', aFavor: true, alDia: false };
+  if (cts === 0) return { texto: 'Al día', aFavor: false, alDia: true };
+  return { texto: 'Debe', aFavor: false, alDia: false };
+}
+
+export type ProblemaDelPago = 'sin-deuda' | 'sin-valor' | 'excede';
+
+/**
+ * LA regla del pago de una deuda, en un solo sitio: el diálogo la usa para el botón y el aviso,
+ * y es la misma que aplica el servidor ("no se le puede pagar a alguien más de lo que se le
+ * debe"). Devuelve null si el pago es válido.
+ */
+export function problemaDelPago(
+  valor: number | null | undefined,
+  deuda: number,
+): ProblemaDelPago | null {
+  if (centavos(deuda) <= 0) return 'sin-deuda';
+  if (valor === null || valor === undefined || !Number.isFinite(valor) || centavos(valor) <= 0) {
+    return 'sin-valor';
+  }
+  return centavos(valor) > centavos(deuda) ? 'excede' : null;
+}
+
+export function pagoValido(valor: number | null | undefined, deuda: number): boolean {
+  return problemaDelPago(valor, deuda) === null;
+}
+
+/** El aviso de un problema del pago, en palabras; null para el que no merece aviso (vacío). */
+export function mensajeDelProblema(
+  problema: ProblemaDelPago | null,
+  deuda: number,
+  quien: string,
+): string | null {
+  if (problema === 'sin-deuda') return `La turbo no le debe nada a ${quien}.`;
+  if (problema === 'excede') {
+    return (
+      `La turbo solo le debe ${pesosExactos(deuda)} a ${quien}: no se puede pagar más. ` +
+      'Si es otra cosa, regístrela como aporte o retiro.'
+    );
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- gráficas
+/** 'YYYY-MM-DD' del primer día del tramo → 'dd/MM' (día y semana) o 'MM/yyyy' (mes). */
+export function etiquetaDeTramo(periodo: string, granularidad: GranularidadCaja): string {
+  const [anio, mes, dia] = periodo.split('-');
+  return granularidad === 'mes' ? `${mes}/${anio}` : `${dia}/${mes}`;
+}
+
+/** Etiquetas de los rubros de egreso que manda el servidor (categorías + tres propios). */
+export const ETIQUETAS_RUBRO: Record<string, string> = {
+  ...ETIQUETAS_CATEGORIA_GASTO,
+  pago_conductor: 'Pago al conductor',
+  mantenimiento: 'Mantenimientos',
+  documento: 'Documentos',
+};
+
+const ORDEN_RUBROS: string[] = [
+  ...CATEGORIAS_GASTO_VEHICULO,
+  'pago_conductor',
+  'mantenimiento',
+  'documento',
+];
+
+/** Caja de la turbo y lo que debe, al cierre de cada tramo (dos líneas). */
+export function datosCajaYDeuda(
+  serie: PuntoCajaTurbo[],
+  granularidad: GranularidadCaja,
+): ChartData<'line'> {
+  return {
+    labels: serie.map((p) => etiquetaDeTramo(p.periodo, granularidad)),
+    datasets: [
+      {
+        label: 'Caja de la turbo',
+        data: serie.map((p) => aNumero(p.saldo)),
+        borderColor: CHART_COLORS[0],
+        backgroundColor: CHART_COLORS[0],
+        tension: 0.2,
+        pointRadius: serie.length > 60 ? 0 : 3,
+      },
+      {
+        label: 'Lo que debe la turbo',
+        data: serie.map((p) => aNumero(p.deuda)),
+        borderColor: CHART_COLORS[3],
+        backgroundColor: CHART_COLORS[3],
+        borderDash: [6, 4],
+        tension: 0.2,
+        pointRadius: serie.length > 60 ? 0 : 3,
+      },
+    ],
+  };
+}
+
+/** Lo que entró y lo que salió de la caja en cada tramo (dos barras). */
+export function datosEntradasSalidas(
+  serie: PuntoCajaTurbo[],
+  granularidad: GranularidadCaja,
+): ChartData<'bar'> {
+  return {
+    labels: serie.map((p) => etiquetaDeTramo(p.periodo, granularidad)),
+    datasets: [
+      { label: 'Entradas', data: serie.map((p) => aNumero(p.entradas)), backgroundColor: CHART_COLORS[0] },
+      { label: 'Salidas', data: serie.map((p) => aNumero(p.salidas)), backgroundColor: CHART_COLORS[3] },
+    ],
+  };
+}
+
+/** Los rubros con algún egreso en la serie, en un orden estable (primero los conocidos). */
+export function rubrosConEgreso(serie: PuntoCajaTurbo[]): string[] {
+  const total = new Map<string, number>();
+  for (const punto of serie) {
+    for (const [rubro, valor] of Object.entries(punto.egresos_por_rubro ?? {})) {
+      total.set(rubro, (total.get(rubro) ?? 0) + aNumero(valor));
+    }
+  }
+  const con = [...total.entries()].filter(([, suma]) => suma > 0).map(([rubro]) => rubro);
+  const posicion = (rubro: string): number => {
+    const i = ORDEN_RUBROS.indexOf(rubro);
+    return i === -1 ? ORDEN_RUBROS.length : i;
+  };
+  return con.sort((a, b) => posicion(a) - posicion(b) || a.localeCompare(b));
+}
+
+/** Gastos por rubro en cada tramo, apilados (cada barra suma los egresos del tramo). */
+export function datosEgresosPorRubro(
+  serie: PuntoCajaTurbo[],
+  granularidad: GranularidadCaja,
+): ChartData<'bar'> {
+  const rubros = rubrosConEgreso(serie);
+  return {
+    labels: serie.map((p) => etiquetaDeTramo(p.periodo, granularidad)),
+    datasets: rubros.map((rubro, i) => ({
+      label: ETIQUETAS_RUBRO[rubro] ?? rubro,
+      data: serie.map((p) => aNumero(p.egresos_por_rubro?.[rubro])),
+      backgroundColor: CHART_COLORS[i % CHART_COLORS.length],
+    })),
+  };
+}
+
+/** Cuántos viajes caben en la gráfica de utilidad antes de volverse ilegible. */
+export const MAX_VIAJES_EN_GRAFICA = 40;
+
+export interface UtilidadPorViaje {
+  datos: ChartData<'bar'>;
+  mostrados: number;
+  /** Viajes más viejos que no entraron en la gráfica (la tabla de viajes los tiene todos). */
+  omitidos: number;
+}
+
+/** 'YYYY-MM-DD' → 'dd/MM'. */
+function diaMes(fecha: string): string {
+  const [, mes, dia] = fecha.split('-');
+  return `${dia}/${mes}`;
+}
+
+/**
+ * Utilidad de cada viaje, del más viejo al más nuevo y solo los últimos `max`. Las barras de
+ * pérdida van en rojo y las de ganancia en azul (no en verde: el rojo y el verde se confunden).
+ */
+export function datosUtilidadPorViaje(
+  viajes: ViajeAnalisis[],
+  max = MAX_VIAJES_EN_GRAFICA,
+): UtilidadPorViaje {
+  const cronologicos = [...viajes].sort(
+    (a, b) => a.fecha_salida.localeCompare(b.fecha_salida) || a.numero - b.numero,
+  );
+  const ultimos = cronologicos.slice(-max);
+  return {
+    datos: {
+      labels: ultimos.map((v) => `#${v.numero} · ${diaMes(v.fecha_salida)}`),
+      datasets: [
+        {
+          label: 'Utilidad del viaje',
+          data: ultimos.map((v) => aNumero(v.utilidad)),
+          backgroundColor: ultimos.map((v) =>
+            aNumero(v.utilidad) < 0 ? CHART_COLORS[3] : CHART_COLORS[0],
+          ),
+        },
+      ],
+    },
+    mostrados: ultimos.length,
+    omitidos: cronologicos.length - ultimos.length,
+  };
+}
+
+// -------------------------------------------------------------------- por ruta
+export interface RutaRentabilidad {
+  ruta: string;
+  viajes: number;
+  ingresos: number;
+  gastos: number;
+  utilidad: number;
+}
+
+/** Agrupa los viajes por origen → destino (sin distinguir mayúsculas ni espacios de sobra). */
+export function utilidadPorRuta(viajes: ViajeAnalisis[]): RutaRentabilidad[] {
+  const limpio = (texto: string): string => texto.split(/\s+/).filter(Boolean).join(' ');
+  const rutas = new Map<string, RutaRentabilidad>();
+  for (const viaje of viajes) {
+    const origen = limpio(viaje.origen);
+    const destino = limpio(viaje.destino);
+    const clave = `${origen.toLowerCase()}→${destino.toLowerCase()}`;
+    const fila =
+      rutas.get(clave) ??
+      { ruta: `${origen} → ${destino}`, viajes: 0, ingresos: 0, gastos: 0, utilidad: 0 };
+    fila.viajes += 1;
+    fila.ingresos += aNumero(viaje.total_ingresos);
+    fila.gastos += aNumero(viaje.total_gastos_viaje);
+    fila.utilidad += aNumero(viaje.utilidad);
+    rutas.set(clave, fila);
+  }
+  return [...rutas.values()].sort((a, b) => b.utilidad - a.utilidad || a.ruta.localeCompare(b.ruta));
+}
+
+export function datosUtilidadPorRuta(rutas: RutaRentabilidad[]): ChartData<'bar'> {
+  return {
+    labels: rutas.map((r) => r.ruta),
+    datasets: [
+      {
+        label: 'Utilidad de la ruta',
+        data: rutas.map((r) => r.utilidad),
+        backgroundColor: rutas.map((r) => (r.utilidad < 0 ? CHART_COLORS[3] : CHART_COLORS[0])),
+      },
+    ],
+  };
+}
+
+// --------------------------------------------------------------------- clientes
+/** Lo que cada cliente ya pagó y lo que aún debe de lo facturado (apilado = lo facturado). */
+export function datosClientes(clientes: ClienteAnalisis[]): ChartData<'bar'> {
+  const reales = clientes.filter((c) => !c.es_interno);
+  return {
+    labels: reales.map((c) => c.cliente_nombre),
+    datasets: [
+      { label: 'Ya pagó', data: reales.map((c) => aNumero(c.abonado)), backgroundColor: CHART_COLORS[0] },
+      { label: 'Aún debe', data: reales.map((c) => aNumero(c.saldo)), backgroundColor: CHART_COLORS[2] },
+    ],
+  };
+}
+
+export const ROTULO_QUESO_PROPIO = 'Queso propio (valor de referencia)';
+
+/** Cómo se llama la fila del cliente en la tabla: el queso propio lleva su aclaración. */
+export function nombreDelCliente(cliente: ClienteAnalisis): string {
+  return cliente.es_interno ? ROTULO_QUESO_PROPIO : cliente.cliente_nombre;
+}
+
+// ------------------------------------------------------------------ indicadores
+export interface IndicadoresTransporte {
+  /** Utilidad neta sobre ingresos, en %. */
+  margenPct: number | null;
+  ingresoPorKm: number | null;
+  costoPorKm: number | null;
+  ingresoPorKilo: number | null;
+  costoPorKilo: number | null;
+  utilidadPorViaje: number | null;
+}
+
+/** Todo lo que gastó el vehículo en el período: gastos + conductores + mantenimientos + documentos. */
+export function totalEgresosDe(r: ResumenTransporte): number {
+  return (
+    aNumero(r.total_gastos) +
+    aNumero(r.total_pago_conductores) +
+    aNumero(r.total_mantenimientos) +
+    aNumero(r.total_documentos)
+  );
+}
+
+/**
+ * Indicadores derivados del resumen del período. Cada uno es null cuando el divisor es cero
+ * (sin kilómetros, sin kilos, sin viajes, sin ingresos): la pantalla pinta "—".
+ */
+export function indicadoresDeTransporte(r: ResumenTransporte): IndicadoresTransporte {
+  const ingresos = aNumero(r.total_ingresos);
+  const egresos = totalEgresosDe(r);
+  const kilometros = aNumero(r.kilometros);
+  const kilos = aNumero(r.kilos_transportados);
+  const margen = dividir(aNumero(r.utilidad_neta), ingresos);
+  return {
+    margenPct: margen === null ? null : margen * 100,
+    ingresoPorKm: dividir(ingresos, kilometros),
+    costoPorKm: dividir(egresos, kilometros),
+    ingresoPorKilo: dividir(ingresos, kilos),
+    costoPorKilo: dividir(egresos, kilos),
+    utilidadPorViaje: dividir(aNumero(r.utilidad_neta), r.viajes_realizados),
+  };
+}
+
+/**
+ * Los kilómetros del resumen solo suman viajes con los dos odómetros, pero los ingresos son de
+ * TODOS los viajes: si hay viajes sin odómetro, lo "por km" sale más alto de lo real.
+ */
+export function viajesSinOdometro(viajes: ViajeAnalisis[]): number {
+  return viajes.filter((v) => v.kilometros === null || v.kilometros === undefined).length;
+}
+
+// ------------------------------------------------------------- opciones de gráfica
+const COMPACTO = new Intl.NumberFormat('es-CO', { notation: 'compact', maximumFractionDigits: 1 });
+const ENTERO = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
+
+/** "$ 1,2 M" en el eje de las gráficas. */
+export function pesosCompactos(valor: number | string): string {
+  return `$ ${COMPACTO.format(Number(valor))}`;
+}
+
+/** "$ 1.250.000" en el aviso que sale al pasar el mouse. */
+export function pesosEnteros(valor: number): string {
+  return `$ ${ENTERO.format(valor)}`;
+}
+
+/** Opciones comunes de las gráficas de plata: el eje y el aviso en pesos. */
+export function opcionesDePesos(extra: { apilado?: boolean; horizontal?: boolean } = {}): ChartOptions {
+  const ejePlata = {
+    ticks: { callback: (v: number | string) => pesosCompactos(v) },
+    stacked: extra.apilado ?? false,
+  };
+  const ejeEtiquetas = { stacked: extra.apilado ?? false };
+  return {
+    indexAxis: extra.horizontal ? 'y' : 'x',
+    plugins: {
+      legend: { position: 'bottom' },
+      tooltip: {
+        callbacks: {
+          label: (c) => {
+            const valor = extra.horizontal ? c.parsed.x : c.parsed.y;
+            return `${c.dataset.label}: ${pesosEnteros(Number(valor))}`;
+          },
+        },
+      },
+    },
+    scales: extra.horizontal ? { x: ejePlata, y: ejeEtiquetas } : { y: ejePlata, x: ejeEtiquetas },
+  };
+}

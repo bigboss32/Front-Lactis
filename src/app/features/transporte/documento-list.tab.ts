@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -27,7 +27,9 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
+import { hayPagoAjeno } from './caja-calculos';
 import { DocumentoFormDialog } from './documento-form.dialog';
+import { PagoChip } from './pago-chip';
 import {
   ETIQUETAS_TIPO_DOCUMENTO,
   TIPOS_DOCUMENTO_VEHICULO,
@@ -45,7 +47,7 @@ import { VehiculosService } from './vehiculos.service';
     ReactiveFormsModule, DatePipe, MatCardModule, MatTableModule, MatPaginatorModule,
     MatFormFieldModule, MatInputModule, MatSelectModule, MatButtonModule,
     MatIconModule, MatProgressBarModule, MatTooltipModule, MatDatepickerModule,
-    EstadoChip, MoneyPipe, HasPermissionDirective, RangoFechasRapido,
+    EstadoChip, MoneyPipe, HasPermissionDirective, RangoFechasRapido, PagoChip,
   ],
   templateUrl: './documento-list.tab.html',
   styles: `
@@ -100,11 +102,13 @@ export class DocumentoListTab implements OnInit {
   readonly uploadsBase = UPLOADS_BASE;
   readonly tipos = TIPOS_DOCUMENTO_VEHICULO;
   readonly etiquetasTipo = ETIQUETAS_TIPO_DOCUMENTO;
-  readonly columnas = [
-    'vehiculo', 'tipo', 'descripcion', 'expedicion', 'vencimiento',
-    'vigencia', 'valor', 'adjunto', 'acciones',
-  ];
   readonly filas = signal<VehiculoDocumento[]>([]);
+  /** La columna «Pagó» solo sale cuando alguna fila no la pagó la caja de la turbo. */
+  readonly columnas = computed(() => {
+    const base = ['vehiculo', 'tipo', 'descripcion', 'expedicion', 'vencimiento', 'vigencia', 'valor'];
+    if (hayPagoAjeno(this.filas())) base.push('pago');
+    return [...base, 'adjunto', 'acciones'];
+  });
   readonly total = signal(0);
   readonly cargando = signal(false);
   readonly page = signal(1);

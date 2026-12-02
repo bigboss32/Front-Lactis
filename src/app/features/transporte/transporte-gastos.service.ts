@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import { CrudService, ListOpts } from '../../core/api.service';
-import { Page, VehiculoGasto } from '../../core/models';
+import { Page, Pagador, VehiculoGasto } from '../../core/models';
 
 /** Categorías de gasto del vehículo (constantes del backend). Los documentos
  *  legales (SOAT, seguro…) NO van aquí: tienen su propio registro y bucket. */
@@ -38,6 +38,10 @@ export interface VehiculoGastoPayload {
   valor: number;
   odometro?: number | null;
   estado?: string;
+  /** Quién puso la plata. Sin mandarlo, el servidor entiende 'caja' al crear y no lo toca al editar. */
+  pagado_por?: Pagador;
+  /** Solo si pagó el chofer. En un gasto de viaje, sin nombre se toma el conductor del viaje. */
+  pagado_por_nombre?: string | null;
 }
 
 /** Filtros de GET /transporte/gastos/filtrar/avanzado. */

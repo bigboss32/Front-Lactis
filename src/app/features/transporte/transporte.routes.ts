@@ -20,6 +20,11 @@ export const TRANSPORTE_ROUTES: Routes = [
     loadComponent: () => import('./viaje-detail.page').then((m) => m.ViajeDetailPage),
   },
   {
+    path: 'caja',
+    title: 'Caja y deudas | Lactis',
+    loadComponent: () => import('./caja-turbo.page').then((m) => m.CajaTurboPage),
+  },
+  {
     path: 'cartera',
     title: 'Cartera de fletes | Lactis',
     loadComponent: () => import('./cartera-fletes.page').then((m) => m.CarteraFletesPage),

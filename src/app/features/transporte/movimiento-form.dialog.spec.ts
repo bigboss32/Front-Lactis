@@ -1,0 +1,453 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/core';
+import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { NoopAnimationsModule } from '@angular/platform-browser/animations';
+import { EMPTY, NEVER, Observable, of, throwError } from 'rxjs';
+
+import {
+  DeudaTurbo,
+  EstadoCajaTurbo,
+  MovimientoTurbo,
+  MovimientoTurboPayload,
+  Page,
+  Vehiculo,
+} from '../../core/models';
+import { dateToIso } from '../../shared/date-utils';
+import { CajaTurboService } from './caja.service';
+import { MovimientoFormData, MovimientoFormDialog } from './movimiento-form.dialog';
+import { VehiculosService } from './vehiculos.service';
+
+const VEHICULO: Vehiculo = {
+  id: 'veh-1',
+  empresa_id: 'emp-1',
+  estado: 'activo',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  placa: 'ABC123',
+  nombre: 'La turbo',
+  marca: null,
+  linea: null,
+  anio: null,
+  capacidad_kg: null,
+  tarifa_kilo: '0',
+  odometro_actual: '0',
+  observaciones: null,
+};
+
+const DEBE_QUESERA: DeudaTurbo = {
+  contraparte: 'quesera',
+  nombre: null,
+  prestado: '300000',
+  gastos_pagados: '0',
+  pagado: '50000',
+  saldo: '250000',
+};
+const DEBE_YOJAN: DeudaTurbo = {
+  contraparte: 'conductor',
+  nombre: 'Yojan Pérez',
+  prestado: '0',
+  gastos_pagados: '120000',
+  pagado: '0',
+  saldo: '120000',
+};
+/** Ya está al día con Carlos (saldo 0) y le pagó de más a Pedro: a ninguno de los dos se le paga. */
+const AL_DIA: DeudaTurbo = { ...DEBE_YOJAN, nombre: 'Carlos', gastos_pagados: '0', saldo: '0' };
+const DE_MAS: DeudaTurbo = { ...DEBE_YOJAN, nombre: 'Pedro', saldo: '-30000' };
+
+function estadoCon(...deudas: DeudaTurbo[]): EstadoCajaTurbo {
+  return {
+    hasta: null,
+    vehiculo_id: 'veh-1',
+    caja: '500000',
+    deudas,
+    total_deuda: '0',
+    por_cobrar: '0',
+    posicion_neta: '0',
+  };
+}
+
+function pagina<T>(items: T[]): Page<T> {
+  return { items, total: items.length, page: 1, page_size: 100, pages: 1 };
+}
+
+const MOVIMIENTO_CREADO = { id: 'mov-1' } as MovimientoTurbo;
+
+class CajaFalsa {
+  /** Lo que responde `estado()`; cada prueba lo cambia antes de abrir el diálogo. */
+  respuestaEstado: Observable<EstadoCajaTurbo> = of(estadoCon(DEBE_QUESERA, DEBE_YOJAN));
+  estado = jasmine
+    .createSpy('estado')
+    .and.callFake((): Observable<EstadoCajaTurbo> => this.respuestaEstado);
+  respuestaRegistro: Observable<MovimientoTurbo> = of(MOVIMIENTO_CREADO);
+  registrarMovimiento = jasmine
+    .createSpy('registrarMovimiento')
+    .and.callFake((): Observable<MovimientoTurbo> => this.respuestaRegistro);
+}
+
+class VehiculosFalsos {
+  list = (): Observable<Page<Vehiculo>> => of(pagina([VEHICULO]));
+}
+
+describe('MovimientoFormDialog', () => {
+  let fixture: ComponentFixture<MovimientoFormDialog>;
+  let dialogo: MovimientoFormDialog;
+  let caja: CajaFalsa;
+  let cerrar: jasmine.Spy;
+  let avisar: jasmine.Spy;
+
+  const abrir = async (
+    data: MovimientoFormData | null,
+    preparar?: (caja: CajaFalsa) => void,
+  ): Promise<void> => {
+    caja = new CajaFalsa();
+    preparar?.(caja);
+    cerrar = jasmine.createSpy('close');
+    avisar = jasmine.createSpy('open');
+    await TestBed.configureTestingModule({
+      imports: [MovimientoFormDialog, NoopAnimationsModule],
+      providers: [
+        provideNativeDateAdapter(),
+        { provide: MAT_DATE_LOCALE, useValue: 'es-CO' },
+        { provide: MAT_DIALOG_DATA, useValue: data },
+        {
+          provide: MatDialogRef,
+          useValue: {
+            disableClose: false,
+            backdropClick: () => EMPTY,
+            keydownEvents: () => EMPTY,
+            close: cerrar,
+          },
+        },
+        { provide: MatSnackBar, useValue: { open: avisar } },
+        { provide: CajaTurboService, useValue: caja },
+        { provide: VehiculosService, useValue: new VehiculosFalsos() },
+      ],
+    }).compileComponents();
+    fixture = TestBed.createComponent(MovimientoFormDialog);
+    dialogo = fixture.componentInstance;
+    await estabilizar();
+  };
+
+  /** Varias vueltas: el estado llega por una promesa y el effect del vehículo corre en la primera. */
+  const estabilizar = async (): Promise<void> => {
+    for (let i = 0; i < 3; i++) {
+      fixture.detectChanges();
+      await fixture.whenStable();
+    }
+    fixture.detectChanges();
+  };
+
+  const texto = (): string =>
+    (fixture.nativeElement.textContent as string).replace(/ /g, ' ').replace(/\s+/g, ' ');
+
+  const botonGuardar = (): HTMLButtonElement =>
+    fixture.nativeElement.querySelector('button[type="submit"]') as HTMLButtonElement;
+
+  const botonPorTexto = (parte: string): HTMLButtonElement | undefined =>
+    (Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[]).find(
+      (b) => (b.textContent ?? '').includes(parte),
+    );
+
+  const ponerValor = async (valor: number | null): Promise<void> => {
+    dialogo.form.controls.valor.setValue(valor);
+    await estabilizar();
+  };
+
+  describe('pagar una deuda', () => {
+    it('un pago por encima de la deuda no se puede guardar y dice cuánto se debe', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera' });
+      expect(dialogo.deudaActual()).toBe(250000);
+
+      await ponerValor(300000);
+
+      expect(dialogo.puedeGuardar()).toBeFalse();
+      expect(botonGuardar().disabled).toBeTrue();
+      expect(dialogo.mensajeProblema()).toContain('La turbo solo le debe');
+      expect(texto()).toContain('La turbo solo le debe');
+      expect(texto()).toContain('250.000');
+      expect(texto()).toContain('aporte o retiro');
+    });
+
+    it('un centavo por encima de la deuda tampoco pasa', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera' });
+      await ponerValor(250000.01);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+
+    it('un pago igual o menor a la deuda sí se puede guardar, y el aviso desaparece', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera' });
+
+      await ponerValor(300000);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+
+      await ponerValor(250000);
+      expect(dialogo.puedeGuardar()).toBeTrue();
+      expect(botonGuardar().disabled).toBeFalse();
+      expect(dialogo.mensajeProblema()).toBeNull();
+
+      await ponerValor(100000);
+      expect(dialogo.puedeGuardar()).toBeTrue();
+    });
+
+    it('«Pagar todo» pone en el valor lo que se debe y deja guardar', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'conductor', contraparteNombre: 'Yojan Pérez' });
+      expect(dialogo.puedeGuardar()).toBeFalse(); // todavía sin valor
+
+      const boton = botonPorTexto('Pagar todo');
+      expect(boton).withContext('el botón «Pagar todo» debe verse con una deuda elegida').toBeDefined();
+      boton!.click();
+      await estabilizar();
+
+      expect(dialogo.form.controls.valor.value).toBe(120000);
+      expect(dialogo.puedeGuardar()).toBeTrue();
+    });
+
+    it('lo propuesto no pasa de lo debido: se recorta a la deuda real', async () => {
+      await abrir({
+        tipo: 'pago',
+        vehiculoId: 'veh-1',
+        contraparte: 'quesera',
+        valor: 999999,
+      });
+      expect(dialogo.form.controls.valor.value).toBe(250000);
+      expect(dialogo.puedeGuardar()).toBeTrue();
+    });
+
+    it('con una sola deuda pendiente la elige sin que nadie la pida', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1' }, (c) => {
+        c.respuestaEstado = of(estadoCon(DEBE_QUESERA, AL_DIA, DE_MAS));
+      });
+      expect(dialogo.pendientes().length).toBe(1);
+      expect(dialogo.deudaElegida()?.contraparte).toBe('quesera');
+    });
+
+    it('con dos deudas no elige ninguna: hay que decir a quién se le paga', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1' });
+      expect(dialogo.pendientes().length).toBe(2);
+      expect(dialogo.deudaElegida()).toBeNull();
+      await ponerValor(1000);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+
+    it('nadie con saldo cero o a favor de la turbo aparece para pagarle', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1' }, (c) => {
+        c.respuestaEstado = of(estadoCon(AL_DIA, DE_MAS));
+      });
+      expect(dialogo.pendientes()).toEqual([]);
+      expect(texto()).toContain('no le debe nada a nadie');
+      await ponerValor(1000);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+
+    it('si se pide pagarle a quien no se le debe, lo dice y no deja guardar', async () => {
+      await abrir(
+        { tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'conductor', contraparteNombre: 'Carlos', valor: 5000 },
+        (c) => {
+          c.respuestaEstado = of(estadoCon(DEBE_QUESERA, AL_DIA));
+        },
+      );
+      expect(dialogo.avisoSinDeuda()).toContain('no le debe nada a Carlos');
+      expect(dialogo.deudaElegida()).toBeNull();
+      expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+
+    it('al buscar al chofer no importan las mayúsculas ni los espacios de sobra', async () => {
+      await abrir({
+        tipo: 'pago',
+        vehiculoId: 'veh-1',
+        contraparte: 'conductor',
+        contraparteNombre: '  YOJAN   pérez ',
+      });
+      expect(dialogo.deudaElegida()?.nombre).toBe('Yojan Pérez');
+      expect(dialogo.deudaActual()).toBe(120000);
+    });
+
+    it('mientras consulta lo que se debe NO deja guardar (no se paga a ciegas)', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera', valor: 1000 }, (c) => {
+        c.respuestaEstado = NEVER;
+      });
+      expect(dialogo.cargandoEstado()).toBeTrue();
+      expect(dialogo.puedeGuardar()).toBeFalse();
+      expect(botonGuardar().disabled).toBeTrue();
+      expect(texto()).toContain('Consultando lo que debe la turbo');
+    });
+
+    it('si la consulta falla lo dice, no deja guardar y se puede reintentar', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera', valor: 1000 }, (c) => {
+        c.respuestaEstado = throwError(() => new Error('sin red'));
+      });
+      expect(dialogo.errorEstado()).toContain('No se pudo consultar lo que debe la turbo');
+      expect(dialogo.puedeGuardar()).toBeFalse();
+      expect(texto()).toContain('No se pudo consultar lo que debe la turbo');
+
+      caja.respuestaEstado = of(estadoCon(DEBE_QUESERA));
+      botonPorTexto('Reintentar')!.click();
+      await estabilizar();
+
+      expect(dialogo.errorEstado()).toBeNull();
+      expect(dialogo.deudaElegida()?.contraparte).toBe('quesera');
+      expect(dialogo.puedeGuardar()).toBeTrue();
+    });
+
+    it('el mensaje del servidor se muestra tal cual cuando viene en el error', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1' }, (c) => {
+        c.respuestaEstado = throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 500,
+              error: { error: { detail: 'El servidor de caja está en mantenimiento.' } },
+            }),
+        );
+      });
+      expect(dialogo.errorEstado()).toBe('El servidor de caja está en mantenimiento.');
+    });
+
+    it('pregunta la deuda real: sin corte de fecha y del vehículo elegido', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1' });
+      expect(caja.estado).toHaveBeenCalledWith(null, 'veh-1');
+    });
+  });
+
+  describe('lo que se manda al servidor', () => {
+    it('el pago a un chofer lleva su nombre tal como lo tiene la deuda y cierra con el movimiento', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'conductor', contraparteNombre: 'yojan pérez' });
+      await ponerValor(120000);
+
+      await dialogo.guardar();
+
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload).toEqual({
+        vehiculo_id: 'veh-1',
+        fecha: dateToIso(dialogo.form.controls.fecha.value) as string,
+        tipo: 'pago',
+        contraparte: 'conductor',
+        contraparte_nombre: 'Yojan Pérez',
+        valor: 120000,
+        metodo: 'efectivo',
+        concepto: null,
+      });
+      expect(cerrar).toHaveBeenCalledOnceWith(MOVIMIENTO_CREADO);
+    });
+
+    it('el pago a la quesera no lleva nombre', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera', valor: 50000 });
+      await dialogo.guardar();
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.contraparte).toBe('quesera');
+      expect(payload.contraparte_nombre).toBeNull();
+      expect(payload.valor).toBe(50000);
+    });
+
+    it('un préstamo de un chofer exige su nombre y lo manda sin espacios de sobra', async () => {
+      await abrir({ tipo: 'prestamo', vehiculoId: 'veh-1' });
+      await ponerValor(80000);
+      expect(dialogo.puedeGuardar()).toBeTrue(); // a la quesera, por defecto
+
+      dialogo.form.controls.contraparte.setValue('conductor');
+      await estabilizar();
+      expect(dialogo.puedeGuardar()).toBeFalse(); // chofer sin nombre
+
+      dialogo.form.controls.contraparte_nombre.setValue('  Yojan   Pérez ');
+      await estabilizar();
+      expect(dialogo.puedeGuardar()).toBeTrue();
+
+      dialogo.form.controls.concepto.setValue('  Arreglo de la llanta ');
+      await dialogo.guardar();
+
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.tipo).toBe('prestamo');
+      expect(payload.contraparte).toBe('conductor');
+      expect(payload.contraparte_nombre).toBe('Yojan Pérez');
+      expect(payload.concepto).toBe('Arreglo de la llanta');
+    });
+
+    it('un aporte es siempre de la quesera: aunque antes se eligiera un chofer, no viaja su nombre', async () => {
+      await abrir({ tipo: 'prestamo', vehiculoId: 'veh-1' });
+      dialogo.form.controls.contraparte.setValue('conductor');
+      dialogo.form.controls.contraparte_nombre.setValue('Yojan');
+      dialogo.form.controls.tipo.setValue('aporte');
+      await ponerValor(200000);
+
+      expect(dialogo.puedeGuardar()).toBeTrue();
+      await dialogo.guardar();
+
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.tipo).toBe('aporte');
+      expect(payload.contraparte).toBe('quesera');
+      expect(payload.contraparte_nombre).toBeNull();
+    });
+
+    it('un retiro no exige elegir deuda: la turbo puede no deberle nada a nadie', async () => {
+      await abrir({ tipo: 'retiro', vehiculoId: 'veh-1' }, (c) => {
+        c.respuestaEstado = of(estadoCon());
+      });
+      await ponerValor(100000);
+      expect(dialogo.puedeGuardar()).toBeTrue();
+      await dialogo.guardar();
+      expect(caja.registrarMovimiento).toHaveBeenCalledTimes(1);
+    });
+
+    it('si el servidor rechaza el movimiento avisa, no cierra y deja volver a intentar', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera', valor: 1000 }, (c) => {
+        c.respuestaRegistro = throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 400,
+              error: { error: { detail: 'La turbo solo le debe $ 0 a La quesera.' } },
+            }),
+        );
+      });
+
+      await dialogo.guardar();
+
+      expect(avisar).toHaveBeenCalledTimes(1);
+      expect(avisar.calls.mostRecent().args[0]).toBe('La turbo solo le debe $ 0 a La quesera.');
+      expect(cerrar).not.toHaveBeenCalled();
+      expect(dialogo.guardando()).toBeFalse();
+      expect(dialogo.puedeGuardar()).toBeTrue();
+    });
+
+    it('no guarda sin vehículo, sin valor o con el valor en cero', async () => {
+      await abrir({ tipo: 'aporte' }, () => undefined);
+      // Con un solo vehículo se preselecciona; se quita para probar la regla.
+      dialogo.form.controls.vehiculo_id.setValue(null);
+      await ponerValor(1000);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+
+      dialogo.form.controls.vehiculo_id.setValue('veh-1');
+      await ponerValor(0);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+
+      await ponerValor(null);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+
+      await ponerValor(1000);
+      expect(dialogo.puedeGuardar()).toBeTrue();
+      expect(caja.registrarMovimiento).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('al abrir', () => {
+    it('arranca en «Le presté plata a la turbo» y titula según lo que se registra', async () => {
+      await abrir(null);
+      expect(dialogo.tipoActual()).toBe('prestamo');
+      expect(dialogo.titulo()).toBe('Registrar préstamo');
+      expect(texto()).toContain('Le presté plata a la turbo');
+      expect(texto()).toContain('La turbo paga lo que debe');
+      expect(texto()).toContain('Puse plata que no se devuelve');
+      expect(texto()).toContain('Saqué utilidades de la caja');
+    });
+
+    it('con un solo vehículo lo deja elegido (el caso real: la turbo)', async () => {
+      await abrir(null);
+      expect(dialogo.form.controls.vehiculo_id.value).toBe('veh-1');
+    });
+
+    it('sin tocar nada no queda sucio: cerrar no pide confirmar', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera' });
+      expect(dialogo.form.dirty).toBeFalse();
+    });
+  });
+});

@@ -5,6 +5,7 @@ import { CrudService, ListOpts } from '../../core/api.service';
 import {
   CarteraFleteCliente,
   CarteraFleteDetalle,
+  Pagador,
   ResumenTransporte,
   VehiculoGasto,
   Viaje,
@@ -78,6 +79,10 @@ export interface ViajeGastoPayload {
   concepto?: string | null;
   valor: number;
   odometro?: number | null;
+  /** Quién puso la plata. Sin mandarlo, el servidor entiende 'caja'. */
+  pagado_por?: Pagador;
+  /** Solo si pagó el chofer. Sin nombre, el servidor toma el conductor del viaje. */
+  pagado_por_nombre?: string | null;
 }
 
 @Injectable({ providedIn: 'root' })

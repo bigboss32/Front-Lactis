@@ -1,4 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDatepickerModule } from '@angular/material/datepicker';
@@ -10,14 +11,16 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom } from 'rxjs';
 
-import { Vehiculo, VehiculoMantenimiento } from '../../core/models';
+import { Pagador, Vehiculo, VehiculoMantenimiento } from '../../core/models';
 import { dateToIso, hoyDate, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
+import { cuerpoPagador, normalizarPagador } from './caja-calculos';
 import { ETIQUETAS_TIPO_MANTENIMIENTO, MantenimientosService } from './mantenimientos.service';
+import { PagadorCampos } from './pagador-campos';
 import { VehiculosService } from './vehiculos.service';
 
 export interface MantenimientoFormData {
@@ -37,7 +40,7 @@ export interface MantenimientoFormData {
   imports: [
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
     MatSelectModule, MatButtonModule, MatIconModule, MatDatepickerModule,
-    MilesInputDirective, SelectBuscable, SpinnerBoton,
+    MilesInputDirective, SelectBuscable, SpinnerBoton, PagadorCampos,
   ],
   template: `
     <h2 mat-dialog-title>{{ data.item ? 'Editar mantenimiento' : 'Nuevo mantenimiento' }}</h2>
@@ -92,6 +95,11 @@ export interface MantenimientoFormData {
             <mat-datepicker #pProxima />
             <mat-hint>Opcional; dispara la alerta al acercarse</mat-hint>
           </mat-form-field>
+          <app-pagador-campos
+            [pagadoPor]="form.controls.pagado_por"
+            [nombre]="form.controls.pagado_por_nombre"
+            [vehiculoId]="vehiculoElegido()"
+          />
         </form>
       } @else {
         <p>Mantenimiento guardado. Si lo desea, adjunte la factura del taller:</p>
@@ -189,6 +197,13 @@ export class MantenimientoFormDialog {
       [Validators.min(0)],
     ],
     proxima_fecha: [isoToDate(this.data.item?.proxima_fecha) as Date | null],
+    pagado_por: [normalizarPagador(this.data.item?.pagado_por) as Pagador],
+    pagado_por_nombre: [this.data.item?.pagado_por_nombre ?? ''],
+  });
+
+  /** El vehículo elegido hoy: de él salen los choferes con deuda que se sugieren como pagadores. */
+  readonly vehiculoElegido = toSignal(this.form.controls.vehiculo_id.valueChanges, {
+    initialValue: this.form.controls.vehiculo_id.value,
   });
 
   constructor() {
@@ -225,6 +240,7 @@ export class MantenimientoFormDialog {
         proximo_odometro:
           valores.proximo_odometro === null ? null : Number(valores.proximo_odometro),
         proxima_fecha: dateToIso(valores.proxima_fecha),
+        ...cuerpoPagador(valores.pagado_por, valores.pagado_por_nombre),
       };
       const guardado = this.data.item
         ? await firstValueFrom(this.servicio.update(this.data.item.id, payload))

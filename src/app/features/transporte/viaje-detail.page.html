@@ -110,6 +110,50 @@
       </mat-card>
     </div>
 
+    <!-- ----------------------------------------------------- plata del viaje -->
+    <!-- La utilidad dice si el viaje fue buen negocio; esto dice qué pasó con el
+         EFECTIVO: cuánto se cobró y de quién salió cada gasto. Las cuatro líneas
+         de arriba suman exacto el total de gastos del viaje. -->
+    @if (v.gastos_pagados_caja !== undefined) {
+      <mat-card class="plata-card">
+        <h3>Plata del viaje</h3>
+        <table class="plata">
+          <tbody>
+            <tr><th scope="row">Pago al conductor</th><td>{{ v.pago_conductor | money: true }}</td></tr>
+            <tr><th scope="row">Gastos pagados con la caja</th><td>{{ v.gastos_pagados_caja | money: true }}</td></tr>
+            <tr>
+              <th scope="row">Puestos por el chofer, de su bolsillo</th>
+              <td>
+                {{ v.puesto_por_conductor | money: true }}
+                @if (puedeReintegrar()) {
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    class="accion"
+                    *hasPermission="'transporte:crear'"
+                    (click)="reintegrarAlChofer()"
+                  >
+                    <mat-icon>undo</mat-icon> Reintegrar al chofer
+                  </button>
+                }
+              </td>
+            </tr>
+            <tr><th scope="row">Puestos por la quesera</th><td>{{ v.puesto_por_quesera | money: true }}</td></tr>
+            <tr class="total"><th scope="row">Gastos del viaje</th><td>{{ v.total_gastos_viaje | money: true }}</td></tr>
+            <tr class="separado"><th scope="row">Cobrado (lo que ya entró)</th><td>{{ v.total_cobrado | money: true }}</td></tr>
+            <tr class="total">
+              <th scope="row">Caja del viaje</th>
+              <td [class.negativa]="negativo(v.caja_del_viaje ?? 0)">{{ v.caja_del_viaje | money: true }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="plata-nota">
+          Caja del viaje = lo cobrado − lo que salió de la caja (los gastos pagados con ella y el pago al conductor).
+          Puede ser negativa aunque la utilidad sea buena: es el cobro que falta.
+        </p>
+      </mat-card>
+    }
+
     <!-- ----------------------------------------------------------- servicios -->
     <div class="seccion-header">
       <h2>Servicios de flete</h2>
@@ -295,6 +339,13 @@
             <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Valor'">{{ fila.valor | money }}</td>
           </ng-container>
 
+          <ng-container matColumnDef="pago">
+            <th mat-header-cell *matHeaderCellDef>Pagó</th>
+            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Pagó'">
+              <app-pago-chip [pagadoPor]="fila.pagado_por" [nombre]="fila.pagado_por_nombre" />
+            </td>
+          </ng-container>
+
           <ng-container matColumnDef="odometro">
             <th mat-header-cell *matHeaderCellDef class="num">Odómetro</th>
             <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Odómetro'">
@@ -354,7 +405,7 @@
             <td mat-footer-cell *matFooterCellDef class="num">{{ v.pago_conductor | money }}</td>
           </ng-container>
           <ng-container matColumnDef="pieConductorRelleno">
-            <td mat-footer-cell *matFooterCellDef [attr.colspan]="3"></td>
+            <td mat-footer-cell *matFooterCellDef [attr.colspan]="rellenoPie()"></td>
           </ng-container>
           <ng-container matColumnDef="pieTotalEtq">
             <td mat-footer-cell *matFooterCellDef [attr.colspan]="3">Total gastos del viaje</td>
@@ -363,11 +414,11 @@
             <td mat-footer-cell *matFooterCellDef class="num">{{ v.total_gastos_viaje | money }}</td>
           </ng-container>
           <ng-container matColumnDef="pieTotalRelleno">
-            <td mat-footer-cell *matFooterCellDef [attr.colspan]="3"></td>
+            <td mat-footer-cell *matFooterCellDef [attr.colspan]="rellenoPie()"></td>
           </ng-container>
 
-          <tr mat-header-row *matHeaderRowDef="columnasGastos"></tr>
-          <tr mat-row *matRowDef="let fila; columns: columnasGastos"></tr>
+          <tr mat-header-row *matHeaderRowDef="columnasGastos()"></tr>
+          <tr mat-row *matRowDef="let fila; columns: columnasGastos()"></tr>
           <tr mat-footer-row *matFooterRowDef="['pieConductorEtq', 'pieConductorValor', 'pieConductorRelleno']"></tr>
           <tr mat-footer-row *matFooterRowDef="['pieTotalEtq', 'pieTotalValor', 'pieTotalRelleno']"></tr>
         </table>

@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import { CrudService, ListOpts } from '../../core/api.service';
-import { Page, VehiculoMantenimiento } from '../../core/models';
+import { Page, Pagador, VehiculoMantenimiento } from '../../core/models';
 
 export const ETIQUETAS_TIPO_MANTENIMIENTO: Record<string, string> = {
   preventivo: 'Preventivo',
@@ -21,6 +21,10 @@ export interface MantenimientoPayload {
   proximo_odometro?: number | null;
   proxima_fecha?: string | null;
   estado?: string;
+  /** Quién puso la plata. Sin mandarlo, el servidor entiende 'caja' al crear y no lo toca al editar. */
+  pagado_por?: Pagador;
+  /** Solo si pagó el chofer: a quién se le debe. */
+  pagado_por_nombre?: string | null;
 }
 
 /** Filtros de GET /transporte/mantenimientos/filtrar/avanzado. */

@@ -193,6 +193,7 @@ export const NEGOCIOS: Negocio[] = [
         items: [
           VOLVER_AL_INICIO,
           { label: 'Viajes', icon: 'local_shipping', route: '/transporte/viajes', modulo: 'transporte' },
+          { label: 'Caja y deudas', icon: 'savings', route: '/transporte/caja', modulo: 'transporte' },
           { label: 'Cartera de fletes', icon: 'account_balance_wallet', route: '/transporte/cartera', modulo: 'transporte' },
           { label: 'Vehículos', icon: 'directions_bus', route: '/transporte/vehiculos', modulo: 'transporte' },
           { label: 'Mantenimiento', icon: 'build', route: '/transporte/mantenimiento', modulo: 'transporte' },

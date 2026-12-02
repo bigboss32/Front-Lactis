@@ -1,4 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDatepickerModule } from '@angular/material/datepicker';
@@ -10,13 +11,15 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom } from 'rxjs';
 
-import { Vehiculo, VehiculoDocumento } from '../../core/models';
+import { Pagador, Vehiculo, VehiculoDocumento } from '../../core/models';
 import { dateToIso, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
+import { cuerpoPagador, normalizarPagador } from './caja-calculos';
+import { PagadorCampos } from './pagador-campos';
 import {
   ETIQUETAS_TIPO_DOCUMENTO,
   TIPOS_DOCUMENTO_VEHICULO,
@@ -43,7 +46,7 @@ export interface DocumentoFormData {
   imports: [
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
     MatSelectModule, MatButtonModule, MatIconModule, MatDatepickerModule,
-    MilesInputDirective, SelectBuscable, SpinnerBoton,
+    MilesInputDirective, SelectBuscable, SpinnerBoton, PagadorCampos,
   ],
   template: `
     <h2 mat-dialog-title>{{ data.item ? 'Editar documento' : 'Nuevo documento' }}</h2>
@@ -71,10 +74,24 @@ export interface DocumentoFormData {
           </mat-form-field>
           <mat-form-field>
             <mat-label>Fecha de expedición</mat-label>
-            <input matInput [matDatepicker]="pExpedicion" (click)="pExpedicion.open()" formControlName="fecha_expedicion" />
+            <input
+              matInput
+              [matDatepicker]="pExpedicion"
+              (click)="pExpedicion.open()"
+              formControlName="fecha_expedicion"
+              [required]="expedicionObligatoria()"
+            />
             <mat-datepicker-toggle matSuffix [for]="pExpedicion" />
             <mat-datepicker #pExpedicion />
-            <mat-hint>Opcional; con ella el valor entra al resumen del período</mat-hint>
+            <!-- Sin esta fecha el documento no tiene día en la cuenta de la turbo: si lo
+                 pagó el chofer o la quesera, la deuda desaparecería. -->
+            <mat-hint>
+              {{
+                expedicionObligatoria()
+                  ? 'Obligatoria: de ahí se sabe cuándo se pagó'
+                  : 'Opcional; con ella el valor entra al resumen del período'
+              }}
+            </mat-hint>
           </mat-form-field>
           <mat-form-field>
             <mat-label>Fecha de vencimiento</mat-label>
@@ -89,6 +106,11 @@ export interface DocumentoFormData {
             <span matTextPrefix>$&nbsp;</span>
             <mat-hint>Cuenta como documento, no como gasto del vehículo</mat-hint>
           </mat-form-field>
+          <app-pagador-campos
+            [pagadoPor]="form.controls.pagado_por"
+            [nombre]="form.controls.pagado_por_nombre"
+            [vehiculoId]="vehiculoElegido()"
+          />
         </form>
       } @else {
         <p>Documento guardado. Si lo desea, adjunte la copia (foto o PDF):</p>
@@ -172,7 +194,30 @@ export class DocumentoFormDialog {
       Validators.required,
     ],
     valor: [Number(this.data.item?.valor ?? 0), [Validators.required, Validators.min(0)]],
+    pagado_por: [normalizarPagador(this.data.item?.pagado_por) as Pagador],
+    pagado_por_nombre: [this.data.item?.pagado_por_nombre ?? ''],
   });
+
+  /** El vehículo elegido hoy: de él salen los choferes con deuda que se sugieren como pagadores. */
+  readonly vehiculoElegido = toSignal(this.form.controls.vehiculo_id.valueChanges, {
+    initialValue: this.form.controls.vehiculo_id.value,
+  });
+
+  private readonly pagadorElegido = toSignal(this.form.controls.pagado_por.valueChanges, {
+    initialValue: this.form.controls.pagado_por.value,
+  });
+  private readonly valorEscrito = toSignal(this.form.controls.valor.valueChanges, {
+    initialValue: this.form.controls.valor.value,
+  });
+
+  /**
+   * Si lo pagó el chofer o la quesera (y tiene valor), la fecha de expedición es obligatoria:
+   * el documento cuenta en la cuenta de la turbo ese día, y sin él la deuda no se vería. El
+   * servidor lo exige igual; acá se avisa antes de que el usuario llegue a «Guardar».
+   */
+  readonly expedicionObligatoria = computed(
+    () => this.pagadorElegido() !== 'caja' && Number(this.valorEscrito()) > 0,
+  );
 
   constructor() {
     firstValueFrom(this.vehiculosService.list({ page_size: 100, estado: 'activo' })).then(
@@ -205,6 +250,7 @@ export class DocumentoFormDialog {
         fecha_expedicion: dateToIso(valores.fecha_expedicion),
         fecha_vencimiento: dateToIso(valores.fecha_vencimiento)!,
         valor: Number(valores.valor),
+        ...cuerpoPagador(valores.pagado_por, valores.pagado_por_nombre),
       };
       const guardado = this.data.item
         ? await firstValueFrom(this.servicio.update(this.data.item.id, payload))

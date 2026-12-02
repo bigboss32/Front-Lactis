@@ -9,12 +9,20 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
+import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
 import { ChartData, ChartOptions } from 'chart.js';
 import { firstValueFrom } from 'rxjs';
 
-import { Monto, ResumenTransporte, Vehiculo } from '../../core/models';
+import {
+  AnalisisTransporte,
+  CajaTurbo,
+  ClienteAnalisis,
+  Monto,
+  ResumenTransporte,
+  Vehiculo,
+} from '../../core/models';
 import { AppChart, CHART_COLORS } from '../../shared/chart';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { PageHeader } from '../../shared/page-header';
@@ -22,6 +30,26 @@ import { CantidadPipe, MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso, hoyDate } from '../../shared/date-utils';
 import { detalleDeError } from '../../shared/errores-ui';
+import {
+  MAX_VIAJES_EN_GRAFICA,
+  aNumero,
+  centavos,
+  datosCajaYDeuda,
+  datosClientes,
+  datosEgresosPorRubro,
+  datosEntradasSalidas,
+  datosUtilidadPorRuta,
+  datosUtilidadPorViaje,
+  indicadoresDeTransporte,
+  nombreDelCliente,
+  opcionesDePesos,
+  sumarMontos,
+  textoPorcentaje,
+  totalEgresosDe,
+  utilidadPorRuta,
+  viajesSinOdometro,
+} from './caja-calculos';
+import { CajaTurboService } from './caja.service';
 import { ETIQUETAS_CATEGORIA_GASTO } from './transporte-gastos.service';
 import { VehiculosService } from './vehiculos.service';
 import { ViajesService } from './viajes.service';
@@ -32,14 +60,14 @@ function primerDiaDelMes(): Date {
   return new Date(hoy.getFullYear(), hoy.getMonth(), 1);
 }
 
-/** Tablero de rentabilidad del transporte: tarjetas del período y gráficas. */
+/** Tablero de rentabilidad del transporte: tarjetas del período, caja de la turbo y gráficas. */
 @Component({
   selector: 'app-transporte-resumen',
   imports: [
     ReactiveFormsModule, RouterLink,
     MatCardModule, MatFormFieldModule, MatInputModule, MatSelectModule,
     MatButtonModule, MatIconModule, MatProgressBarModule, MatTooltipModule,
-    MatDatepickerModule,
+    MatDatepickerModule, MatTableModule,
     PageHeader, AppChart, MoneyPipe, CantidadPipe, RangoFechasRapido,
   ],
   template: `
@@ -76,7 +104,7 @@ function primerDiaDelMes(): Date {
         <app-rango-fechas-rapido [desde]="desde" [hasta]="hasta" />
       </div>
 
-      @if (cargando()) {
+      @if (cargando() || cargandoCaja() || cargandoAnalisis()) {
         <mat-progress-bar mode="indeterminate" class="barra-carga" />
       }
 
@@ -143,6 +171,89 @@ function primerDiaDelMes(): Date {
           </a>
         </div>
 
+        <!-- ------------------------------------------------ la caja de la turbo -->
+        <h2 class="titulo-seccion">La caja de la turbo</h2>
+        @if (caja(); as c) {
+          <div class="kpi-grid">
+            <mat-card class="total-card">
+              <p class="titulo">Caja de la turbo</p>
+              <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
+              <p class="sub">Efectivo que debería haber al final del rango</p>
+            </mat-card>
+            <mat-card class="total-card">
+              <p class="titulo">Debe la turbo</p>
+              <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
+              <p class="sub">A la quesera y a choferes, por lo que prestaron o pusieron</p>
+            </mat-card>
+            <mat-card class="total-card">
+              <p class="titulo">Posición neta</p>
+              <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
+                {{ c.estado.posicion_neta | money: true }}
+              </p>
+              <p class="sub">Caja + por cobrar − lo que debe la turbo</p>
+            </mat-card>
+            <a class="kpi-enlace" routerLink="/transporte/caja" matTooltip="Abrir caja y deudas">
+              <mat-card class="total-card">
+                <p class="titulo">Caja y deudas</p>
+                <p class="valor enlace-valor">Ver el detalle <mat-icon>arrow_forward</mat-icon></p>
+                <p class="sub">Préstamos, pagos y deudas con cada persona</p>
+              </mat-card>
+            </a>
+          </div>
+        } @else if (errorCaja(); as error) {
+          <div class="aviso-seccion" role="alert">
+            <mat-icon aria-hidden="true">cloud_off</mat-icon>
+            <span>{{ error }}</span>
+            <button mat-stroked-button type="button" (click)="reintentarCaja()">
+              <mat-icon>refresh</mat-icon> Reintentar
+            </button>
+          </div>
+        }
+
+        <!-- ------------------------------------------------------- indicadores -->
+        @if (indicadores(); as ind) {
+          <h2 class="titulo-seccion">Indicadores del período</h2>
+          <div class="kpi-grid">
+            <mat-card class="total-card">
+              <p class="titulo">Margen</p>
+              <p class="valor" [class.negativa]="ind.margenPct !== null && ind.margenPct < 0">{{ porcentaje(ind.margenPct) }}</p>
+              <p class="sub">Utilidad neta ÷ ingresos{{ ind.margenPct === null ? ' · sin ingresos en el período' : '' }}</p>
+            </mat-card>
+            <mat-card class="total-card">
+              <p class="titulo">Ingreso por km</p>
+              <p class="valor">{{ ind.ingresoPorKm | money: true }}</p>
+              <p class="sub">Ingresos ÷ kilómetros recorridos{{ ind.ingresoPorKm === null ? ' · sin kilómetros registrados' : '' }}</p>
+            </mat-card>
+            <mat-card class="total-card">
+              <p class="titulo">Costo por km</p>
+              <p class="valor">{{ ind.costoPorKm | money: true }}</p>
+              <p class="sub">Gastos de todo tipo ÷ kilómetros{{ ind.costoPorKm === null ? ' · sin kilómetros registrados' : '' }}</p>
+            </mat-card>
+            <mat-card class="total-card">
+              <p class="titulo">Ingreso por kilo</p>
+              <p class="valor">{{ ind.ingresoPorKilo | money: true }}</p>
+              <p class="sub">Ingresos ÷ kilos transportados{{ ind.ingresoPorKilo === null ? ' · sin kilos en el período' : '' }}</p>
+            </mat-card>
+            <mat-card class="total-card">
+              <p class="titulo">Costo por kilo</p>
+              <p class="valor">{{ ind.costoPorKilo | money: true }}</p>
+              <p class="sub">Gastos de todo tipo ÷ kilos transportados{{ ind.costoPorKilo === null ? ' · sin kilos en el período' : '' }}</p>
+            </mat-card>
+            <mat-card class="total-card">
+              <p class="titulo">Utilidad promedio por viaje</p>
+              <p class="valor" [class.negativa]="ind.utilidadPorViaje !== null && ind.utilidadPorViaje < 0">{{ ind.utilidadPorViaje | money }}</p>
+              <p class="sub">Utilidad neta ÷ viajes realizados{{ ind.utilidadPorViaje === null ? ' · sin viajes en el período' : '' }}</p>
+            </mat-card>
+          </div>
+          @if (sinOdometro() > 0) {
+            <p class="aviso-indicadores" role="status">
+              <mat-icon aria-hidden="true">info</mat-icon>
+              {{ sinOdometro() }} de {{ totalViajes() }} viajes no tienen los dos odómetros: los valores «por km»
+              salen más altos de lo real, porque los ingresos y gastos son de todos los viajes.
+            </p>
+          }
+        }
+
         <div class="chart-grid">
           <mat-card class="chart-card">
             <h3>Ingresos, gastos y utilidad por mes</h3>
@@ -164,6 +275,153 @@ function primerDiaDelMes(): Date {
             }
           </mat-card>
         </div>
+
+        <!-- --------------------------------------------- gráficas de la caja -->
+        @if (caja(); as c) {
+          @if (c.serie.length > 0) {
+            <h2 class="titulo-seccion">Cómo se mueve la plata</h2>
+            <div class="chart-grid">
+              <mat-card class="chart-card">
+                <h3>Caja de la turbo y lo que debe</h3>
+                <p class="chart-sub">Al cierre de cada {{ tramo(c) }}</p>
+                <div role="img" aria-label="Línea de la caja de la turbo y línea de lo que debe, al cierre de cada tramo del rango">
+                  <app-chart type="line" [data]="cajaChart()" [options]="opcionesLinea" />
+                </div>
+              </mat-card>
+
+              <mat-card class="chart-card">
+                <h3>Entradas y salidas de la caja</h3>
+                <p class="chart-sub">Por cada {{ tramo(c) }}</p>
+                <div role="img" aria-label="Barras de lo que entró y lo que salió de la caja en cada tramo del rango">
+                  <app-chart type="bar" [data]="flujoChart()" [options]="opcionesBarras" />
+                </div>
+              </mat-card>
+
+              @if (rubrosChart().datasets.length > 0) {
+                <mat-card class="chart-card ancho">
+                  <h3>Gastos por rubro</h3>
+                  <p class="chart-sub">
+                    Todo lo que gastó el vehículo en cada {{ tramo(c) }}, sin importar quién puso la plata
+                  </p>
+                  <div role="img" aria-label="Barras apiladas de los gastos por rubro en cada tramo del rango">
+                    <app-chart type="bar" [data]="rubrosChart()" [options]="opcionesApiladas" />
+                  </div>
+                </mat-card>
+              }
+            </div>
+          }
+        }
+
+        <!-- ------------------------------------------- por viaje, ruta y cliente -->
+        @if (analisis(); as a) {
+          <h2 class="titulo-seccion">Por viaje, por ruta y por cliente</h2>
+          <div class="chart-grid">
+            @if (a.viajes.length > 0) {
+              <mat-card class="chart-card ancho">
+                <h3>Utilidad de cada viaje</h3>
+                <p class="chart-sub">
+                  Azul: ganó · Rojo: perdió
+                  @if (utilidadViajes().omitidos > 0) {
+                    · Se muestran los últimos {{ maxViajes }} de {{ a.viajes.length }}; los
+                    {{ utilidadViajes().omitidos }} anteriores están en la lista de viajes.
+                  }
+                </p>
+                <div role="img" aria-label="Barras con la utilidad de cada viaje, en rojo los que perdieron">
+                  <app-chart type="bar" [data]="utilidadViajes().datos" [options]="opcionesUtilidad" />
+                </div>
+              </mat-card>
+
+              <mat-card class="chart-card">
+                <h3>Utilidad por ruta</h3>
+                <p class="chart-sub">Suma de la utilidad de los viajes de cada origen → destino</p>
+                <div role="img" aria-label="Barras horizontales con la utilidad de cada ruta">
+                  <app-chart type="bar" [data]="rutasChart()" [options]="opcionesRutas" />
+                </div>
+              </mat-card>
+            } @else {
+              <mat-card class="chart-card ancho">
+                <h3>Utilidad de cada viaje</h3>
+                <p class="sin-datos">No salió ningún viaje en el período</p>
+              </mat-card>
+            }
+
+            @if (clientesChart().labels?.length) {
+              <mat-card class="chart-card">
+                <h3>Lo que debe y lo que ya pagó cada cliente</h3>
+                <p class="chart-sub">Fletes del período; la barra completa es lo facturado</p>
+                <div role="img" aria-label="Barras horizontales con lo que cada cliente ya pagó y lo que aún debe">
+                  <app-chart type="bar" [data]="clientesChart()" [options]="opcionesClientes" />
+                </div>
+              </mat-card>
+            }
+          </div>
+
+          @if (a.clientes.length > 0) {
+            <mat-card class="table-card tarjetas clientes-card">
+              <h3>Clientes del período</h3>
+              <p class="chart-sub">El queso propio no se cobra: su valor es solo una referencia para medir la rentabilidad</p>
+              <table mat-table [dataSource]="a.clientes">
+                <ng-container matColumnDef="cliente">
+                  <th mat-header-cell *matHeaderCellDef>Cliente</th>
+                  <td mat-cell *matCellDef="let fila" [attr.data-label]="'Cliente'">
+                    @if (fila.es_interno) {
+                      <em>{{ nombreCliente(fila) }}</em>
+                    } @else {
+                      {{ fila.cliente_nombre }}
+                    }
+                  </td>
+                  <td mat-footer-cell *matFooterCellDef>
+                    Total
+                    @if (hayQuesoPropio()) {
+                      <span class="nota-total">incluye el queso propio, solo como referencia</span>
+                    }
+                  </td>
+                </ng-container>
+                <ng-container matColumnDef="servicios">
+                  <th mat-header-cell *matHeaderCellDef class="num">Fletes</th>
+                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Fletes'">{{ fila.servicios }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().servicios }}</td>
+                </ng-container>
+                <ng-container matColumnDef="kilos">
+                  <th mat-header-cell *matHeaderCellDef class="num">Kilos</th>
+                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Kilos'">{{ fila.kilos | cantidad: 'kg' }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().kilos | cantidad: 'kg' }}</td>
+                </ng-container>
+                <ng-container matColumnDef="facturado">
+                  <th mat-header-cell *matHeaderCellDef class="num">Facturado</th>
+                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Facturado'">{{ fila.facturado | money: true }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().facturado | money: true }}</td>
+                </ng-container>
+                <ng-container matColumnDef="abonado">
+                  <th mat-header-cell *matHeaderCellDef class="num">Ya pagó</th>
+                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Ya pagó'">
+                    {{ fila.es_interno ? '—' : (fila.abonado | money: true) }}
+                  </td>
+                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().abonado | money: true }}</td>
+                </ng-container>
+                <ng-container matColumnDef="saldo">
+                  <th mat-header-cell *matHeaderCellDef class="num">Aún debe</th>
+                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Aún debe'">
+                    {{ fila.es_interno ? '—' : (fila.saldo | money: true) }}
+                  </td>
+                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().saldo | money: true }}</td>
+                </ng-container>
+
+                <tr mat-header-row *matHeaderRowDef="columnasClientes"></tr>
+                <tr mat-row *matRowDef="let fila; columns: columnasClientes"></tr>
+                <tr mat-footer-row *matFooterRowDef="columnasClientes"></tr>
+              </table>
+            </mat-card>
+          }
+        } @else if (errorAnalisis(); as error) {
+          <div class="aviso-seccion" role="alert">
+            <mat-icon aria-hidden="true">cloud_off</mat-icon>
+            <span>{{ error }}</span>
+            <button mat-stroked-button type="button" (click)="reintentarAnalisis()">
+              <mat-icon>refresh</mat-icon> Reintentar
+            </button>
+          </div>
+        }
       } @else if (!cargando() && !errorCarga()) {
         <div class="empty-state">
           <mat-icon>insights</mat-icon>
@@ -182,9 +440,12 @@ function primerDiaDelMes(): Date {
       .titulo { margin: 0; font-size: 0.8rem; color: var(--mat-sys-on-surface-variant); }
       .valor { margin: 2px 0 0; font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; }
       .sub { margin: 2px 0 0; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+      .enlace-valor { display: flex; align-items: center; gap: 6px; font-size: 1rem; }
     }
 
     .negativa { color: var(--mat-sys-error); }
+
+    .titulo-seccion { margin: 8px 0 12px; font-size: 1.1rem; font-weight: 500; }
 
     // La tarjeta de cartera es un enlace: mismo realce al pasar que en el dashboard.
     .kpi-enlace {
@@ -202,6 +463,33 @@ function primerDiaDelMes(): Date {
         box-shadow: var(--mat-sys-level3, 0 4px 8px 3px rgba(0, 0, 0, 0.15));
       }
     }
+
+    // El aviso de una sección que no se pudo consultar: el resto del tablero sigue en pie.
+    .aviso-seccion {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      background: var(--mat-sys-error-container);
+      color: var(--mat-sys-on-error-container);
+    }
+
+    .aviso-indicadores {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: -12px 0 24px;
+      font-size: 0.8rem;
+      color: var(--mat-sys-on-surface-variant);
+
+      mat-icon { flex-shrink: 0; width: 18px; height: 18px; font-size: 18px; }
+    }
+
+    .chart-grid { margin-bottom: 24px; }
 
     .chart-card {
       padding: 16px;
@@ -221,10 +509,33 @@ function primerDiaDelMes(): Date {
         color: var(--mat-sys-on-surface-variant);
       }
     }
+    // Las gráficas con muchas barras ocupan todo el ancho.
+    .chart-card.ancho { grid-column: 1 / -1; }
+
+    .clientes-card {
+      padding: 16px;
+      margin-bottom: 24px;
+
+      h3 { margin: 0; font-size: 0.95rem; font-weight: 500; }
+      .chart-sub { margin: 2px 0 12px; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+    }
+    td.mat-mdc-footer-cell { font-weight: 600; }
+    .nota-total {
+      display: block;
+      font-size: 0.72rem;
+      font-weight: 400;
+      color: var(--mat-sys-on-surface-variant);
+    }
+
+    @media (max-width: 700px) {
+      .clientes-card tr.mat-mdc-footer-row { display: block; padding: 8px 12px; }
+      .clientes-card td.mat-mdc-footer-cell { display: flex; justify-content: space-between; border: 0; padding: 2px 0; }
+    }
   `,
 })
 export class TransporteResumenPage implements OnInit {
   private readonly servicio = inject(ViajesService);
+  private readonly cajaService = inject(CajaTurboService);
   private readonly vehiculosService = inject(VehiculosService);
   private readonly estadoFiltros = inject(EstadoFiltrosService);
   private readonly destroyRef = inject(DestroyRef);
@@ -239,13 +550,30 @@ export class TransporteResumenPage implements OnInit {
   readonly errorCarga = signal<string | null>(null);
   readonly vehiculos = signal<Vehiculo[]>([]);
 
+  /** La caja de la turbo en el rango (GET /transporte/caja). Falla aparte del resumen. */
+  readonly caja = signal<CajaTurbo | null>(null);
+  readonly cargandoCaja = signal(false);
+  readonly errorCaja = signal<string | null>(null);
+
+  /** Cada viaje y cada cliente del rango (GET /transporte/analisis). Falla aparte del resumen. */
+  readonly analisis = signal<AnalisisTransporte | null>(null);
+  readonly cargandoAnalisis = signal(false);
+  readonly errorAnalisis = signal<string | null>(null);
+
   readonly vehiculoId = new FormControl<string | null>(null);
   readonly desde = new FormControl<Date | null>(primerDiaDelMes());
   readonly hasta = new FormControl<Date | null>(hoyDate());
 
-  /** Contador de peticiones: si el usuario cambia el rango dos veces seguidas,
-   * la respuesta de la primera ya no debe pisar la de la última. */
+  readonly maxViajes = MAX_VIAJES_EN_GRAFICA;
+  readonly columnasClientes = ['cliente', 'servicios', 'kilos', 'facturado', 'abonado', 'saldo'];
+
+  /**
+   * Contadores de peticiones, uno por consulta: si el usuario cambia el rango dos veces seguidas,
+   * la respuesta de la primera ya no debe pisar la de la última.
+   */
   private peticion = 0;
+  private peticionCaja = 0;
+  private peticionAnalisis = 0;
 
   constructor() {
     const filtros: AbstractControl[] = [this.vehiculoId, this.desde, this.hasta];
@@ -266,15 +594,47 @@ export class TransporteResumenPage implements OnInit {
     this.cargar();
   }
 
+  /** El resumen, la caja y el análisis del rango: tres consultas que fallan cada una por su lado. */
   async cargar(): Promise<void> {
     const desde = dateToIso(this.desde.value);
     const hasta = dateToIso(this.hasta.value);
     // El backend exige el rango completo: sin él no hay nada que consultar.
     if (!desde || !hasta) {
+      // Se invalidan las consultas en vuelo: ninguna debe llegar después a pintar sobre un rango vacío.
+      this.peticion++;
+      this.peticionCaja++;
+      this.peticionAnalisis++;
       this.resumen.set(null);
+      this.caja.set(null);
+      this.analisis.set(null);
       this.errorCarga.set(null);
+      this.errorCaja.set(null);
+      this.errorAnalisis.set(null);
+      this.cargando.set(false);
+      this.cargandoCaja.set(false);
+      this.cargandoAnalisis.set(false);
       return;
     }
+    await Promise.all([
+      this.cargarResumen(desde, hasta),
+      this.cargarCaja(desde, hasta),
+      this.cargarAnalisis(desde, hasta),
+    ]);
+  }
+
+  reintentarCaja(): void {
+    const desde = dateToIso(this.desde.value);
+    const hasta = dateToIso(this.hasta.value);
+    if (desde && hasta) void this.cargarCaja(desde, hasta);
+  }
+
+  reintentarAnalisis(): void {
+    const desde = dateToIso(this.desde.value);
+    const hasta = dateToIso(this.hasta.value);
+    if (desde && hasta) void this.cargarAnalisis(desde, hasta);
+  }
+
+  private async cargarResumen(desde: string, hasta: string): Promise<void> {
     const mia = ++this.peticion;
     this.cargando.set(true);
     this.errorCarga.set(null);
@@ -298,24 +658,109 @@ export class TransporteResumenPage implements OnInit {
     }
   }
 
+  private async cargarCaja(desde: string, hasta: string): Promise<void> {
+    const mia = ++this.peticionCaja;
+    this.cargandoCaja.set(true);
+    this.errorCaja.set(null);
+    try {
+      const datos = await firstValueFrom(
+        this.cajaService.caja(desde, hasta, this.vehiculoId.value),
+      );
+      if (mia === this.peticionCaja) this.caja.set(datos);
+    } catch (err) {
+      if (mia === this.peticionCaja) {
+        // Cifras de otro rango no se dejan a la vista bajo un aviso de error.
+        this.caja.set(null);
+        this.errorCaja.set(
+          detalleDeError(
+            err,
+            'No se pudo consultar la caja de la turbo. Esto no quiere decir que esté en cero.',
+          ),
+        );
+      }
+    } finally {
+      if (mia === this.peticionCaja) this.cargandoCaja.set(false);
+    }
+  }
+
+  private async cargarAnalisis(desde: string, hasta: string): Promise<void> {
+    const mia = ++this.peticionAnalisis;
+    this.cargandoAnalisis.set(true);
+    this.errorAnalisis.set(null);
+    try {
+      const datos = await firstValueFrom(
+        this.cajaService.analisis(desde, hasta, this.vehiculoId.value),
+      );
+      if (mia === this.peticionAnalisis) this.analisis.set(datos);
+    } catch (err) {
+      if (mia === this.peticionAnalisis) {
+        this.analisis.set(null);
+        this.errorAnalisis.set(
+          detalleDeError(
+            err,
+            'No se pudo consultar el detalle por viaje, ruta y cliente. Esto no quiere decir que no haya viajes.',
+          ),
+        );
+      }
+    } finally {
+      if (mia === this.peticionAnalisis) this.cargandoAnalisis.set(false);
+    }
+  }
+
   negativo(valor: Monto): boolean {
-    return Number(valor) < 0;
+    return centavos(aNumero(valor)) < 0;
   }
 
   /** Todos los egresos del período: gastos + conductores + mantenimientos + documentos. */
   totalEgresos(r: ResumenTransporte): number {
-    return (
-      Number(r.total_gastos) +
-      Number(r.total_pago_conductores) +
-      Number(r.total_mantenimientos) +
-      Number(r.total_documentos)
-    );
+    return totalEgresosDe(r);
   }
 
   kilometros(valor: Monto): string {
     return `${Number(valor).toLocaleString('es-CO')} km`;
   }
 
+  porcentaje(valor: number | null): string {
+    return textoPorcentaje(valor);
+  }
+
+  nombreCliente(cliente: ClienteAnalisis): string {
+    return nombreDelCliente(cliente);
+  }
+
+  /** Qué es cada punto de las gráficas de caja, según lo que decidió el servidor. */
+  tramo(c: CajaTurbo): string {
+    return { dia: 'día', semana: 'semana', mes: 'mes' }[c.granularidad];
+  }
+
+  // ------------------------------------------------------ indicadores y tablas
+  /** Indicadores derivados del resumen; null mientras no hay resumen. */
+  readonly indicadores = computed(() => {
+    const r = this.resumen();
+    return r ? indicadoresDeTransporte(r) : null;
+  });
+
+  /** Viajes del rango sin los dos odómetros (hacen que lo «por km» salga más alto de lo real). */
+  readonly sinOdometro = computed(() => viajesSinOdometro(this.analisis()?.viajes ?? []));
+  readonly totalViajes = computed(() => this.analisis()?.viajes.length ?? 0);
+
+  /** ¿Hay la fila del queso propio? Su valor de referencia cuenta en el total, pero no se cobra. */
+  readonly hayQuesoPropio = computed(() => (this.analisis()?.clientes ?? []).some((c) => c.es_interno));
+
+  /** Totales de la tabla de clientes, sumados exacto en centavos. El queso propio no se cobra. */
+  readonly totalesClientes = computed(() => {
+    const filas = this.analisis()?.clientes ?? [];
+    const cobrables = filas.filter((c) => !c.es_interno);
+    return {
+      servicios: filas.reduce((suma, c) => suma + c.servicios, 0),
+      kilos: sumarMontos(filas.map((c) => c.kilos)),
+      facturado: sumarMontos(filas.map((c) => c.facturado)),
+      abonado: sumarMontos(cobrables.map((c) => c.abonado)),
+      saldo: sumarMontos(cobrables.map((c) => c.saldo)),
+    };
+  });
+
+  // ------------------------------------------------------------------ gráficas
   /** 'YYYY-MM' → 'MM/YYYY' para las etiquetas del eje. */
   private etiquetaMes(mes: string): string {
     return `${mes.slice(5, 7)}/${mes.slice(0, 4)}`;
@@ -366,6 +811,27 @@ export class TransporteResumenPage implements OnInit {
     };
   });
 
+  // Caja de la turbo
+  readonly cajaChart = computed(() => {
+    const c = this.caja();
+    return datosCajaYDeuda(c?.serie ?? [], c?.granularidad ?? 'dia');
+  });
+  readonly flujoChart = computed(() => {
+    const c = this.caja();
+    return datosEntradasSalidas(c?.serie ?? [], c?.granularidad ?? 'dia');
+  });
+  readonly rubrosChart = computed(() => {
+    const c = this.caja();
+    return datosEgresosPorRubro(c?.serie ?? [], c?.granularidad ?? 'dia');
+  });
+
+  // Por viaje, ruta y cliente
+  readonly utilidadViajes = computed(() => datosUtilidadPorViaje(this.analisis()?.viajes ?? []));
+  readonly rutasChart = computed(() =>
+    datosUtilidadPorRuta(utilidadPorRuta(this.analisis()?.viajes ?? [])),
+  );
+  readonly clientesChart = computed(() => datosClientes(this.analisis()?.clientes ?? []));
+
   private readonly pesos = new Intl.NumberFormat('es-CO', {
     notation: 'compact',
     maximumFractionDigits: 1,
@@ -397,4 +863,17 @@ export class TransporteResumenPage implements OnInit {
       },
     },
   };
+
+  readonly opcionesLinea = opcionesDePesos();
+  readonly opcionesBarras = opcionesDePesos();
+  readonly opcionesApiladas = opcionesDePesos({ apilado: true });
+  readonly opcionesClientes = opcionesDePesos({ apilado: true, horizontal: true });
+  // Una sola serie: la leyenda sobra (los colores se explican en el subtítulo de la gráfica).
+  readonly opcionesUtilidad = sinLeyenda(opcionesDePesos());
+  readonly opcionesRutas = sinLeyenda(opcionesDePesos({ horizontal: true }));
+}
+
+/** Las mismas opciones sin leyenda. */
+function sinLeyenda(base: ChartOptions): ChartOptions {
+  return { ...base, plugins: { ...base.plugins, legend: { display: false } } };
 }

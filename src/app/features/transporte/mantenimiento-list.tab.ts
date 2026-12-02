@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -27,8 +27,10 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
+import { hayPagoAjeno } from './caja-calculos';
 import { MantenimientoFormDialog } from './mantenimiento-form.dialog';
 import { ETIQUETAS_TIPO_MANTENIMIENTO, MantenimientosService } from './mantenimientos.service';
+import { PagoChip } from './pago-chip';
 import { VehiculosService } from './vehiculos.service';
 
 /** Pestaña de mantenimientos del vehículo, con chip de urgencia del "próximo". */
@@ -38,7 +40,7 @@ import { VehiculosService } from './vehiculos.service';
     ReactiveFormsModule, DatePipe, MatCardModule, MatTableModule, MatPaginatorModule,
     MatFormFieldModule, MatInputModule, MatSelectModule, MatButtonModule,
     MatIconModule, MatProgressBarModule, MatTooltipModule, MatDatepickerModule,
-    EstadoChip, MoneyPipe, HasPermissionDirective, RangoFechasRapido,
+    EstadoChip, MoneyPipe, HasPermissionDirective, RangoFechasRapido, PagoChip,
   ],
   templateUrl: './mantenimiento-list.tab.html',
   styles: `
@@ -64,11 +66,13 @@ export class MantenimientoListTab implements OnInit {
 
   readonly uploadsBase = UPLOADS_BASE;
   readonly etiquetasTipo = ETIQUETAS_TIPO_MANTENIMIENTO;
-  readonly columnas = [
-    'fecha', 'vehiculo', 'tipo', 'descripcion', 'taller', 'odometro',
-    'valor', 'proximo', 'adjunto', 'acciones',
-  ];
   readonly filas = signal<VehiculoMantenimiento[]>([]);
+  /** La columna «Pagó» solo sale cuando alguna fila no la pagó la caja de la turbo. */
+  readonly columnas = computed(() => {
+    const base = ['fecha', 'vehiculo', 'tipo', 'descripcion', 'taller', 'odometro', 'valor'];
+    if (hayPagoAjeno(this.filas())) base.push('pago');
+    return [...base, 'proximo', 'adjunto', 'acciones'];
+  });
   readonly total = signal(0);
   readonly cargando = signal(false);
   readonly page = signal(1);

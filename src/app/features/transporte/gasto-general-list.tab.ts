@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -26,6 +26,8 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
+import { hayPagoAjeno } from './caja-calculos';
+import { PagoChip } from './pago-chip';
 import {
   CATEGORIAS_GASTO_VEHICULO,
   ETIQUETAS_CATEGORIA_GASTO,
@@ -45,7 +47,7 @@ import { VehiculosService } from './vehiculos.service';
     ReactiveFormsModule, DatePipe, MatCardModule, MatTableModule, MatPaginatorModule,
     MatFormFieldModule, MatInputModule, MatSelectModule, MatButtonModule,
     MatIconModule, MatProgressBarModule, MatTooltipModule, MatDatepickerModule,
-    MoneyPipe, HasPermissionDirective, RangoFechasRapido,
+    MoneyPipe, HasPermissionDirective, RangoFechasRapido, PagoChip,
   ],
   templateUrl: './gasto-general-list.tab.html',
   styles: `
@@ -63,11 +65,13 @@ export class GastoGeneralListTab implements OnInit {
   readonly uploadsBase = UPLOADS_BASE;
   readonly categorias = CATEGORIAS_GASTO_VEHICULO;
   readonly etiquetasCategoria = ETIQUETAS_CATEGORIA_GASTO;
-  readonly columnas = [
-    'fecha', 'vehiculo', 'categoria', 'concepto', 'valor', 'odometro',
-    'adjunto', 'acciones',
-  ];
   readonly filas = signal<VehiculoGasto[]>([]);
+  /** La columna «Pagó» solo sale cuando alguna fila no la pagó la caja de la turbo. */
+  readonly columnas = computed(() => {
+    const base = ['fecha', 'vehiculo', 'categoria', 'concepto', 'valor'];
+    if (hayPagoAjeno(this.filas())) base.push('pago');
+    return [...base, 'odometro', 'adjunto', 'acciones'];
+  });
   readonly total = signal(0);
   readonly cargando = signal(false);
   readonly page = signal(1);

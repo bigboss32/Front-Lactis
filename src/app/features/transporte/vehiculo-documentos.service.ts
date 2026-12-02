@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import { CrudService, ListOpts } from '../../core/api.service';
-import { Page, VehiculoDocumento } from '../../core/models';
+import { Page, Pagador, VehiculoDocumento } from '../../core/models';
 
 /** Tipos de documento legal del vehículo (constantes del backend). */
 export const TIPOS_DOCUMENTO_VEHICULO = [
@@ -30,6 +30,10 @@ export interface VehiculoDocumentoPayload {
   fecha_vencimiento: string; // ISO 'YYYY-MM-DD'
   valor: number;
   estado?: string;
+  /** Quién puso la plata. Sin mandarlo, el servidor entiende 'caja' al crear y no lo toca al editar. */
+  pagado_por?: Pagador;
+  /** Solo si pagó el chofer: a quién se le debe. */
+  pagado_por_nombre?: string | null;
 }
 
 /** Filtros de GET /transporte/documentos/filtrar/avanzado.

@@ -10,12 +10,14 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom } from 'rxjs';
 
-import { VehiculoGasto, ViajeDetalle } from '../../core/models';
+import { Pagador, VehiculoGasto, ViajeDetalle } from '../../core/models';
 import { dateToIso, hoyDate, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SpinnerBoton } from '../../shared/spinner-boton';
+import { cuerpoPagador, normalizarPagador } from './caja-calculos';
+import { PagadorCampos } from './pagador-campos';
 import {
   CATEGORIAS_GASTO_VEHICULO,
   ETIQUETAS_CATEGORIA_GASTO,
@@ -43,7 +45,7 @@ export interface VehiculoGastoFormData {
   imports: [
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
     MatSelectModule, MatButtonModule, MatIconModule, MatDatepickerModule,
-    MilesInputDirective, SpinnerBoton,
+    MilesInputDirective, SpinnerBoton, PagadorCampos,
   ],
   template: `
     <h2 mat-dialog-title>{{ data.item ? 'Editar gasto' : 'Nuevo gasto del vehículo' }}</h2>
@@ -80,6 +82,12 @@ export interface VehiculoGastoFormData {
             <span matTextSuffix>km</span>
             <mat-hint>Opcional; útil al tanquear</mat-hint>
           </mat-form-field>
+          <app-pagador-campos
+            [pagadoPor]="form.controls.pagado_por"
+            [nombre]="form.controls.pagado_por_nombre"
+            [vehiculoId]="vehiculoDelGasto"
+            [conductorDelViaje]="data.viaje?.conductor_nombre ?? null"
+          />
         </form>
       } @else {
         <p>Gasto guardado. Si lo desea, adjunte el recibo o soporte:</p>
@@ -155,7 +163,13 @@ export class VehiculoGastoFormDialog {
         : null) as number | null,
       [Validators.min(0)],
     ],
+    pagado_por: [normalizarPagador(this.data.item?.pagado_por) as Pagador],
+    pagado_por_nombre: [this.data.item?.pagado_por_nombre ?? ''],
   });
+
+  /** El vehículo del gasto: de él salen los choferes con deuda que se sugieren como pagadores. */
+  readonly vehiculoDelGasto: string | null =
+    this.data.viaje?.vehiculo_id ?? this.data.item?.vehiculo_id ?? this.data.vehiculoId ?? null;
 
   constructor() {
     protegerCambios(this.dialogRef, () => this.form);
@@ -172,6 +186,7 @@ export class VehiculoGastoFormDialog {
         concepto: valores.concepto.trim() || null,
         valor: Number(valores.valor),
         odometro: valores.odometro === null ? null : Number(valores.odometro),
+        ...cuerpoPagador(valores.pagado_por, valores.pagado_por_nombre),
       };
       let guardado: VehiculoGasto;
       if (this.data.item) {

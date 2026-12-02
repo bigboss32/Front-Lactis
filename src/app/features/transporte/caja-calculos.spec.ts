@@ -1,0 +1,634 @@
+import {
+  ClienteAnalisis,
+  DeudaTurbo,
+  EstadoCajaTurbo,
+  PuntoCajaTurbo,
+  ResumenTransporte,
+  ViajeAnalisis,
+} from '../../core/models';
+import { CHART_COLORS } from '../../shared/chart';
+import {
+  MAX_VIAJES_EN_GRAFICA,
+  ROTULO_QUESO_PROPIO,
+  aNumero,
+  centavos,
+  choferQuePusoMas,
+  claveDeNombre,
+  cuerpoPagador,
+  datosCajaYDeuda,
+  datosClientes,
+  datosEgresosPorRubro,
+  datosEntradasSalidas,
+  datosUtilidadPorRuta,
+  datosUtilidadPorViaje,
+  deudaCon,
+  deudasPendientes,
+  dividir,
+  entraALaCaja,
+  etiquetaDeTramo,
+  etiquetaPagador,
+  hayPagoAjeno,
+  indicadoresDeTransporte,
+  llaveDeDeuda,
+  mensajeDelProblema,
+  nombreDeLaContraparte,
+  nombreDelCliente,
+  normalizarPagador,
+  opcionesDePesos,
+  pagoValido,
+  pesosCompactos,
+  pesosEnteros,
+  problemaDelPago,
+  resumenDeDeudas,
+  rotuloDelSaldo,
+  rubrosConEgreso,
+  sumarMontos,
+  textoPorcentaje,
+  tipoLlevaContraparte,
+  totalEgresosDe,
+  utilidadPorRuta,
+  viajesSinOdometro,
+} from './caja-calculos';
+
+/** Una deuda de la turbo con lo mínimo que importa para las cuentas. */
+function deuda(
+  contraparte: 'quesera' | 'conductor',
+  nombre: string | null,
+  saldo: string | number,
+): DeudaTurbo {
+  return { contraparte, nombre, prestado: '0', gastos_pagados: '0', pagado: '0', saldo };
+}
+
+function estado(deudas: DeudaTurbo[]): EstadoCajaTurbo {
+  return {
+    hasta: null,
+    vehiculo_id: null,
+    caja: '0',
+    deudas,
+    total_deuda: String(sumarMontos(deudas.map((d) => d.saldo))),
+    por_cobrar: '0',
+    posicion_neta: '0',
+  };
+}
+
+function punto(
+  periodo: string,
+  extra: Partial<PuntoCajaTurbo> = {},
+): PuntoCajaTurbo {
+  return {
+    periodo,
+    entradas: '0',
+    salidas: '0',
+    saldo: '0',
+    deuda: '0',
+    egresos_por_rubro: {},
+    ...extra,
+  };
+}
+
+function viaje(numero: number, extra: Partial<ViajeAnalisis> = {}): ViajeAnalisis {
+  return {
+    viaje_id: `v${numero}`,
+    numero,
+    fecha_salida: '2026-03-10',
+    origen: 'Nápoles',
+    destino: 'Cali',
+    conductor_nombre: null,
+    vehiculo_placa: 'ABC123',
+    estado: 'finalizado',
+    kilos: '1000',
+    kilometros: '100',
+    ingresos_terceros: '0',
+    ingresos_internos: '0',
+    total_ingresos: '0',
+    total_gastos_viaje: '0',
+    utilidad: '0',
+    total_cobrado: '0',
+    saldo_cartera: '0',
+    caja_del_viaje: '0',
+    ...extra,
+  };
+}
+
+function resumen(extra: Partial<ResumenTransporte> = {}): ResumenTransporte {
+  return {
+    desde: '2026-03-01',
+    hasta: '2026-03-31',
+    vehiculo_id: null,
+    viajes_realizados: 4,
+    kilos_transportados: '4000',
+    kilometros: '800',
+    ingresos_terceros: '1000000',
+    ingresos_internos: '200000',
+    total_ingresos: '1200000',
+    total_pago_conductores: '100000',
+    gastos_por_categoria: {},
+    total_gastos: '300000',
+    total_mantenimientos: '50000',
+    total_documentos: '50000',
+    utilidad_operativa: '700000',
+    utilidad_neta: '700000',
+    por_cobrar: '0',
+    serie_mensual: [],
+    ...extra,
+  };
+}
+
+describe('caja-calculos', () => {
+  describe('números', () => {
+    it('aNumero lee montos del servidor (string) y lo ilegible vale 0', () => {
+      expect(aNumero('1250.50')).toBe(1250.5);
+      expect(aNumero(80)).toBe(80);
+      expect(aNumero(null)).toBe(0);
+      expect(aNumero(undefined)).toBe(0);
+      expect(aNumero('abc')).toBe(0);
+      expect(aNumero(Infinity)).toBe(0);
+    });
+
+    it('centavos evita los errores de coma flotante (0,1 + 0,2)', () => {
+      expect(0.1 + 0.2).not.toBe(0.3);
+      expect(centavos(0.1) + centavos(0.2)).toBe(centavos(0.3));
+    });
+
+    it('dividir devuelve null cuando no se puede, nunca NaN ni Infinity', () => {
+      expect(dividir(10, 4)).toBe(2.5);
+      expect(dividir(10, 0)).toBeNull();
+      expect(dividir(0, 0)).toBeNull();
+      expect(dividir(NaN, 5)).toBeNull();
+      expect(dividir(5, Infinity)).toBeNull();
+    });
+
+    it('textoPorcentaje pinta — si no hay cifra', () => {
+      expect(textoPorcentaje(null)).toBe('—');
+      expect(textoPorcentaje(NaN)).toBe('—');
+      expect(textoPorcentaje(58.3333)).toContain('58,3');
+      expect(textoPorcentaje(58.3333)).toContain('%');
+    });
+  });
+
+  describe('quién pagó', () => {
+    it('normalizarPagador trata lo desconocido como la caja (lo de siempre)', () => {
+      expect(normalizarPagador('conductor')).toBe('conductor');
+      expect(normalizarPagador('quesera')).toBe('quesera');
+      expect(normalizarPagador('caja')).toBe('caja');
+      expect(normalizarPagador('otro')).toBe('caja');
+      expect(normalizarPagador(null)).toBe('caja');
+      expect(normalizarPagador(undefined)).toBe('caja');
+    });
+
+    it('cuerpoPagador: el nombre solo viaja si pagó el chofer, y sin espacios de sobra', () => {
+      expect(cuerpoPagador('caja', 'Yojan')).toEqual({ pagado_por: 'caja', pagado_por_nombre: null });
+      expect(cuerpoPagador('quesera', 'Yojan')).toEqual({
+        pagado_por: 'quesera',
+        pagado_por_nombre: null,
+      });
+      expect(cuerpoPagador('conductor', '  Yojan   Pérez ')).toEqual({
+        pagado_por: 'conductor',
+        pagado_por_nombre: 'Yojan Pérez',
+      });
+      expect(cuerpoPagador('conductor', '   ')).toEqual({
+        pagado_por: 'conductor',
+        pagado_por_nombre: null,
+      });
+      expect(cuerpoPagador('conductor', null).pagado_por_nombre).toBeNull();
+    });
+
+    it('etiquetaPagador: nada si pagó la caja, el nombre si pagó el chofer', () => {
+      expect(etiquetaPagador('caja', null)).toBeNull();
+      expect(etiquetaPagador(undefined, null)).toBeNull();
+      expect(etiquetaPagador('quesera', null)).toBe('La quesera');
+      expect(etiquetaPagador('conductor', 'Yojan')).toBe('Chofer: Yojan');
+      expect(etiquetaPagador('conductor', null)).toBe('El chofer');
+    });
+
+    it('hayPagoAjeno solo es cierto si alguna fila no la pagó la caja', () => {
+      expect(hayPagoAjeno([])).toBeFalse();
+      expect(hayPagoAjeno([{ pagado_por: 'caja' }, { pagado_por: null }, {}])).toBeFalse();
+      expect(hayPagoAjeno([{ pagado_por: 'caja' }, { pagado_por: 'quesera' }])).toBeTrue();
+      expect(hayPagoAjeno([{ pagado_por: 'conductor' }])).toBeTrue();
+    });
+
+    it('choferQuePusoMas junta al mismo chofer sin importar mayúsculas ni espacios', () => {
+      const ganador = choferQuePusoMas([
+        { valor: '40000', pagado_por: 'conductor', pagado_por_nombre: 'Yojan Pérez' },
+        { valor: '25000.50', pagado_por: 'conductor', pagado_por_nombre: 'yojan  pérez ' },
+        { valor: '50000', pagado_por: 'conductor', pagado_por_nombre: 'Carlos' },
+        { valor: '999999', pagado_por: 'caja', pagado_por_nombre: null },
+        { valor: '999999', pagado_por: 'quesera', pagado_por_nombre: null },
+      ]);
+      expect(ganador).toEqual({ nombre: 'Yojan Pérez', total: 65000.5 });
+    });
+
+    it('choferQuePusoMas es null si el chofer no puso nada (o puso sin nombre)', () => {
+      expect(choferQuePusoMas([])).toBeNull();
+      expect(choferQuePusoMas([{ valor: '10', pagado_por: 'caja' }])).toBeNull();
+      expect(
+        choferQuePusoMas([{ valor: '10', pagado_por: 'conductor', pagado_por_nombre: null }]),
+      ).toBeNull();
+    });
+  });
+
+  describe('movimientos', () => {
+    it('solo el préstamo y el pago llevan contraparte', () => {
+      expect(tipoLlevaContraparte('prestamo')).toBeTrue();
+      expect(tipoLlevaContraparte('pago')).toBeTrue();
+      expect(tipoLlevaContraparte('aporte')).toBeFalse();
+      expect(tipoLlevaContraparte('retiro')).toBeFalse();
+    });
+
+    it('préstamo y aporte entran a la caja; pago y retiro salen', () => {
+      expect(entraALaCaja('prestamo')).toBeTrue();
+      expect(entraALaCaja('aporte')).toBeTrue();
+      expect(entraALaCaja('pago')).toBeFalse();
+      expect(entraALaCaja('retiro')).toBeFalse();
+    });
+
+    it('nombreDeLaContraparte', () => {
+      expect(nombreDeLaContraparte('quesera', null)).toBe('La quesera');
+      expect(nombreDeLaContraparte('conductor', ' Yojan ')).toBe('Yojan');
+      expect(nombreDeLaContraparte('conductor', null)).toBe('Chofer sin nombre');
+    });
+  });
+
+  describe('deudas', () => {
+    const deudas = [
+      deuda('quesera', null, '500000'),
+      deuda('conductor', 'Yojan Pérez', '120000.50'),
+      deuda('conductor', 'Carlos', '0'),
+      deuda('conductor', 'Pedro', '-30000'),
+    ];
+
+    it('claveDeNombre y llaveDeDeuda juntan "Yojan" y "yojan  "', () => {
+      expect(claveDeNombre('  Yojan   PÉREZ ')).toBe('yojan pérez');
+      expect(claveDeNombre(null)).toBe('');
+      expect(llaveDeDeuda('quesera', 'ignorado')).toBe('quesera');
+      expect(llaveDeDeuda('conductor', 'Yojan  Pérez')).toBe('conductor:yojan pérez');
+    });
+
+    it('la tilde escrita de dos maneras es el mismo chofer', () => {
+      const compuesto = 'Yojan Pérez'; // "é" de una pieza
+      const descompuesto = 'Yojan Pérez'; // "e" + acento suelto
+      expect(compuesto).not.toBe(descompuesto);
+      expect(claveDeNombre(descompuesto)).toBe(claveDeNombre(compuesto));
+      const e = estado([deuda('conductor', compuesto, '40000')]);
+      expect(deudaCon(e, 'conductor', descompuesto)).toBe(40000);
+    });
+
+    it('deudaCon encuentra al chofer por nombre y a la quesera sin nombre', () => {
+      const e = estado(deudas);
+      expect(deudaCon(e, 'quesera', null)).toBe(500000);
+      expect(deudaCon(e, 'conductor', 'yojan  pérez')).toBe(120000.5);
+      expect(deudaCon(e, 'conductor', 'Nadie')).toBe(0);
+      expect(deudaCon(null, 'quesera', null)).toBe(0);
+      expect(deudaCon(undefined, 'conductor', 'Yojan Pérez')).toBe(0);
+    });
+
+    it('deudasPendientes deja fuera lo saldado y lo pagado de más', () => {
+      const pendientes = deudasPendientes(estado(deudas));
+      expect(pendientes.map((d) => d.nombre)).toEqual([null, 'Yojan Pérez']);
+      expect(deudasPendientes(null)).toEqual([]);
+    });
+
+    it('resumenDeDeudas separa quesera y choferes y suma igual que el total', () => {
+      const r = resumenDeDeudas(deudas);
+      expect(r.quesera).toBe(500000);
+      expect(r.choferes).toBe(90000.5);
+      expect(r.total).toBe(590000.5);
+      expect(r.quesera + r.choferes).toBe(r.total);
+    });
+
+    it('sumarMontos suma en centavos sin arrastrar error de coma flotante', () => {
+      expect(sumarMontos(['0.1', '0.2'])).toBe(0.3);
+      expect(sumarMontos([])).toBe(0);
+      expect(sumarMontos(['100', 50, 'x'])).toBe(150);
+    });
+
+    it('rotuloDelSaldo: un saldo negativo no se esconde ni se pinta en cero', () => {
+      expect(rotuloDelSaldo('-30000')).toEqual({
+        texto: 'Pagó de más · a favor de la turbo',
+        aFavor: true,
+        alDia: false,
+      });
+      expect(rotuloDelSaldo('0')).toEqual({ texto: 'Al día', aFavor: false, alDia: true });
+      expect(rotuloDelSaldo('0.004')).toEqual({ texto: 'Al día', aFavor: false, alDia: true });
+      expect(rotuloDelSaldo(500)).toEqual({ texto: 'Debe', aFavor: false, alDia: false });
+    });
+  });
+
+  describe('pago contra deuda (la misma regla del servidor)', () => {
+    it('un pago menor o igual a la deuda es válido', () => {
+      expect(problemaDelPago(100000, 250000)).toBeNull();
+      expect(problemaDelPago(250000, 250000)).toBeNull();
+      expect(pagoValido(250000, 250000)).toBeTrue();
+    });
+
+    it('un pago por encima de la deuda se rechaza, hasta por un centavo', () => {
+      expect(problemaDelPago(250000.01, 250000)).toBe('excede');
+      expect(problemaDelPago(300000, 250000)).toBe('excede');
+      expect(pagoValido(300000, 250000)).toBeFalse();
+    });
+
+    it('con la deuda en cero (o a favor de la turbo) no hay nada que pagar', () => {
+      expect(problemaDelPago(1, 0)).toBe('sin-deuda');
+      expect(problemaDelPago(1, -30000)).toBe('sin-deuda');
+      expect(problemaDelPago(0.004, 0.004)).toBe('sin-deuda');
+      expect(pagoValido(1, 0)).toBeFalse();
+    });
+
+    it('sin valor, en cero o ilegible no se puede guardar', () => {
+      for (const valor of [null, undefined, 0, -5, NaN, Infinity]) {
+        expect(problemaDelPago(valor, 1000)).toBe('sin-valor');
+        expect(pagoValido(valor, 1000)).toBeFalse();
+      }
+    });
+
+    it('compara en centavos: 0,1 + 0,2 contra una deuda de 0,3 es válido', () => {
+      expect(pagoValido(0.1 + 0.2, 0.3)).toBeTrue();
+    });
+
+    it('el aviso nombra a la persona y la deuda real; el vacío no merece aviso', () => {
+      expect(mensajeDelProblema('sin-deuda', 0, 'Yojan')).toBe('La turbo no le debe nada a Yojan.');
+      const excede = mensajeDelProblema('excede', 250000, 'La quesera') ?? '';
+      expect(excede).toContain('La turbo solo le debe');
+      expect(excede).toContain('250.000');
+      expect(excede).toContain('La quesera');
+      expect(excede).toContain('aporte o retiro');
+      expect(mensajeDelProblema('sin-valor', 1000, 'Yojan')).toBeNull();
+      expect(mensajeDelProblema(null, 1000, 'Yojan')).toBeNull();
+    });
+  });
+
+  describe('gráficas de la caja', () => {
+    it('etiquetaDeTramo: dd/MM para día y semana, MM/yyyy para el mes', () => {
+      expect(etiquetaDeTramo('2026-03-09', 'dia')).toBe('09/03');
+      expect(etiquetaDeTramo('2026-03-09', 'semana')).toBe('09/03');
+      expect(etiquetaDeTramo('2026-03-01', 'mes')).toBe('03/2026');
+    });
+
+    it('datosCajaYDeuda: dos líneas, caja y deuda, con montos como número', () => {
+      const serie = [
+        punto('2026-03-01', { saldo: '100000.5', deuda: '40000' }),
+        punto('2026-03-02', { saldo: '-5000', deuda: '40000' }),
+      ];
+      const datos = datosCajaYDeuda(serie, 'dia');
+      expect(datos.labels).toEqual(['01/03', '02/03']);
+      expect(datos.datasets.length).toBe(2);
+      expect(datos.datasets[0].label).toBe('Caja de la turbo');
+      expect(datos.datasets[0].data).toEqual([100000.5, -5000]);
+      expect(datos.datasets[1].label).toBe('Lo que debe la turbo');
+      expect(datos.datasets[1].data).toEqual([40000, 40000]);
+    });
+
+    it('datosCajaYDeuda sin datos da líneas vacías (la página muestra "sin movimientos")', () => {
+      const datos = datosCajaYDeuda([], 'mes');
+      expect(datos.labels).toEqual([]);
+      expect(datos.datasets[0].data).toEqual([]);
+    });
+
+    it('datosEntradasSalidas: una barra de entradas y otra de salidas por tramo', () => {
+      const serie = [
+        punto('2026-01-01', { entradas: '900000', salidas: '300000' }),
+        punto('2026-02-01', { entradas: '0', salidas: '150000' }),
+      ];
+      const datos = datosEntradasSalidas(serie, 'mes');
+      expect(datos.labels).toEqual(['01/2026', '02/2026']);
+      expect(datos.datasets.map((d) => d.label)).toEqual(['Entradas', 'Salidas']);
+      expect(datos.datasets[0].data).toEqual([900000, 0]);
+      expect(datos.datasets[1].data).toEqual([300000, 150000]);
+    });
+
+    it('rubrosConEgreso ordena los conocidos primero y descarta los rubros en cero', () => {
+      const serie = [
+        punto('2026-03-01', {
+          egresos_por_rubro: { documento: '1000', combustible: '5000', raro: '10', peajes: '0' },
+        }),
+        punto('2026-03-02', { egresos_por_rubro: { pago_conductor: '2000', combustible: '1000' } }),
+      ];
+      const rubros = rubrosConEgreso(serie);
+      expect(rubros).not.toContain('peajes');
+      expect(rubros[0]).toBe('combustible');
+      expect(rubros.indexOf('pago_conductor')).toBeLessThan(rubros.indexOf('documento'));
+      expect(rubros[rubros.length - 1]).toBe('raro');
+    });
+
+    it('datosEgresosPorRubro: cada barra apilada suma los egresos del tramo, con rótulos en español', () => {
+      const serie = [
+        punto('2026-03-01', {
+          egresos_por_rubro: { combustible: '5000', pago_conductor: '2000', mantenimiento: '3000' },
+        }),
+        punto('2026-03-02', { egresos_por_rubro: { combustible: '1000' } }),
+      ];
+      const datos = datosEgresosPorRubro(serie, 'dia');
+      const etiquetas = datos.datasets.map((d) => d.label);
+      expect(etiquetas).toContain('Pago al conductor');
+      expect(etiquetas).toContain('Mantenimientos');
+      expect(etiquetas.every((e) => e !== 'pago_conductor' && e !== 'mantenimiento')).toBeTrue();
+      const totalPorTramo = datos.labels?.map((_, i) =>
+        datos.datasets.reduce((suma, d) => suma + Number(d.data[i]), 0),
+      );
+      expect(totalPorTramo).toEqual([10000, 1000]);
+    });
+
+    it('un rubro que el servidor agregue después sale con su nombre, no se pierde', () => {
+      const datos = datosEgresosPorRubro(
+        [punto('2026-03-01', { egresos_por_rubro: { rubro_nuevo: '700' } })],
+        'dia',
+      );
+      expect(datos.datasets.length).toBe(1);
+      expect(datos.datasets[0].label).toBe('rubro_nuevo');
+      expect(datos.datasets[0].data).toEqual([700]);
+    });
+  });
+
+  describe('utilidad por viaje', () => {
+    it('va del más viejo al más nuevo y pinta la pérdida con otro color que la ganancia', () => {
+      const r = datosUtilidadPorViaje([
+        viaje(2, { fecha_salida: '2026-03-12', utilidad: '-80000' }),
+        viaje(1, { fecha_salida: '2026-03-05', utilidad: '250000' }),
+      ]);
+      expect(r.datos.labels).toEqual(['#1 · 05/03', '#2 · 12/03']);
+      expect(r.datos.datasets[0].data).toEqual([250000, -80000]);
+      expect(r.datos.datasets[0].backgroundColor).toEqual([CHART_COLORS[0], CHART_COLORS[3]]);
+      expect(r.mostrados).toBe(2);
+      expect(r.omitidos).toBe(0);
+    });
+
+    it(`solo entran los últimos ${MAX_VIAJES_EN_GRAFICA} y avisa cuántos quedaron fuera`, () => {
+      const muchos = Array.from({ length: 55 }, (_, i) =>
+        viaje(i + 1, { fecha_salida: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`, utilidad: '1' }),
+      );
+      const r = datosUtilidadPorViaje(muchos);
+      expect(r.mostrados).toBe(MAX_VIAJES_EN_GRAFICA);
+      expect(r.omitidos).toBe(55 - MAX_VIAJES_EN_GRAFICA);
+      expect(r.datos.labels?.length).toBe(MAX_VIAJES_EN_GRAFICA);
+    });
+
+    it('con la misma fecha desempata por el número del viaje', () => {
+      const r = datosUtilidadPorViaje([viaje(7), viaje(3)]);
+      expect(r.datos.labels).toEqual(['#3 · 10/03', '#7 · 10/03']);
+    });
+
+    it('sin viajes no revienta', () => {
+      const r = datosUtilidadPorViaje([]);
+      expect(r.mostrados).toBe(0);
+      expect(r.omitidos).toBe(0);
+      expect(r.datos.labels).toEqual([]);
+    });
+  });
+
+  describe('rentabilidad por ruta', () => {
+    const viajes = [
+      viaje(1, { origen: 'Nápoles', destino: 'Cali', total_ingresos: '1000000', total_gastos_viaje: '400000', utilidad: '600000' }),
+      viaje(2, { origen: ' nápoles ', destino: 'CALI', total_ingresos: '500000', total_gastos_viaje: '700000', utilidad: '-200000' }),
+      viaje(3, { origen: 'Mira Valle', destino: 'Cali', total_ingresos: '300000', total_gastos_viaje: '100000', utilidad: '200000' }),
+    ];
+
+    it('agrupa por origen → destino sin distinguir mayúsculas ni espacios', () => {
+      const rutas = utilidadPorRuta(viajes);
+      expect(rutas.length).toBe(2);
+      const napoles = rutas.find((r) => r.ruta === 'Nápoles → Cali');
+      expect(napoles).toEqual({
+        ruta: 'Nápoles → Cali',
+        viajes: 2,
+        ingresos: 1500000,
+        gastos: 1100000,
+        utilidad: 400000,
+      });
+    });
+
+    it('ordena de la más rentable a la menos y la suma de rutas es la suma de viajes', () => {
+      const rutas = utilidadPorRuta(viajes);
+      expect(rutas.map((r) => r.ruta)).toEqual(['Nápoles → Cali', 'Mira Valle → Cali']);
+      expect(rutas.reduce((s, r) => s + r.utilidad, 0)).toBe(600000);
+      expect(rutas.reduce((s, r) => s + r.viajes, 0)).toBe(viajes.length);
+    });
+
+    it('la gráfica de rutas pinta en rojo la ruta con pérdida', () => {
+      const datos = datosUtilidadPorRuta([
+        { ruta: 'A → B', viajes: 1, ingresos: 1, gastos: 5, utilidad: -4 },
+        { ruta: 'C → D', viajes: 1, ingresos: 5, gastos: 1, utilidad: 4 },
+      ]);
+      expect(datos.datasets[0].backgroundColor).toEqual([CHART_COLORS[3], CHART_COLORS[0]]);
+      expect(datos.labels).toEqual(['A → B', 'C → D']);
+    });
+  });
+
+  describe('clientes', () => {
+    const cliente = (extra: Partial<ClienteAnalisis>): ClienteAnalisis => ({
+      cliente_id: 'c1',
+      cliente_nombre: 'Lácteos del Valle',
+      es_interno: false,
+      servicios: 2,
+      kilos: '1000',
+      facturado: '1000000',
+      abonado: '400000',
+      saldo: '600000',
+      ...extra,
+    });
+
+    it('la gráfica apila lo que ya pagó y lo que aún debe, y deja fuera el queso propio', () => {
+      const datos = datosClientes([
+        cliente({}),
+        cliente({ cliente_id: null, cliente_nombre: 'Queso propio', es_interno: true }),
+      ]);
+      expect(datos.labels).toEqual(['Lácteos del Valle']);
+      expect(datos.datasets[0].data).toEqual([400000]);
+      expect(datos.datasets[1].data).toEqual([600000]);
+    });
+
+    it('el queso propio lleva su aclaración en la tabla', () => {
+      expect(nombreDelCliente(cliente({ es_interno: true }))).toBe(ROTULO_QUESO_PROPIO);
+      expect(nombreDelCliente(cliente({}))).toBe('Lácteos del Valle');
+    });
+  });
+
+  describe('indicadores', () => {
+    it('totalEgresosDe junta gastos, conductores, mantenimientos y documentos', () => {
+      expect(totalEgresosDe(resumen())).toBe(500000);
+    });
+
+    it('calcula margen, por km, por kilo y utilidad por viaje', () => {
+      const i = indicadoresDeTransporte(resumen());
+      expect(i.margenPct).toBeCloseTo(58.333, 2);
+      expect(i.ingresoPorKm).toBe(1500);
+      expect(i.costoPorKm).toBe(625);
+      expect(i.ingresoPorKilo).toBe(300);
+      expect(i.costoPorKilo).toBe(125);
+      expect(i.utilidadPorViaje).toBe(175000);
+    });
+
+    it('con divisor en cero devuelve null: nunca NaN ni Infinity', () => {
+      const i = indicadoresDeTransporte(
+        resumen({
+          total_ingresos: '0',
+          utilidad_neta: '0',
+          kilometros: '0',
+          kilos_transportados: '0',
+          viajes_realizados: 0,
+        }),
+      );
+      expect(i).toEqual({
+        margenPct: null,
+        ingresoPorKm: null,
+        costoPorKm: null,
+        ingresoPorKilo: null,
+        costoPorKilo: null,
+        utilidadPorViaje: null,
+      });
+    });
+
+    it('si falta solo el odómetro, lo por kilómetro es null pero lo demás se calcula', () => {
+      const i = indicadoresDeTransporte(resumen({ kilometros: '0' }));
+      expect(i.ingresoPorKm).toBeNull();
+      expect(i.costoPorKm).toBeNull();
+      expect(i.ingresoPorKilo).toBe(300);
+      expect(i.margenPct).not.toBeNull();
+    });
+
+    it('una pérdida da margen negativo, no null', () => {
+      const i = indicadoresDeTransporte(resumen({ utilidad_neta: '-120000' }));
+      expect(i.margenPct).toBeCloseTo(-10, 5);
+    });
+
+    it('viajesSinOdometro cuenta los viajes sin kilómetros', () => {
+      expect(
+        viajesSinOdometro([
+          viaje(1),
+          viaje(2, { kilometros: null }),
+          viaje(3, { kilometros: '0' }),
+          viaje(4, { kilometros: null }),
+        ]),
+      ).toBe(2);
+    });
+  });
+
+  describe('formato y opciones de gráfica', () => {
+    it('pesosCompactos y pesosEnteros', () => {
+      expect(pesosCompactos(1500000)).toMatch(/^\$ /);
+      expect(pesosCompactos('0')).toBe('$ 0');
+      expect(pesosEnteros(1250000)).toBe('$ 1.250.000');
+    });
+
+    it('opcionesDePesos: vertical por defecto; horizontal pone la plata en el eje x', () => {
+      const vertical = opcionesDePesos();
+      expect(vertical.indexAxis).toBe('x');
+      expect(Object.keys(vertical.scales ?? {})).toContain('y');
+
+      const horizontal = opcionesDePesos({ horizontal: true, apilado: true });
+      expect(horizontal.indexAxis).toBe('y');
+      const escalas = horizontal.scales as Record<string, { stacked?: boolean }>;
+      expect(escalas['x'].stacked).toBeTrue();
+      expect(escalas['y'].stacked).toBeTrue();
+    });
+
+    it('el aviso de la gráfica muestra pesos enteros con el rótulo de la serie', () => {
+      const opciones = opcionesDePesos();
+      const etiqueta = opciones.plugins?.tooltip?.callbacks?.label;
+      const texto = etiqueta?.call(
+        {} as never,
+        { dataset: { label: 'Entradas' }, parsed: { y: 1250000, x: 0 } } as never,
+      );
+      expect(texto).toBe('Entradas: $ 1.250.000');
+    });
+  });
+});

@@ -16,19 +16,22 @@ import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { debounceTime, firstValueFrom } from 'rxjs';
 
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
-import { Monto, Vehiculo, Viaje } from '../../core/models';
+import { EstadoCajaTurbo, Monto, MovimientoTurbo, Vehiculo, Viaje } from '../../core/models';
 import { EstadoChip } from '../../shared/estado-chip';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { PageHeader } from '../../shared/page-header';
 import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
-import { dateToIso } from '../../shared/date-utils';
+import { dateToIso, hoyDate } from '../../shared/date-utils';
 import { detalleDeError } from '../../shared/errores-ui';
 import { ordenarFilas } from '../../shared/ordenar-tabla';
+import { aNumero, centavos } from './caja-calculos';
+import { CajaTurboService } from './caja.service';
+import { MovimientoFormDialog } from './movimiento-form.dialog';
 import { VehiculosService } from './vehiculos.service';
 import { ViajeFormDialog } from './viaje-form.dialog';
 import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
@@ -41,17 +44,62 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
     MatInputModule, MatSelectModule, MatButtonModule, MatIconModule,
     MatProgressBarModule, MatTooltipModule, MatDatepickerModule,
     PageHeader, EstadoChip, MoneyPipe, HasPermissionDirective,
-    RangoFechasRapido, MatSortModule,
+    RangoFechasRapido, MatSortModule, RouterLink,
   ],
   templateUrl: './viaje-list.page.html',
   styles: `
     .fila-click { cursor: pointer; }
     .fila-click:hover td { background: color-mix(in srgb, currentColor 5%, transparent); }
     .negativa { color: var(--mat-sys-error); }
+
+    /* La plata de la turbo de un vistazo, arriba de la lista de viajes. */
+    .franja-caja {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: stretch;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .franja-item {
+      flex: 1 1 180px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      background: var(--mat-sys-surface-container-low);
+      color: inherit;
+      text-decoration: none;
+
+      .titulo { display: block; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+      .valor { display: block; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    }
+    a.franja-item:hover, a.franja-item:focus-visible { background: var(--mat-sys-surface-container); }
+    .franja-enlace { align-self: center; }
+    .franja-aviso {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+      font-size: 0.85rem;
+      color: var(--mat-sys-on-surface-variant);
+    }
+
+    /* "Chofer puso $X": el viaje tiene plata que se le debe devolver a alguien. */
+    .chip-puso {
+      display: inline-block;
+      margin: 2px 0 0 6px;
+      padding: 1px 9px;
+      border-radius: 12px;
+      font-size: 0.75rem;
+      line-height: 1.5;
+      white-space: nowrap;
+      background: var(--mat-sys-tertiary-container);
+      color: var(--mat-sys-on-tertiary-container);
+    }
   `,
 })
 export class ViajeListPage implements OnInit {
   private readonly servicio = inject(ViajesService);
+  private readonly cajaService = inject(CajaTurboService);
   private readonly vehiculosService = inject(VehiculosService);
   private readonly dialog = inject(MatDialog);
   private readonly snackbar = inject(MatSnackBar);
@@ -62,7 +110,7 @@ export class ViajeListPage implements OnInit {
   readonly etiquetasEstado = ETIQUETAS_ESTADO_VIAJE;
   readonly columnas = [
     'numero', 'fecha_salida', 'ruta', 'vehiculo', 'conductor',
-    'ingresos', 'gastos', 'utilidad', 'estado',
+    'ingresos', 'cobrado', 'gastos', 'utilidad', 'estado',
   ];
   readonly filas = signal<Viaje[]>([]);
   readonly orden = signal<Sort>({ active: '', direction: '' });
@@ -72,6 +120,7 @@ export class ViajeListPage implements OnInit {
       vehiculo: (f) => f.vehiculo_placa,
       conductor: (f) => f.conductor_nombre,
       ingresos: (f) => Number(f.total_ingresos),
+      cobrado: (f) => Number(f.total_cobrado ?? 0),
       gastos: (f) => Number(f.total_gastos_viaje),
       utilidad: (f) => Number(f.utilidad),
     }),
@@ -87,6 +136,14 @@ export class ViajeListPage implements OnInit {
   readonly page = signal(1);
   readonly pageSize = signal(20);
 
+  /**
+   * La caja de la turbo HOY (con el filtro de vehículo): se pinta arriba de la lista para ver de
+   * un vistazo cuánta plata hay y cuánto se debe. Si la consulta falla se dice, sin tumbar la lista.
+   */
+  readonly estadoCaja = signal<EstadoCajaTurbo | null>(null);
+  readonly errorCaja = signal(false);
+  private turnoCaja = 0;
+
   readonly buscar = new FormControl('', { nonNullable: true });
   readonly estado = new FormControl<string | null>(null);
   readonly vehiculoId = new FormControl<string | null>(null);
@@ -101,6 +158,10 @@ export class ViajeListPage implements OnInit {
     for (const control of filtros) {
       control.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.recargar());
     }
+    // La franja de la caja solo depende del vehículo, no de las fechas ni del estado del viaje.
+    this.vehiculoId.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => void this.cargarCaja());
     firstValueFrom(this.vehiculosService.list({ page_size: 100, estado: 'activo' })).then(
       (pagina) => this.vehiculos.set(pagina.items),
     );
@@ -119,6 +180,48 @@ export class ViajeListPage implements OnInit {
       this.destroyRef,
     );
     this.cargar();
+    void this.cargarCaja();
+  }
+
+  /** Caja, deudas y cartera de la turbo al día de hoy. */
+  async cargarCaja(): Promise<void> {
+    const mia = ++this.turnoCaja;
+    this.errorCaja.set(false);
+    try {
+      const estado = await firstValueFrom(
+        this.cajaService.estado(dateToIso(hoyDate()), this.vehiculoId.value),
+      );
+      if (mia === this.turnoCaja) this.estadoCaja.set(estado);
+    } catch {
+      // Cifras de antes no se dejan a la vista: serían de otro vehículo u otro momento.
+      if (mia === this.turnoCaja) {
+        this.estadoCaja.set(null);
+        this.errorCaja.set(true);
+      }
+    }
+  }
+
+  registrarPrestamo(): void {
+    this.abrirMovimiento('prestamo');
+  }
+
+  pagarDeuda(): void {
+    this.abrirMovimiento('pago');
+  }
+
+  private abrirMovimiento(tipo: 'prestamo' | 'pago'): void {
+    this.dialog
+      .open(MovimientoFormDialog, {
+        width: '600px',
+        maxWidth: '95vw',
+        data: { tipo, vehiculoId: this.vehiculoId.value },
+      })
+      .afterClosed()
+      .subscribe((movimiento?: MovimientoTurbo) => {
+        if (!movimiento) return;
+        this.snackbar.open('Movimiento registrado', 'OK', { duration: 3000 });
+        void this.cargarCaja();
+      });
   }
 
   recargar(): void {
@@ -166,6 +269,20 @@ export class ViajeListPage implements OnInit {
 
   negativo(valor: Monto): boolean {
     return Number(valor) < 0;
+  }
+
+  /** Lo que el chofer puso de su bolsillo en el viaje (la turbo se lo debe). */
+  puestoPorChofer(viaje: Viaje): number {
+    return aNumero(viaje.puesto_por_conductor);
+  }
+
+  puestoPorQuesera(viaje: Viaje): number {
+    return aNumero(viaje.puesto_por_quesera);
+  }
+
+  /** La caja en rojo no se pinta como una cifra más. */
+  cajaNegativa(estado: EstadoCajaTurbo): boolean {
+    return centavos(aNumero(estado.caja)) < 0;
   }
 
   etiquetaEstado(estado: string): string {

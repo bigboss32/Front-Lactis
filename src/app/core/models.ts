@@ -1428,6 +1428,13 @@ export interface ViajeServicio extends TenantFields {
   abonos: AbonoFlete[];
 }
 
+/**
+ * Quién puso la plata de un egreso del vehículo: la caja de la turbo (lo de siempre), el chofer
+ * de su bolsillo (la turbo le queda debiendo) o la quesera directamente (la turbo le queda
+ * debiendo a la quesera).
+ */
+export type Pagador = 'caja' | 'conductor' | 'quesera';
+
 export interface VehiculoGasto extends TenantFields {
   vehiculo_id: string;
   /** Null = gasto general del vehículo (no atado a un viaje). */
@@ -1438,6 +1445,10 @@ export interface VehiculoGasto extends TenantFields {
   valor: Monto;
   odometro: Monto | null;
   adjunto_url: string | null;
+  /** Quién puso la plata. El servidor lo manda siempre ('caja' por defecto). */
+  pagado_por: Pagador | string;
+  /** Solo si pagó el chofer: a quién se le debe. */
+  pagado_por_nombre: string | null;
 }
 
 /** Viaje del listado, con los agregados que calcula el backend (evita N+1). */
@@ -1462,6 +1473,15 @@ export interface Viaje extends TenantFields {
   total_gastos_viaje: Monto;
   utilidad: Monto;
   saldo_cartera: Monto;
+  /**
+   * La plata del viaje, en efectivo. total_gastos_viaje = pago_conductor + gastos_pagados_caja +
+   * puesto_por_conductor + puesto_por_quesera. Opcionales: un servidor viejo no los manda.
+   */
+  total_cobrado?: Monto;
+  gastos_pagados_caja?: Monto;
+  puesto_por_conductor?: Monto;
+  puesto_por_quesera?: Monto;
+  caja_del_viaje?: Monto;
 }
 
 /** Detalle del viaje (= reporte de rentabilidad): servicios y gastos. */
@@ -1481,6 +1501,8 @@ export interface VehiculoMantenimiento extends TenantFields {
   proximo_odometro: Monto | null;
   proxima_fecha: string | null;
   adjunto_url: string | null;
+  pagado_por: Pagador | string;
+  pagado_por_nombre: string | null;
 }
 
 export interface VehiculoDocumento extends TenantFields {
@@ -1492,6 +1514,8 @@ export interface VehiculoDocumento extends TenantFields {
   fecha_vencimiento: string;
   valor: Monto;
   adjunto_url: string | null;
+  pagado_por: Pagador | string;
+  pagado_por_nombre: string | null;
 }
 
 /** Fila de GET /transporte/cartera (saldos de fletes por cliente). */
@@ -1594,4 +1618,170 @@ export interface AlertaMantenimiento {
 export interface AlertasTransporte {
   documentos: AlertaDocumento[];
   mantenimientos: AlertaMantenimiento[];
+}
+
+// ------------------------------------------- caja y deudas de la turbo (transporte)
+export type TipoMovimientoTurbo = 'prestamo' | 'pago' | 'aporte' | 'retiro';
+export type ContraparteTurbo = 'quesera' | 'conductor';
+export type GranularidadCaja = 'dia' | 'semana' | 'mes';
+
+/** Un préstamo, un pago de deuda, un aporte o un retiro de la cuenta de la turbo. */
+export interface MovimientoTurbo extends TenantFields {
+  vehiculo_id: string;
+  vehiculo_placa: string | null;
+  vehiculo_nombre: string | null;
+  fecha: string;
+  tipo: TipoMovimientoTurbo | string;
+  contraparte: ContraparteTurbo | string;
+  /** Solo cuando la contraparte es un chofer. */
+  contraparte_nombre: string | null;
+  valor: Monto;
+  metodo: string;
+  concepto: string | null;
+}
+
+/** Cuerpo de POST /transporte/caja/movimientos. */
+export interface MovimientoTurboPayload {
+  vehiculo_id: string;
+  fecha: string;
+  tipo: TipoMovimientoTurbo;
+  contraparte: ContraparteTurbo;
+  contraparte_nombre: string | null;
+  valor: number;
+  metodo: string;
+  concepto: string | null;
+}
+
+/**
+ * Lo que la turbo le debe a UNA contraparte: la quesera o un chofer (por su nombre).
+ * `saldo` negativo = la turbo le pagó de más (queda a favor de ella).
+ */
+export interface DeudaTurbo {
+  contraparte: ContraparteTurbo | string;
+  /** Null para la quesera. */
+  nombre: string | null;
+  prestado: Monto;
+  gastos_pagados: Monto;
+  pagado: Monto;
+  /** prestado + gastos_pagados − pagado. */
+  saldo: Monto;
+}
+
+/** GET /transporte/caja/estado: cómo está la turbo AL CORTE (sin `hasta`: todo lo registrado). */
+export interface EstadoCajaTurbo {
+  hasta: string | null;
+  vehiculo_id: string | null;
+  /** Efectivo que debería haber en la caja de la turbo. */
+  caja: Monto;
+  deudas: DeudaTurbo[];
+  /** Suma de los saldos de `deudas`. */
+  total_deuda: Monto;
+  /** Cartera de fletes al corte. */
+  por_cobrar: Monto;
+  /** caja + por_cobrar − total_deuda. */
+  posicion_neta: Monto;
+}
+
+export interface EntradasCaja {
+  cobros_fletes: Monto;
+  prestamos: Monto;
+  aportes: Monto;
+  total: Monto;
+}
+
+export interface SalidasCaja {
+  gastos: Monto;
+  pago_conductores: Monto;
+  mantenimientos: Monto;
+  documentos: Monto;
+  /** Devoluciones a la quesera y reintegros a choferes. */
+  pagos_deudas: Monto;
+  retiros: Monto;
+  total: Monto;
+}
+
+/** Todos los egresos del vehículo del período según quién puso la plata. */
+export interface EgresosPorPagador {
+  caja: Monto;
+  conductor: Monto;
+  quesera: Monto;
+  total: Monto;
+}
+
+/** Un tramo del tiempo (día, semana o mes) para las gráficas. */
+export interface PuntoCajaTurbo {
+  /** Primer día del tramo (lunes en semanas, día 1 en meses). */
+  periodo: string;
+  entradas: Monto;
+  salidas: Monto;
+  /** Caja al cierre del tramo. */
+  saldo: Monto;
+  /** Deuda total de la turbo al cierre del tramo. */
+  deuda: Monto;
+  /** Egresos del tramo por rubro, sin importar quién pagó ('pago_conductor', 'mantenimiento'…). */
+  egresos_por_rubro: Record<string, Monto>;
+}
+
+/** GET /transporte/caja: flujo del período, deudas y serie para las gráficas. */
+export interface CajaTurbo {
+  desde: string;
+  hasta: string;
+  vehiculo_id: string | null;
+  granularidad: GranularidadCaja;
+  /** Caja al cierre del día anterior a `desde`. */
+  caja_inicial: Monto;
+  entradas: EntradasCaja;
+  salidas: SalidasCaja;
+  /** entradas.total − salidas.total. */
+  variacion: Monto;
+  /** caja_inicial + variacion (= estado.caja). */
+  caja_final: Monto;
+  egresos_por_pagador: EgresosPorPagador;
+  estado: EstadoCajaTurbo;
+  serie: PuntoCajaTurbo[];
+}
+
+export interface ViajeAnalisis {
+  viaje_id: string;
+  numero: number;
+  fecha_salida: string;
+  origen: string;
+  destino: string;
+  conductor_nombre: string | null;
+  vehiculo_placa: string | null;
+  estado: string;
+  /** Terceros + queso propio. */
+  kilos: Monto;
+  /** Null si falta algún odómetro. */
+  kilometros: Monto | null;
+  ingresos_terceros: Monto;
+  ingresos_internos: Monto;
+  total_ingresos: Monto;
+  /** Incluye el pago del conductor. */
+  total_gastos_viaje: Monto;
+  utilidad: Monto;
+  total_cobrado: Monto;
+  saldo_cartera: Monto;
+  caja_del_viaje: Monto;
+}
+
+/** Fletes del período por cliente. El queso propio va en una sola fila (`es_interno`). */
+export interface ClienteAnalisis {
+  cliente_id: string | null;
+  cliente_nombre: string;
+  es_interno: boolean;
+  servicios: number;
+  kilos: Monto;
+  facturado: Monto;
+  abonado: Monto;
+  saldo: Monto;
+}
+
+/** GET /transporte/analisis: cada viaje del período y cada cliente de sus fletes. */
+export interface AnalisisTransporte {
+  desde: string;
+  hasta: string;
+  vehiculo_id: string | null;
+  viajes: ViajeAnalisis[];
+  clientes: ClienteAnalisis[];
 }
