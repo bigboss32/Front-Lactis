@@ -363,6 +363,42 @@ describe('MovimientoFormDialog', () => {
       expect(payload.concepto).toBe('Arreglo de la llanta');
     });
 
+    it('un préstamo del administrador se guarda sin nombre y sin pedirlo', async () => {
+      await abrir({ tipo: 'prestamo', vehiculoId: 'veh-1' });
+      await ponerValor(150000);
+      dialogo.form.controls.contraparte.setValue('admin');
+      // Un nombre que quedó escrito de antes (de elegir un chofer) no viaja
+      dialogo.form.controls.contraparte_nombre.setValue('Yojan');
+      await estabilizar();
+      expect(dialogo.puedeGuardar()).toBeTrue();
+      expect(texto()).toContain('El administrador');
+      expect(texto()).not.toContain('Nombre del chofer');
+
+      await dialogo.guardar();
+
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.tipo).toBe('prestamo');
+      expect(payload.contraparte).toBe('admin');
+      expect(payload.contraparte_nombre).toBeNull();
+      expect(payload.valor).toBe(150000);
+    });
+
+    it('el pago al administrador viaja como admin, con su deuda y sin nombre', async () => {
+      const DEBE_ADMIN: DeudaTurbo = {
+        ...DEBE_QUESERA, contraparte: 'admin', prestado: '200000', pagado: '0', saldo: '200000',
+      };
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'admin', valor: 80000 }, (c) => {
+        c.respuestaEstado = of(estadoCon(DEBE_QUESERA, DEBE_ADMIN));
+      });
+      expect(dialogo.deudaActual()).toBe(200000);
+      expect(dialogo.puedeGuardar()).toBeTrue();
+      await dialogo.guardar();
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.contraparte).toBe('admin');
+      expect(payload.contraparte_nombre).toBeNull();
+      expect(payload.valor).toBe(80000);
+    });
+
     it('un aporte es siempre de la quesera: aunque antes se eligiera un chofer, no viaja su nombre', async () => {
       await abrir({ tipo: 'prestamo', vehiculoId: 'veh-1' });
       dialogo.form.controls.contraparte.setValue('conductor');

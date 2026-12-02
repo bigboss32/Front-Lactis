@@ -23,6 +23,7 @@ import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { PageHeader } from '../../shared/page-header';
 import { CantidadPipe, MoneyPipe } from '../../shared/pipes';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
+import { ESTILOS_BARRA_FILTROS, ESTILOS_TABLAS } from './estilos-transporte';
 import { VehiculoDetailDialog } from './vehiculo-detail.dialog';
 import { VehiculoFormDialog } from './vehiculo-form.dialog';
 import { VehiculosService } from './vehiculos.service';
@@ -42,7 +43,7 @@ interface ConteoDocumentos {
     PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective,
   ],
   templateUrl: './vehiculo-list.page.html',
-  styles: `
+  styles: [ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, `
     .fila-click { cursor: pointer; }
     .fila-click:hover td { background: color-mix(in srgb, currentColor 5%, transparent); }
 
@@ -62,7 +63,7 @@ interface ConteoDocumentos {
       .badge.rojo  { color: #e57373; }
       .badge.ambar { color: #ffb74d; }
     }
-  `,
+  `],
 })
 export class VehiculoListPage implements OnInit {
   private readonly servicio = inject(VehiculosService);

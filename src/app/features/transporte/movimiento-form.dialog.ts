@@ -148,6 +148,7 @@ const METODOS = [
             <mat-select formControlName="contraparte" required>
               <mat-option value="quesera">La quesera</mat-option>
               <mat-option value="conductor">Un chofer</mat-option>
+              <mat-option value="admin">El administrador</mat-option>
             </mat-select>
           </mat-form-field>
           @if (contraparteActual() === 'conductor') {
@@ -501,6 +502,8 @@ export class MovimientoFormDialog {
     } else if (tipoLlevaContraparte(v.tipo) && v.contraparte === 'conductor') {
       contraparte = 'conductor';
       nombre = v.contraparte_nombre.split(/\s+/).filter(Boolean).join(' ') || null;
+    } else if (tipoLlevaContraparte(v.tipo) && v.contraparte === 'admin') {
+      contraparte = 'admin';
     }
     return {
       vehiculo_id: v.vehiculo_id!,

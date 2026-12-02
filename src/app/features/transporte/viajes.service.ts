@@ -106,6 +106,14 @@ export class ViajesService extends CrudService<Viaje, ViajePayload> {
     return this.api.post<ViajeDetalle>(`${this.base}/${id}/reabrir`);
   }
 
+  /**
+   * Elimina el viaje (queda inactivo). Si ya tiene abonos cobrados el servidor lo rechaza, salvo que
+   * se pida expresamente con `conAbonos`: así la plata recibida nunca se borra por descuido.
+   */
+  eliminar(id: string, conAbonos = false): Observable<void> {
+    return this.api.delete(`${this.base}/${id}${conAbonos ? '?con_abonos=true' : ''}`);
+  }
+
   /** Anula el viaje y sus servicios en cascada (exige cero abonos). */
   anular(id: string): Observable<ViajeDetalle> {
     return this.api.post<ViajeDetalle>(`${this.base}/${id}/anular`);

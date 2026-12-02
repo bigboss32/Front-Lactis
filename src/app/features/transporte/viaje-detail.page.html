@@ -86,24 +86,28 @@
 
     <!-- ------------------------------------------------- totales del viaje -->
     <div class="kpi-grid">
-      <mat-card class="total-card">
+      <mat-card class="total-card tono-ingreso">
+        <mat-icon class="icono" aria-hidden="true">trending_up</mat-icon>
         <p class="titulo">Ingresos</p>
         <p class="valor">{{ v.total_ingresos | money }}</p>
         <p class="sub">
           Terceros {{ v.ingresos_terceros | money }} · Queso propio {{ v.ingresos_internos | money }}
         </p>
       </mat-card>
-      <mat-card class="total-card">
+      <mat-card class="total-card tono-gasto">
+        <mat-icon class="icono" aria-hidden="true">receipt_long</mat-icon>
         <p class="titulo">Gastos</p>
         <p class="valor">{{ v.total_gastos_viaje | money }}</p>
         <p class="sub">Incluye pago del conductor ({{ v.pago_conductor | money }})</p>
       </mat-card>
-      <mat-card class="total-card">
+      <mat-card class="total-card tono-caja">
+        <mat-icon class="icono" aria-hidden="true">savings</mat-icon>
         <p class="titulo">Utilidad</p>
         <p class="valor" [class.negativa]="negativo(v.utilidad)">{{ v.utilidad | money }}</p>
         <p class="sub">Ingresos menos gastos del viaje</p>
       </mat-card>
-      <mat-card class="total-card">
+      <mat-card class="total-card tono-cobrar">
+        <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
         <p class="titulo">Por cobrar</p>
         <p class="valor">{{ v.saldo_cartera | money }}</p>
         <p class="sub">Saldo pendiente de los fletes a crédito</p>

@@ -21,6 +21,7 @@ import { debounceTime, firstValueFrom } from 'rxjs';
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
 import {
   CajaTurbo,
+  ContraparteTurbo,
   DeudaTurbo,
   GranularidadCaja,
   Monto,
@@ -51,6 +52,7 @@ import {
   rotuloDelSaldo,
   sumarMontos,
 } from './caja-calculos';
+import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { CajaTurboService } from './caja.service';
 import { MovimientoFormDialog } from './movimiento-form.dialog';
 import { VehiculosService } from './vehiculos.service';
@@ -149,7 +151,8 @@ const TRAMO: Record<GranularidadCaja, string> = {
 
       @if (caja(); as c) {
         <div class="kpi-grid">
-          <mat-card class="total-card">
+          <mat-card class="total-card tono-caja">
+            <mat-icon class="icono" aria-hidden="true">account_balance_wallet</mat-icon>
             <p class="titulo">Caja de la turbo</p>
             <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
             <p class="sub">
@@ -161,24 +164,30 @@ const TRAMO: Record<GranularidadCaja, string> = {
             </p>
           </mat-card>
 
-          <mat-card class="total-card">
+          <mat-card class="total-card tono-deuda">
+            <mat-icon class="icono" aria-hidden="true">money_off</mat-icon>
             <p class="titulo">Debe la turbo</p>
             <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
             <p class="sub">
               A la quesera {{ deudas().quesera | money: true }} ·
+              @if (deudas().administrador !== 0) {
+                al administrador {{ deudas().administrador | money: true }} ·
+              }
               a choferes {{ deudas().choferes | money: true }}
             </p>
           </mat-card>
 
           <a class="kpi-enlace" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-cobrar">
+              <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
               <p class="titulo">Por cobrar</p>
               <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
               <p class="sub">Fletes que los clientes aún deben</p>
             </mat-card>
           </a>
 
-          <mat-card class="total-card">
+          <mat-card class="total-card tono-neto">
+            <mat-icon class="icono" aria-hidden="true">account_balance</mat-icon>
             <p class="titulo">Posición neta</p>
             <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
               {{ c.estado.posicion_neta | money: true }}
@@ -201,7 +210,7 @@ const TRAMO: Record<GranularidadCaja, string> = {
                 <tr><th scope="row">Cobros de fletes</th><td>{{ c.entradas.cobros_fletes | money: true }}</td></tr>
                 <tr><th scope="row">Préstamos recibidos</th><td>{{ c.entradas.prestamos | money: true }}</td></tr>
                 <tr><th scope="row">Aportes (plata que no se devuelve)</th><td>{{ c.entradas.aportes | money: true }}</td></tr>
-                <tr class="subtotal"><th scope="row">Total entradas</th><td>+ {{ c.entradas.total | money: true }}</td></tr>
+                <tr class="subtotal entra"><th scope="row">Total entradas</th><td>+ {{ c.entradas.total | money: true }}</td></tr>
                 <tr class="grupo"><th colspan="2">Salidas</th></tr>
                 <tr><th scope="row">Gastos del vehículo</th><td>{{ c.salidas.gastos | money: true }}</td></tr>
                 <tr><th scope="row">Pago a conductores</th><td>{{ c.salidas.pago_conductores | money: true }}</td></tr>
@@ -209,7 +218,7 @@ const TRAMO: Record<GranularidadCaja, string> = {
                 <tr><th scope="row">Documentos</th><td>{{ c.salidas.documentos | money: true }}</td></tr>
                 <tr><th scope="row">Pagos de deudas (quesera y choferes)</th><td>{{ c.salidas.pagos_deudas | money: true }}</td></tr>
                 <tr><th scope="row">Retiros de utilidades</th><td>{{ c.salidas.retiros | money: true }}</td></tr>
-                <tr class="subtotal"><th scope="row">Total salidas</th><td>− {{ c.salidas.total | money: true }}</td></tr>
+                <tr class="subtotal sale"><th scope="row">Total salidas</th><td>− {{ c.salidas.total | money: true }}</td></tr>
                 <tr class="total final">
                   <th scope="row">Caja al final</th>
                   <td [class.negativa]="negativo(c.caja_final)">{{ c.caja_final | money: true }}</td>
@@ -363,6 +372,7 @@ const TRAMO: Record<GranularidadCaja, string> = {
           <mat-select [formControl]="contraparte">
             <mat-option [value]="null">Todos</mat-option>
             <mat-option value="quesera">La quesera</mat-option>
+            <mat-option value="admin">El administrador</mat-option>
             <mat-option value="conductor">Choferes</mat-option>
           </mat-select>
         </mat-form-field>
@@ -466,38 +476,18 @@ const TRAMO: Record<GranularidadCaja, string> = {
       </mat-card>
     </div>
   `,
-  styles: `
+  styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, `
     .barra-carga { margin-bottom: 16px; }
 
-    .total-card {
-      height: 100%;
-      padding: 14px 16px;
-
-      .titulo { margin: 0; font-size: 0.8rem; color: var(--mat-sys-on-surface-variant); }
-      .valor { margin: 2px 0 0; font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-      .sub { margin: 2px 0 0; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+    .chart-card, .flujo-card, .deudas-card {
+      padding: 18px;
+      border-radius: 16px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      box-shadow: none;
     }
-
-    .negativa { color: var(--mat-sys-error); }
-
-    .kpi-enlace {
-      display: block;
-      border-radius: 12px;
-      color: inherit;
-      text-decoration: none;
-      cursor: pointer;
-
-      .total-card { transition: transform 0.15s ease, box-shadow 0.15s ease; }
-
-      &:hover .total-card,
-      &:focus-visible .total-card {
-        transform: translateY(-2px);
-        box-shadow: var(--mat-sys-level3, 0 4px 8px 3px rgba(0, 0, 0, 0.15));
-      }
-    }
-
-    .chart-card, .flujo-card, .deudas-card { padding: 16px; }
     .deudas-card { margin-bottom: 24px; }
+    /* La tabla de deudas toma el color de su tarjeta: sin una caja blanca dentro de otra gris. */
+    .deudas-card table.mat-mdc-table { background: transparent; }
     .fila-flujo { margin-bottom: 24px; align-items: start; }
 
     h3 { margin: 0; font-size: 0.95rem; font-weight: 500; }
@@ -526,6 +516,10 @@ const TRAMO: Record<GranularidadCaja, string> = {
       border-top: 1px solid var(--mat-sys-outline-variant);
     }
     table.flujo tr.total th, table.flujo tr.total td { font-weight: 600; }
+    /* Lo que entra se lee en verde y lo que sale en rojo, sin leer el signo. */
+    table.flujo tr.entra td { color: color-mix(in srgb, #2e9e5b 80%, var(--mat-sys-on-surface)); }
+    table.flujo tr.sale td { color: var(--mat-sys-error); }
+    table.flujo tr.grupo th { border-top: 0; }
     table.flujo tr.final th, table.flujo tr.final td {
       border-top: 2px solid var(--mat-sys-outline);
       font-size: 1rem;
@@ -556,7 +550,7 @@ const TRAMO: Record<GranularidadCaja, string> = {
       .deudas-card td.mat-mdc-footer-cell { display: flex; justify-content: space-between; border: 0; padding: 2px 0; }
       .deudas-card td.mat-mdc-footer-cell:empty { display: none; }
     }
-  `,
+  `],
 })
 export class CajaTurboPage implements OnInit {
   private readonly servicio = inject(CajaTurboService);
@@ -762,7 +756,7 @@ export class CajaTurboPage implements OnInit {
     this.abrirMovimiento({
       tipo: 'pago',
       vehiculoId: this.vehiculoId.value,
-      contraparte: fila ? (fila.contraparte as 'quesera' | 'conductor') : undefined,
+      contraparte: fila ? (fila.contraparte as ContraparteTurbo) : undefined,
       contraparteNombre: fila?.nombre ?? null,
       // El diálogo lo recorta a lo que de verdad se debe hoy.
       valor: fila ? aNumero(fila.saldo) : null,
@@ -776,7 +770,7 @@ export class CajaTurboPage implements OnInit {
   private abrirMovimiento(data: {
     tipo: TipoMovimientoTurbo;
     vehiculoId: string | null;
-    contraparte?: 'quesera' | 'conductor';
+    contraparte?: ContraparteTurbo;
     contraparteNombre?: string | null;
     valor?: number | null;
   }): void {

@@ -162,8 +162,9 @@ export function entraALaCaja(tipo: string): boolean {
   return tipo === 'prestamo' || tipo === 'aporte';
 }
 
-/** "La quesera" o el nombre del chofer. */
+/** "La quesera", "El administrador" o el nombre del chofer. */
 export function nombreDeLaContraparte(contraparte: string, nombre: string | null): string {
+  if (contraparte === 'admin') return 'El administrador';
   return contraparte === 'conductor' ? (nombre?.trim() || 'Chofer sin nombre') : 'La quesera';
 }
 
@@ -182,15 +183,17 @@ function esLaMisma(deuda: DeudaTurbo, contraparte: string, nombre: string | null
   if (contraparte === 'conductor') {
     return deuda.contraparte === 'conductor' && claveDeNombre(deuda.nombre) === claveDeNombre(nombre);
   }
-  return deuda.contraparte === 'quesera';
+  // La quesera y el administrador son una sola cuenta cada uno, sin nombre
+  return deuda.contraparte === contraparte;
 }
 
 /**
- * Identifica una deuda para elegirla en una lista: 'quesera' o 'conductor:yojan perez'. El
+ * Identifica una deuda para elegirla en una lista: 'quesera', 'admin' o 'conductor:yojan perez'. El
  * chofer se junta por su nombre sin importar mayúsculas ni espacios de sobra, como en el servidor.
  */
 export function llaveDeDeuda(contraparte: string, nombre: string | null): string {
-  return contraparte === 'conductor' ? `conductor:${claveDeNombre(nombre)}` : 'quesera';
+  if (contraparte === 'conductor') return `conductor:${claveDeNombre(nombre)}`;
+  return contraparte === 'admin' ? 'admin' : 'quesera';
 }
 
 /** Lo que la turbo debe a esa contraparte según el estado (0 si nunca le ha debido). */
@@ -211,22 +214,31 @@ export function deudasPendientes(estado: EstadoCajaTurbo | null | undefined): De
 export interface ResumenDeDeudas {
   /** Saldo con la quesera (negativo = la turbo le pagó de más). */
   quesera: number;
+  /** Saldo con el administrador (negativo = la turbo le pagó de más). */
+  administrador: number;
   /** Suma de los saldos con todos los choferes. */
   choferes: number;
-  /** quesera + choferes: es lo mismo que `total_deuda` del servidor. */
+  /** quesera + administrador + choferes: es lo mismo que `total_deuda` del servidor. */
   total: number;
 }
 
-/** Cuánto de lo que debe la turbo es a la quesera y cuánto a choferes (suma exacta, en centavos). */
+/** Cuánto de lo que debe la turbo es a la quesera, al administrador y a choferes (suma exacta, en centavos). */
 export function resumenDeDeudas(deudas: DeudaTurbo[]): ResumenDeDeudas {
   let quesera = 0;
+  let administrador = 0;
   let choferes = 0;
   for (const deuda of deudas) {
     const cts = centavos(aNumero(deuda.saldo));
     if (deuda.contraparte === 'conductor') choferes += cts;
+    else if (deuda.contraparte === 'admin') administrador += cts;
     else quesera += cts;
   }
-  return { quesera: quesera / 100, choferes: choferes / 100, total: (quesera + choferes) / 100 };
+  return {
+    quesera: quesera / 100,
+    administrador: administrador / 100,
+    choferes: choferes / 100,
+    total: (quesera + administrador + choferes) / 100,
+  };
 }
 
 /** Suma exacta (en centavos) de una columna de montos. */

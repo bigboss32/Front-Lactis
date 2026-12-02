@@ -26,10 +26,12 @@ import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { PageHeader } from '../../shared/page-header';
 import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
-import { dateToIso, hoyDate } from '../../shared/date-utils';
-import { detalleDeError } from '../../shared/errores-ui';
+import { ConfirmDialog } from '../../shared/confirm-dialog';
+import { comoFecha, dateToIso, hoyDate } from '../../shared/date-utils';
+import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { ordenarFilas } from '../../shared/ordenar-tabla';
-import { aNumero, centavos } from './caja-calculos';
+import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
+import { aNumero, centavos, pesosEnteros } from './caja-calculos';
 import { CajaTurboService } from './caja.service';
 import { MovimientoFormDialog } from './movimiento-form.dialog';
 import { VehiculosService } from './vehiculos.service';
@@ -47,10 +49,8 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
     RangoFechasRapido, MatSortModule, RouterLink,
   ],
   templateUrl: './viaje-list.page.html',
-  styles: `
+  styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, `
     .fila-click { cursor: pointer; }
-    .fila-click:hover td { background: color-mix(in srgb, currentColor 5%, transparent); }
-    .negativa { color: var(--mat-sys-error); }
 
     /* La plata de la turbo de un vistazo, arriba de la lista de viajes. */
     .franja-caja {
@@ -61,19 +61,46 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       margin-bottom: 16px;
     }
     .franja-item {
-      flex: 1 1 180px;
-      padding: 10px 14px;
-      border-radius: 12px;
-      border: 1px solid var(--mat-sys-outline-variant);
-      background: var(--mat-sys-surface-container-low);
+      flex: 1 1 200px;
+      padding: 10px 14px 10px 22px;
       color: inherit;
       text-decoration: none;
 
-      .titulo { display: block; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
-      .valor { display: block; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+      .titulo {
+        display: block;
+        padding-right: 44px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--mat-sys-on-surface-variant);
+      }
+      .valor {
+        display: block;
+        margin-top: 2px;
+        font-size: 1.35rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+      .icono { top: 50%; transform: translateY(-50%); }
     }
-    a.franja-item:hover, a.franja-item:focus-visible { background: var(--mat-sys-surface-container); }
     .franja-enlace { align-self: center; }
+
+    /* La ruta no se parte en dos renglones: «Nápoles → Cali» se lee de un golpe. */
+    td[data-label='Ruta'] { white-space: nowrap; }
+
+    /* El botón de eliminar no grita: gris hasta que se le acerca el cursor. */
+    .table-card th.col-acciones,
+    .table-card td.col-acciones { width: 56px; padding-right: 8px; }
+    .table-card td.col-acciones button { color: var(--mat-sys-on-surface-variant); }
+    .table-card td.col-acciones button:hover,
+    .table-card td.col-acciones button:focus-visible { color: var(--mat-sys-error); }
+    /* En el celular la fila es una tarjeta: el botón vuelve a ocupar su ancho y queda a la derecha. */
+    @media (max-width: 700px) {
+      .table-card th.col-acciones,
+      .table-card td.col-acciones { width: auto; padding-right: 0; }
+    }
+    .negativa { color: var(--mat-sys-error); }
     .franja-aviso {
       display: flex;
       align-items: center;
@@ -92,10 +119,12 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       font-size: 0.75rem;
       line-height: 1.5;
       white-space: nowrap;
-      background: var(--mat-sys-tertiary-container);
-      color: var(--mat-sys-on-tertiary-container);
+      font-weight: 500;
+      /* Ámbar suave: avisa sin gritar, y se lee igual en claro y en oscuro. */
+      background: color-mix(in srgb, #d99a00 20%, transparent);
+      color: color-mix(in srgb, #b07c00 62%, var(--mat-sys-on-surface));
     }
-  `,
+  `],
 })
 export class ViajeListPage implements OnInit {
   private readonly servicio = inject(ViajesService);
@@ -110,7 +139,7 @@ export class ViajeListPage implements OnInit {
   readonly etiquetasEstado = ETIQUETAS_ESTADO_VIAJE;
   readonly columnas = [
     'numero', 'fecha_salida', 'ruta', 'vehiculo', 'conductor',
-    'ingresos', 'cobrado', 'gastos', 'utilidad', 'estado',
+    'ingresos', 'cobrado', 'gastos', 'utilidad', 'estado', 'acciones',
   ];
   readonly filas = signal<Viaje[]>([]);
   readonly orden = signal<Sort>({ active: '', direction: '' });
@@ -303,5 +332,38 @@ export class ViajeListPage implements OnInit {
 
   abrirDetalle(viaje: Viaje): void {
     this.router.navigate(['/transporte/viajes', viaje.id]);
+  }
+
+  /**
+   * «Eliminar» de una fila. Pide confirmar y, si el viaje ya tiene plata cobrada, lo dice con la
+   * cifra: esa plata es un registro de caja y se borra junto con el viaje, así que NO se pide el
+   * borrado «con sus abonos» sin que quien confirma lo haya leído. Si el servidor se opone (por
+   * ejemplo, hay un gasto del chofer que ya se le pagó) se muestra su motivo tal cual.
+   */
+  eliminarViaje(viaje: Viaje, evento?: Event): void {
+    evento?.stopPropagation(); // la fila entera abre el detalle
+    const cobrado = aNumero(viaje.total_cobrado);
+    const conAbonos = centavos(cobrado) > 0;
+    const que = `el viaje Nº ${viaje.numero} (${viaje.origen} → ${viaje.destino}, ${comoFecha(viaje.fecha_salida)})`;
+    const mensaje = conAbonos
+      ? `¿Eliminar ${que}? Tiene ${pesosEnteros(cobrado)} cobrados en abonos: también se borran, y la caja ` +
+        'de la turbo baja esa cifra. El viaje deja de contar en la caja, la cartera y los resúmenes.'
+      : `¿Eliminar ${que}? Deja de contar en la caja, la cartera y los resúmenes.`;
+    this.dialog
+      .open(ConfirmDialog, {
+        data: { titulo: 'Eliminar viaje', mensaje, accion: 'Eliminar', peligro: true },
+      })
+      .afterClosed()
+      .subscribe(async (confirmado) => {
+        if (!confirmado) return;
+        try {
+          await firstValueFrom(this.servicio.eliminar(viaje.id, conAbonos));
+          this.snackbar.open('Viaje eliminado', 'OK', { duration: 3000 });
+          void this.cargarCaja();
+          await this.cargar();
+        } catch (err) {
+          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible eliminar el viaje');
+        }
+      });
   }
 }

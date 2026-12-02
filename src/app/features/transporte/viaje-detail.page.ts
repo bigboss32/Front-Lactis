@@ -19,6 +19,7 @@ import { EstadoChip } from '../../shared/estado-chip';
 import { PageHeader } from '../../shared/page-header';
 import { CantidadPipe, MoneyPipe } from '../../shared/pipes';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
+import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { AbonoFleteFormDialog } from './abono-flete-form.dialog';
 import { AbonosFleteListDialog } from './abonos-flete-list.dialog';
 import { aNumero, choferQuePusoMas, deudaCon, hayPagoAjeno } from './caja-calculos';
@@ -46,9 +47,15 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
     PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, PagoChip,
   ],
   templateUrl: './viaje-detail.page.html',
-  styles: `
+  styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, `
     /* La plata del viaje: la cuenta que suma el total de gastos, de arriba abajo. */
-    .plata-card { margin-bottom: 16px; padding: 16px; }
+    .plata-card {
+      margin-bottom: 16px;
+      padding: 18px;
+      border-radius: 16px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      box-shadow: none;
+    }
     .plata-card h3 { margin: 0 0 8px; font-size: 0.95rem; font-weight: 500; }
     table.plata { width: 100%; border-collapse: collapse; }
     table.plata th, table.plata td { padding: 5px 0; font-size: 0.9rem; font-weight: 400; text-align: left; }
@@ -63,7 +70,10 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
 
     .ficha {
       margin-bottom: 16px;
-      padding: 16px;
+      padding: 18px;
+      border-radius: 16px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      box-shadow: none;
     }
     .info-grid {
       display: grid;
@@ -79,14 +89,6 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       color: var(--mat-sys-on-surface-variant);
       white-space: pre-line;
     }
-    .total-card {
-      padding: 14px 16px;
-
-      .titulo { margin: 0; font-size: 0.8rem; color: var(--mat-sys-on-surface-variant); }
-      .valor { margin: 2px 0 0; font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-      .sub { margin: 2px 0 0; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
-    }
-    .negativa { color: var(--mat-sys-error); }
     .seccion-header {
       display: flex;
       flex-wrap: wrap;
@@ -120,7 +122,7 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
     // cualquier regla de Material sobre la fila gana por especificidad. Se
     // reafirma aquí para que ocultar el pie sin filas funcione siempre.
     tr[hidden] { display: none; }
-  `,
+  `],
 })
 export class ViajeDetailPage implements OnInit {
   private readonly servicio = inject(ViajesService);

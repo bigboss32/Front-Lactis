@@ -12,6 +12,7 @@ import { CarteraFleteCliente } from '../../core/models';
 import { PageHeader } from '../../shared/page-header';
 import { MoneyPipe } from '../../shared/pipes';
 import { detalleDeError } from '../../shared/errores-ui';
+import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { CarteraClienteDetalleDialog } from './cartera-cliente-detalle.dialog';
 import { ViajesService } from './viajes.service';
 
@@ -28,6 +29,30 @@ import { ViajesService } from './viajes.service';
         titulo="Cartera de fletes"
         subtitulo="Saldos pendientes de cobro por cliente, ordenados por saldo"
       />
+
+      <!-- Las tres cifras de la cartera de un vistazo; el detalle por cliente va abajo. -->
+      @if (!errorCarga() && filas().length > 0) {
+        <div class="kpi-grid">
+          <mat-card class="total-card tono-cobrar">
+            <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
+            <p class="titulo">Por cobrar</p>
+            <p class="valor">{{ totalSaldo() | money }}</p>
+            <p class="sub">Lo que los clientes aún deben de fletes</p>
+          </mat-card>
+          <mat-card class="total-card tono-dato">
+            <mat-icon class="icono" aria-hidden="true">groups</mat-icon>
+            <p class="titulo">Clientes con saldo</p>
+            <p class="valor">{{ filas().length }}</p>
+            <p class="sub">Cada uno con fletes sin pagar completos</p>
+          </mat-card>
+          <mat-card class="total-card tono-gasto">
+            <mat-icon class="icono" aria-hidden="true">local_shipping</mat-icon>
+            <p class="titulo">Fletes pendientes</p>
+            <p class="valor">{{ fletesPendientes() }}</p>
+            <p class="sub">Servicios de flete con saldo por cobrar</p>
+          </mat-card>
+        </div>
+      }
 
       <mat-card class="table-card tarjetas alto-limitado">
         @if (cargando()) {
@@ -119,7 +144,7 @@ import { ViajesService } from './viajes.service';
       </mat-card>
     </div>
   `,
-  styles: `
+  styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, `
     .mat-mdc-footer-cell { font-weight: 600; }
 
     .fila-click { cursor: pointer; }
@@ -137,7 +162,7 @@ import { ViajesService } from './viajes.service';
     // cualquier regla de Material sobre la fila gana por especificidad. Se
     // reafirma aquí para que ocultar el pie sin filas funcione siempre.
     tr[hidden] { display: none; }
-  `,
+  `],
 })
 export class CarteraFletesPage implements OnInit {
   private readonly servicio = inject(ViajesService);
@@ -155,6 +180,10 @@ export class CarteraFletesPage implements OnInit {
 
   readonly totalSaldo = computed(() =>
     this.filas().reduce((acum, fila) => acum + Number(fila.saldo), 0),
+  );
+
+  readonly fletesPendientes = computed(() =>
+    this.filas().reduce((acum, fila) => acum + Number(fila.servicios_pendientes), 0),
   );
 
   ngOnInit(): void {

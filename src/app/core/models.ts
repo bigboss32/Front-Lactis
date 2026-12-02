@@ -1622,7 +1622,8 @@ export interface AlertasTransporte {
 
 // ------------------------------------------- caja y deudas de la turbo (transporte)
 export type TipoMovimientoTurbo = 'prestamo' | 'pago' | 'aporte' | 'retiro';
-export type ContraparteTurbo = 'quesera' | 'conductor';
+/** 'admin' = el administrador del negocio cuando presta de su bolsillo (una sola cuenta, sin nombre). */
+export type ContraparteTurbo = 'quesera' | 'conductor' | 'admin';
 export type GranularidadCaja = 'dia' | 'semana' | 'mes';
 
 /** Un préstamo, un pago de deuda, un aporte o un retiro de la cuenta de la turbo. */
@@ -1653,12 +1654,12 @@ export interface MovimientoTurboPayload {
 }
 
 /**
- * Lo que la turbo le debe a UNA contraparte: la quesera o un chofer (por su nombre).
+ * Lo que la turbo le debe a UNA contraparte: la quesera, el administrador o un chofer (por su nombre).
  * `saldo` negativo = la turbo le pagó de más (queda a favor de ella).
  */
 export interface DeudaTurbo {
   contraparte: ContraparteTurbo | string;
-  /** Null para la quesera. */
+  /** Null para la quesera y el administrador. */
   nombre: string | null;
   prestado: Monto;
   gastos_pagados: Monto;

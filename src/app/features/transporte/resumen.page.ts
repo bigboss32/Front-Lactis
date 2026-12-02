@@ -49,6 +49,7 @@ import {
   utilidadPorRuta,
   viajesSinOdometro,
 } from './caja-calculos';
+import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS } from './estilos-transporte';
 import { CajaTurboService } from './caja.service';
 import { ETIQUETAS_CATEGORIA_GASTO } from './transporte-gastos.service';
 import { VehiculosService } from './vehiculos.service';
@@ -120,7 +121,8 @@ function primerDiaDelMes(): Date {
 
       @if (resumen(); as r) {
         <div class="kpi-grid">
-          <mat-card class="total-card">
+          <mat-card class="total-card tono-dato">
+            <mat-icon class="icono" aria-hidden="true">local_shipping</mat-icon>
             <p class="titulo">Viajes realizados</p>
             <p class="valor">{{ r.viajes_realizados }}</p>
             <p class="sub">
@@ -129,19 +131,22 @@ function primerDiaDelMes(): Date {
             </p>
           </mat-card>
 
-          <mat-card class="total-card">
+          <mat-card class="total-card tono-ingreso">
+            <mat-icon class="icono" aria-hidden="true">trending_up</mat-icon>
             <p class="titulo">Ingresos de terceros</p>
             <p class="valor">{{ r.ingresos_terceros | money }}</p>
             <p class="sub">Fletes cobrados a clientes</p>
           </mat-card>
 
-          <mat-card class="total-card">
+          <mat-card class="total-card tono-neto">
+            <mat-icon class="icono" aria-hidden="true">inventory_2</mat-icon>
             <p class="titulo">Queso propio (interno)</p>
             <p class="valor">{{ r.ingresos_internos | money }}</p>
             <p class="sub">Valorado a tarifa por kilo; no genera cartera</p>
           </mat-card>
 
-          <mat-card class="total-card">
+          <mat-card class="total-card tono-gasto">
+            <mat-icon class="icono" aria-hidden="true">receipt_long</mat-icon>
             <p class="titulo">Gastos del período</p>
             <p class="valor">{{ totalEgresos(r) | money }}</p>
             <p class="sub">
@@ -152,7 +157,8 @@ function primerDiaDelMes(): Date {
             </p>
           </mat-card>
 
-          <mat-card class="total-card">
+          <mat-card class="total-card tono-caja">
+            <mat-icon class="icono" aria-hidden="true">savings</mat-icon>
             <p class="titulo">Utilidad neta</p>
             <p class="valor" [class.negativa]="negativo(r.utilidad_neta)">
               {{ r.utilidad_neta | money }}
@@ -163,7 +169,8 @@ function primerDiaDelMes(): Date {
           </mat-card>
 
           <a class="kpi-enlace" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-cobrar">
+              <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
               <p class="titulo">Por cobrar hoy</p>
               <p class="valor">{{ r.por_cobrar | money }}</p>
               <p class="sub">Cartera total de fletes, no solo del rango</p>
@@ -175,17 +182,20 @@ function primerDiaDelMes(): Date {
         <h2 class="titulo-seccion">La caja de la turbo</h2>
         @if (caja(); as c) {
           <div class="kpi-grid">
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-caja">
+              <mat-icon class="icono" aria-hidden="true">account_balance_wallet</mat-icon>
               <p class="titulo">Caja de la turbo</p>
               <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
               <p class="sub">Efectivo que debería haber al final del rango</p>
             </mat-card>
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-deuda">
+              <mat-icon class="icono" aria-hidden="true">money_off</mat-icon>
               <p class="titulo">Debe la turbo</p>
               <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
               <p class="sub">A la quesera y a choferes, por lo que prestaron o pusieron</p>
             </mat-card>
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-neto">
+              <mat-icon class="icono" aria-hidden="true">account_balance</mat-icon>
               <p class="titulo">Posición neta</p>
               <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
                 {{ c.estado.posicion_neta | money: true }}
@@ -193,7 +203,8 @@ function primerDiaDelMes(): Date {
               <p class="sub">Caja + por cobrar − lo que debe la turbo</p>
             </mat-card>
             <a class="kpi-enlace" routerLink="/transporte/caja" matTooltip="Abrir caja y deudas">
-              <mat-card class="total-card">
+              <mat-card class="total-card tono-dato">
+                <mat-icon class="icono" aria-hidden="true">swap_horiz</mat-icon>
                 <p class="titulo">Caja y deudas</p>
                 <p class="valor enlace-valor">Ver el detalle <mat-icon>arrow_forward</mat-icon></p>
                 <p class="sub">Préstamos, pagos y deudas con cada persona</p>
@@ -214,32 +225,38 @@ function primerDiaDelMes(): Date {
         @if (indicadores(); as ind) {
           <h2 class="titulo-seccion">Indicadores del período</h2>
           <div class="kpi-grid">
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-neto">
+              <mat-icon class="icono" aria-hidden="true">percent</mat-icon>
               <p class="titulo">Margen</p>
               <p class="valor" [class.negativa]="ind.margenPct !== null && ind.margenPct < 0">{{ porcentaje(ind.margenPct) }}</p>
               <p class="sub">Utilidad neta ÷ ingresos{{ ind.margenPct === null ? ' · sin ingresos en el período' : '' }}</p>
             </mat-card>
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-ingreso">
+              <mat-icon class="icono" aria-hidden="true">trending_up</mat-icon>
               <p class="titulo">Ingreso por km</p>
               <p class="valor">{{ ind.ingresoPorKm | money: true }}</p>
               <p class="sub">Ingresos ÷ kilómetros recorridos{{ ind.ingresoPorKm === null ? ' · sin kilómetros registrados' : '' }}</p>
             </mat-card>
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-gasto">
+              <mat-icon class="icono" aria-hidden="true">local_gas_station</mat-icon>
               <p class="titulo">Costo por km</p>
               <p class="valor">{{ ind.costoPorKm | money: true }}</p>
               <p class="sub">Gastos de todo tipo ÷ kilómetros{{ ind.costoPorKm === null ? ' · sin kilómetros registrados' : '' }}</p>
             </mat-card>
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-ingreso">
+              <mat-icon class="icono" aria-hidden="true">scale</mat-icon>
               <p class="titulo">Ingreso por kilo</p>
               <p class="valor">{{ ind.ingresoPorKilo | money: true }}</p>
               <p class="sub">Ingresos ÷ kilos transportados{{ ind.ingresoPorKilo === null ? ' · sin kilos en el período' : '' }}</p>
             </mat-card>
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-gasto">
+              <mat-icon class="icono" aria-hidden="true">scale</mat-icon>
               <p class="titulo">Costo por kilo</p>
               <p class="valor">{{ ind.costoPorKilo | money: true }}</p>
               <p class="sub">Gastos de todo tipo ÷ kilos transportados{{ ind.costoPorKilo === null ? ' · sin kilos en el período' : '' }}</p>
             </mat-card>
-            <mat-card class="total-card">
+            <mat-card class="total-card tono-caja">
+              <mat-icon class="icono" aria-hidden="true">functions</mat-icon>
               <p class="titulo">Utilidad promedio por viaje</p>
               <p class="valor" [class.negativa]="ind.utilidadPorViaje !== null && ind.utilidadPorViaje < 0">{{ ind.utilidadPorViaje | money }}</p>
               <p class="sub">Utilidad neta ÷ viajes realizados{{ ind.utilidadPorViaje === null ? ' · sin viajes en el período' : '' }}</p>
@@ -430,39 +447,10 @@ function primerDiaDelMes(): Date {
       }
     </div>
   `,
-  styles: `
+  styles: [ESTILOS_CIFRAS, ESTILOS_BARRA_FILTROS, `
     .barra-carga { margin-bottom: 16px; }
 
-    .total-card {
-      height: 100%;
-      padding: 14px 16px;
-
-      .titulo { margin: 0; font-size: 0.8rem; color: var(--mat-sys-on-surface-variant); }
-      .valor { margin: 2px 0 0; font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-      .sub { margin: 2px 0 0; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
-      .enlace-valor { display: flex; align-items: center; gap: 6px; font-size: 1rem; }
-    }
-
-    .negativa { color: var(--mat-sys-error); }
-
     .titulo-seccion { margin: 8px 0 12px; font-size: 1.1rem; font-weight: 500; }
-
-    // La tarjeta de cartera es un enlace: mismo realce al pasar que en el dashboard.
-    .kpi-enlace {
-      display: block;
-      border-radius: 12px;
-      color: inherit;
-      text-decoration: none;
-      cursor: pointer;
-
-      .total-card { transition: transform 0.15s ease, box-shadow 0.15s ease; }
-
-      &:hover .total-card,
-      &:focus-visible .total-card {
-        transform: translateY(-2px);
-        box-shadow: var(--mat-sys-level3, 0 4px 8px 3px rgba(0, 0, 0, 0.15));
-      }
-    }
 
     // El aviso de una sección que no se pudo consultar: el resto del tablero sigue en pie.
     .aviso-seccion {
@@ -531,7 +519,7 @@ function primerDiaDelMes(): Date {
       .clientes-card tr.mat-mdc-footer-row { display: block; padding: 8px 12px; }
       .clientes-card td.mat-mdc-footer-cell { display: flex; justify-content: space-between; border: 0; padding: 2px 0; }
     }
-  `,
+  `],
 })
 export class TransporteResumenPage implements OnInit {
   private readonly servicio = inject(ViajesService);

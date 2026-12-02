@@ -1,15 +1,17 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/core';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { Observable, Subject, of, throwError } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import { EstadoCajaTurbo, MovimientoTurbo, Page, Vehiculo, Viaje } from '../../core/models';
 import { dateToIso, hoyDate } from '../../shared/date-utils';
+import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { CajaTurboService } from './caja.service';
 import { MovimientoFormDialog } from './movimiento-form.dialog';
@@ -88,6 +90,7 @@ function pagina<T>(items: T[]): Page<T> {
 class ViajesFalso {
   respuesta: Observable<Page<Viaje>> = of(pagina([CON_PLATA_AJENA, TODO_CAJA, SERVIDOR_VIEJO]));
   list = jasmine.createSpy('list').and.callFake((): Observable<Page<Viaje>> => this.respuesta);
+  eliminar = jasmine.createSpy('eliminar').and.callFake((): Observable<void> => of(undefined));
 }
 
 class CajaFalsa {
@@ -105,15 +108,25 @@ describe('ViajeListPage: la plata de la turbo', () => {
   let dialogoAbierto: jasmine.Spy;
   let avisar: jasmine.Spy;
   let movimientoAlCerrar: MovimientoTurbo | undefined;
+  let viajes: ViajesFalso;
+  /** Lo que responde el diálogo de confirmar: true = el usuario confirma. */
+  let confirma = true;
+  let tienePermisos = true;
+
+  beforeEach(() => {
+    confirma = true;
+    tienePermisos = true;
+  });
 
   const armar = async (preparar?: (caja: CajaFalsa, viajes: ViajesFalso) => void): Promise<void> => {
     caja = new CajaFalsa();
-    const viajes = new ViajesFalso();
+    viajes = new ViajesFalso();
     preparar?.(caja, viajes);
     movimientoAlCerrar = undefined;
-    dialogoAbierto = jasmine
-      .createSpy('open')
-      .and.callFake(() => ({ afterClosed: () => of(movimientoAlCerrar) }));
+    // El diálogo de confirmar (texto, `accion`) responde `confirma`; el del movimiento, el movimiento
+    dialogoAbierto = jasmine.createSpy('open').and.callFake((componente: unknown) => ({
+      afterClosed: () => of(componente === ConfirmDialog ? confirma : movimientoAlCerrar),
+    }));
     avisar = jasmine.createSpy('open');
     await TestBed.configureTestingModule({
       imports: [ViajeListPage, NoopAnimationsModule],
@@ -140,7 +153,7 @@ describe('ViajeListPage: la plata de la turbo', () => {
         { provide: EstadoFiltrosService, useValue: { vincular: () => {} } },
         {
           provide: AuthService,
-          useValue: { hasPermission: () => true, perfil: () => null, esSuperadmin: () => false },
+          useValue: { hasPermission: () => tienePermisos, perfil: () => null, esSuperadmin: () => false },
         },
       ],
     }).compileComponents();
@@ -298,6 +311,106 @@ describe('ViajeListPage: la plata de la turbo', () => {
       await armar();
       expect(texto()).toContain('Registrar préstamo');
       expect(texto()).toContain('Pagar deuda');
+    });
+  });
+
+  describe('eliminar un viaje', () => {
+    const botones = (): HTMLButtonElement[] =>
+      Array.from(
+        fixture.nativeElement.querySelectorAll('.alto-limitado td.col-acciones button'),
+      ) as HTMLButtonElement[];
+
+    const datosDelDialogo = (): { titulo: string; mensaje: string; accion: string; peligro: boolean } =>
+      dialogoAbierto.calls.mostRecent().args[1].data;
+
+    it('cada fila trae su botón «Eliminar», rotulado con el número del viaje', async () => {
+      await armar();
+      expect(botones().length).toBe(3);
+      expect(botones().map((b) => b.getAttribute('aria-label'))).toEqual([
+        'Eliminar el viaje 1', 'Eliminar el viaje 2', 'Eliminar el viaje 3',
+      ]);
+    });
+
+    it('sin permiso de eliminar no hay botón', async () => {
+      tienePermisos = false;
+      await armar();
+      expect(botones().length).toBe(0);
+    });
+
+    it('tocar el botón no abre el detalle del viaje', async () => {
+      await armar();
+      const router = TestBed.inject(Router);
+      const navegar = spyOn(router, 'navigate').and.resolveTo(true);
+      botones()[1].click();
+      await estabilizar();
+      expect(navegar).not.toHaveBeenCalled();
+    });
+
+    it('un viaje sin plata cobrada se elimina sin hablar de abonos, y la lista y la caja se recargan', async () => {
+      await armar();
+      const listadas = viajes.list.calls.count();
+      const cajas = caja.estado.calls.count();
+      botones()[1].click(); // viaje 2: cobrado 0
+      await estabilizar();
+
+      const dialogo = datosDelDialogo();
+      expect(dialogo.titulo).toBe('Eliminar viaje');
+      expect(dialogo.mensaje).toContain('el viaje Nº 2 (Nápoles → Cali, 10/03/2026)');
+      expect(dialogo.mensaje).not.toContain('abonos');
+      expect(dialogo.peligro).toBeTrue();
+      expect(viajes.eliminar).toHaveBeenCalledOnceWith('v-2', false);
+      expect(avisar).toHaveBeenCalledWith('Viaje eliminado', 'OK', { duration: 3000 });
+      expect(viajes.list.calls.count()).toBe(listadas + 1);
+      expect(caja.estado.calls.count()).toBe(cajas + 1);
+    });
+
+    it('un viaje con plata cobrada dice cuánto es y pide borrarlo CON sus abonos', async () => {
+      await armar();
+      botones()[0].click(); // viaje 1: cobrado 800.000
+      await estabilizar();
+
+      const dialogo = datosDelDialogo();
+      expect(dialogo.mensaje).toContain('$ 800.000');
+      expect(dialogo.mensaje).toContain('cobrados en abonos');
+      expect(dialogo.mensaje).toContain('la caja de la turbo baja esa cifra');
+      expect(viajes.eliminar).toHaveBeenCalledOnceWith('v-1', true);
+    });
+
+    it('un servidor viejo (sin total_cobrado) no manda el borrado con abonos', async () => {
+      await armar();
+      botones()[2].click(); // viaje 3: sin el campo
+      await estabilizar();
+      expect(viajes.eliminar).toHaveBeenCalledOnceWith('v-3', false);
+    });
+
+    it('si se cancela no se elimina nada ni se recarga', async () => {
+      await armar();
+      confirma = false;
+      const listadas = viajes.list.calls.count();
+      botones()[0].click();
+      await estabilizar();
+      expect(viajes.eliminar).not.toHaveBeenCalled();
+      expect(avisar).not.toHaveBeenCalled();
+      expect(viajes.list.calls.count()).toBe(listadas);
+    });
+
+    it('si el servidor se opone muestra su motivo tal cual y no dice que eliminó', async () => {
+      await armar();
+      viajes.eliminar.and.returnValue(
+        throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 422,
+              error: { error: { detail: 'No se puede hacer este cambio: Yojan ya cobró' } },
+            }),
+        ),
+      );
+      const listadas = viajes.list.calls.count();
+      botones()[0].click();
+      await estabilizar();
+      expect(avisar).toHaveBeenCalledTimes(1);
+      expect(avisar.calls.mostRecent().args[0]).toBe('No se puede hacer este cambio: Yojan ya cobró');
+      expect(viajes.list.calls.count()).toBe(listadas);
     });
   });
 

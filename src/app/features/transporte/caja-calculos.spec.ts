@@ -52,7 +52,7 @@ import {
 
 /** Una deuda de la turbo con lo mínimo que importa para las cuentas. */
 function deuda(
-  contraparte: 'quesera' | 'conductor',
+  contraparte: 'quesera' | 'conductor' | 'admin',
   nombre: string | null,
   saldo: string | number,
 ): DeudaTurbo {
@@ -287,6 +287,34 @@ describe('caja-calculos', () => {
       const pendientes = deudasPendientes(estado(deudas));
       expect(pendientes.map((d) => d.nombre)).toEqual([null, 'Yojan Pérez']);
       expect(deudasPendientes(null)).toEqual([]);
+    });
+
+    it('el administrador es una deuda aparte, sin nombre, que no se confunde con la quesera', () => {
+      expect(nombreDeLaContraparte('admin', null)).toBe('El administrador');
+      expect(llaveDeDeuda('admin', 'ignorado')).toBe('admin');
+      const e = estado([
+        deuda('quesera', null, '500000'),
+        deuda('admin', null, '120000'),
+        deuda('conductor', 'Yojan Pérez', '90000'),
+      ]);
+      expect(deudaCon(e, 'admin', null)).toBe(120000);
+      expect(deudaCon(e, 'quesera', null)).toBe(500000);
+      expect(deudaCon(estado([deuda('quesera', null, '500000')]), 'admin', null)).toBe(0);
+      expect(deudaCon(estado([deuda('admin', null, '120000')]), 'quesera', null)).toBe(0);
+    });
+
+    it('resumenDeDeudas con administrador: los tres saldos suman el total', () => {
+      const r = resumenDeDeudas([
+        deuda('quesera', null, '500000'),
+        deuda('admin', null, '120000.25'),
+        deuda('conductor', 'Yojan Pérez', '90000'),
+        deuda('conductor', 'Carlos', '10.1'),
+      ]);
+      expect(r.quesera).toBe(500000);
+      expect(r.administrador).toBe(120000.25);
+      expect(r.choferes).toBe(90010.1);
+      expect(r.total).toBe(710010.35);
+      expect(r.quesera + r.administrador + r.choferes).toBeCloseTo(r.total, 2);
     });
 
     it('resumenDeDeudas separa quesera y choferes y suma igual que el total', () => {
