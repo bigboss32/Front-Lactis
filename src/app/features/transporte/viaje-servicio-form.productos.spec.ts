@@ -285,4 +285,41 @@ describe('ViajeServicioFormDialog: productos del flete', () => {
     expect(dialogo.totalProductos()).toBe(1_080_000);
     expect(dialogo.form.controls.es_interno.disabled).toBeTrue();
   });
+
+  // ---------------------------------------------- el sentido con que se pidió el flete
+  const tituloDelDialogo = (): string =>
+    ((fixture.nativeElement as HTMLElement).querySelector('h2')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+  it('un flete nuevo arranca en el sentido pedido y el título lo dice', async () => {
+    await abrir(viajesFalso(), { sentidoInicial: 'regreso' });
+    expect(dialogo.form.controls.sentido.value).toBe('regreso');
+    expect(tituloDelDialogo()).toBe('Nuevo flete de regreso');
+  });
+
+  it('al editar manda el sentido del flete, no el pedido', async () => {
+    await abrir(viajesFalso(), { servicio: fleteDeAntes(), sentidoInicial: 'regreso' });
+    expect(dialogo.form.controls.sentido.value).toBe('ida');
+    expect(tituloDelDialogo()).toBe('Editar flete de ida');
+  });
+
+  it('el título sigue al selector Ida/Regreso', async () => {
+    await abrir(viajesFalso());
+    expect(tituloDelDialogo()).toBe('Nuevo flete de ida');
+    dialogo.form.controls.sentido.setValue('regreso');
+    await estabilizar();
+    expect(tituloDelDialogo()).toBe('Nuevo flete de regreso');
+  });
+
+  it('al guardar cierra con el flete que devolvió el servidor', async () => {
+    const viajes = await abrirNuevo();
+    const guardado = { id: 's-9', sentido: 'regreso' };
+    viajes.agregarServicio.and.returnValue(of(guardado));
+    producto(0).patchValue({ descripcion: 'Queso', unidad: 'kg', cantidad: 10, precio: 1200 });
+    await estabilizar();
+
+    await dialogo.guardar();
+
+    const ref = TestBed.inject(MatDialogRef) as unknown as { close: jasmine.Spy };
+    expect(ref.close).toHaveBeenCalledWith(guardado);
+  });
 });

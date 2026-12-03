@@ -69,7 +69,7 @@ export interface AbonosFleteDialogData {
                 <td mat-cell *matCellDef="let abono" class="col-acciones abono-eliminar">
                   <button
                     mat-icon-button
-                    *hasPermission="'transporte:crear'"
+                    *hasPermission="'transporte:eliminar'"
                     matTooltip="Eliminar este abono (registrado por error)"
                     aria-label="Eliminar este abono"
                     [disabled]="eliminando()"

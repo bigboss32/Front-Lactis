@@ -14,7 +14,7 @@ import { ViajeServicioFormData, ViajeServicioFormDialog } from './viaje-servicio
 import { ViajesService } from './viajes.service';
 
 /**
- * Crear clientes sin salir de «Nuevo servicio de flete»: el panelito «¿No está? Crear cliente nuevo»
+ * Crear clientes sin salir de «Nuevo flete de ida/regreso»: el panelito «¿No está? Crear cliente nuevo»
  * y el atajo que pasa a un cliente ocasional al directorio para poder dejarle el flete a crédito.
  */
 

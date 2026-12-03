@@ -52,6 +52,8 @@ export interface ViajeServicioFormData {
   viaje: ViajeDetalle;
   /** Servicio a editar; si falta, se crea uno nuevo. */
   servicio?: ViajeServicio;
+  /** Sentido con el que arranca un flete NUEVO (el de la tarjeta o vista desde la que se pidió). Al editar manda el del servicio. */
+  sentidoInicial?: 'ida' | 'regreso';
 }
 
 /**
@@ -80,7 +82,7 @@ export interface ViajeServicioFormData {
   // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
   host: { class: 'dlg-transporte' },
   template: `
-    <h2 mat-dialog-title>{{ data.servicio ? 'Editar servicio' : 'Nuevo servicio de flete' }}</h2>
+    <h2 mat-dialog-title>{{ titulo() }}</h2>
     <mat-dialog-content>
       <form [formGroup]="form" class="form-grid" id="form-servicio" (ngSubmit)="guardar()">
         <div class="full toggles">
@@ -459,7 +461,7 @@ export class ViajeServicioFormDialog {
 
   readonly form = this.fb.group({
     sentido: [
-      (this.data.servicio?.sentido ?? 'ida') as 'ida' | 'regreso',
+      (this.data.servicio?.sentido ?? this.data.sentidoInicial ?? 'ida') as 'ida' | 'regreso',
       Validators.required,
     ],
     es_interno: [this.data.servicio?.es_interno ?? false],
@@ -494,6 +496,13 @@ export class ViajeServicioFormDialog {
 
   /** Re-emite en cada cambio del formulario para recalcular en vivo. */
   private readonly cambios = toSignal(this.form.valueChanges);
+
+  /** «Nuevo flete de ida» / «Editar flete de regreso»: sigue al selector Ida/Regreso en vivo. */
+  readonly titulo = computed(() => {
+    this.cambios();
+    const s = this.form.controls.sentido.value === 'regreso' ? 'regreso' : 'ida';
+    return `${this.data.servicio ? 'Editar' : 'Nuevo'} flete de ${s}`;
+  });
 
   readonly unidades = UNIDADES;
   /** Tarifa base del vehículo: se sugiere como precio de un producto que se mide en kilos. */
@@ -898,21 +907,23 @@ export class ViajeServicioFormDialog {
           lineas,
         };
       }
+      // Se cierra con el flete que devolvió el servidor: la página lee de ahí en qué sentido quedó.
+      let guardado: ViajeServicio | undefined;
       if (this.data.servicio) {
-        await firstValueFrom(
+        guardado = await firstValueFrom(
           this.servicio.actualizarServicio(this.data.viaje.id, this.data.servicio.id, payload),
         );
       } else {
-        await firstValueFrom(
+        guardado = await firstValueFrom(
           this.servicio.agregarServicio(this.data.viaje.id, {
             ...payload,
             pagado_de_contado: interno ? false : valores.pagado_de_contado,
           }),
         );
       }
-      this.dialogRef.close(true);
+      this.dialogRef.close(guardado ?? true);
     } catch (err) {
-      avisarErrorAlGuardar(this.snackbar, err, 'No fue posible guardar el servicio');
+      avisarErrorAlGuardar(this.snackbar, err, 'No fue posible guardar el flete');
     } finally {
       this.guardando.set(false);
     }

@@ -4,6 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
@@ -12,12 +13,13 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
 import { UPLOADS_BASE } from '../../core/api.service';
+import { AuthService } from '../../core/auth/auth.service';
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
 import { Monto, MovimientoTurbo, VehiculoGasto, ViajeDetalle, ViajeServicio } from '../../core/models';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { EstadoChip } from '../../shared/estado-chip';
 import { PageHeader } from '../../shared/page-header';
-import { CantidadPipe, MoneyPipe } from '../../shared/pipes';
+import { CantidadPipe, MoneyPipe, pesosExactos } from '../../shared/pipes';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { AbonoFleteFormDialog } from './abono-flete-form.dialog';
@@ -29,46 +31,59 @@ import { PagoChip } from './pago-chip';
 import { ProductosFlete } from './productos-flete';
 import { ETIQUETAS_CATEGORIA_GASTO, TransporteGastosService } from './transporte-gastos.service';
 import { VehiculoGastoFormDialog } from './vehiculo-gasto-form.dialog';
+import {
+  GrupoSentido,
+  Sentido,
+  cts,
+  cuadresDelViaje,
+  cuentaEnCobrado,
+  grupoDeSentido,
+  porCobrarDe,
+  rutaDe,
+  sentidoDe,
+  sumaGastosCts,
+} from './viaje-cuentas';
 import { ViajeFinalizarDialog } from './viaje-finalizar.dialog';
 import { ViajeFormDialog } from './viaje-form.dialog';
 import { ViajeServicioFormDialog } from './viaje-servicio-form.dialog';
 import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
 
+/** Qué sección se ve en el celular (en el PC se ven todas). */
+type Vista = Sentido | 'gastos' | 'plata';
+
+/** Qué se le ofrece a un flete: la MISMA pregunta que se hace el servidor antes de aceptarlo. */
+interface AccionesFlete {
+  abonar: boolean;
+  verAbonos: boolean;
+  editar: boolean;
+  eliminar: boolean;
+  anular: boolean;
+  /** Tiene abonos: el servidor no deja eliminarlo ni anularlo. */
+  conAbonos: boolean;
+  /** Hay algo que poner en el menú ⋮. */
+  menu: boolean;
+}
+
 /**
- * Detalle del viaje: la pantalla de trabajo del módulo. Aquí se cargan los
- * fletes (servicios) y los gastos, se cobra la cartera y se cierra el viaje.
- * Es el reporte de rentabilidad por viaje: los totales los calcula el backend.
+ * Detalle del viaje: la pantalla de trabajo del módulo. Aquí se cargan los fletes (ida y regreso)
+ * y los gastos, se cobra la cartera y se cierra el viaje. Es el reporte de rentabilidad por
+ * viaje: los totales los calcula el backend; la pantalla solo los reparte por sentido y comprueba
+ * al centavo que el reparto da la cifra del servidor (ver viaje-cuentas.ts). Si no cuadra, lo dice.
+ *
+ * En el PC se ve todo a la vez; en el celular (≤ 700 px) un selector elige qué sección se ve. Las
+ * cuatro secciones están siempre en el DOM: la que no está elegida lleva `.fuera-de-vista`, que
+ * solo oculta en el celular.
  */
 @Component({
   selector: 'app-viaje-detail',
   imports: [
     DatePipe, RouterLink,
-    MatCardModule, MatTableModule, MatButtonModule, MatIconModule,
+    MatCardModule, MatTableModule, MatButtonModule, MatIconModule, MatMenuModule,
     MatProgressBarModule, MatTooltipModule,
     PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, PagoChip, ProductosFlete,
   ],
   templateUrl: './viaje-detail.page.html',
   styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, `
-    /* La plata del viaje: la cuenta que suma el total de gastos, de arriba abajo. */
-    .plata-card {
-      margin-bottom: 16px;
-      padding: 18px;
-      border-radius: 16px;
-      border: 1px solid var(--mat-sys-outline-variant);
-      box-shadow: none;
-    }
-    .plata-card h3 { margin: 0 0 8px; font-size: 0.95rem; font-weight: 500; }
-    table.plata { width: 100%; border-collapse: collapse; }
-    table.plata th, table.plata td { padding: 5px 0; font-size: 0.9rem; font-weight: 400; text-align: left; }
-    table.plata td { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    table.plata tr.total th, table.plata tr.total td {
-      font-weight: 600;
-      border-top: 1px solid var(--mat-sys-outline-variant);
-    }
-    table.plata tr.separado th, table.plata tr.separado td { padding-top: 14px; }
-    table.plata .accion { display: block; margin-top: 4px; text-align: right; }
-    .plata-nota { margin: 10px 0 0; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
-
     .ficha {
       margin-bottom: 16px;
       padding: 18px;
@@ -89,9 +104,6 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       .ficha { padding: 14px; margin-bottom: 12px; border-radius: 14px; }
       .info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
       .info-grid .etq { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; }
-      .plata-card { border-radius: 14px; }
-      table.plata th, table.plata td { padding: 6px 0; }
-      table.plata th { padding-right: 10px; }
     }
     .observaciones {
       margin: 12px 0 0;
@@ -109,16 +121,6 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       h2 { margin: 0; font-size: 1.1rem; font-weight: 500; }
     }
     .tabla-seccion { margin-bottom: 8px; }
-    .chip-sentido {
-      display: inline-block;
-      padding: 2px 10px;
-      border-radius: 12px;
-      font-size: 0.75rem;
-      font-weight: 500;
-      white-space: nowrap;
-      background: color-mix(in srgb, currentColor 10%, transparent);
-      color: var(--mat-sys-on-surface-variant);
-    }
     .cliente-directorio {
       display: inline-flex;
       align-items: center;
@@ -132,6 +134,248 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
     // cualquier regla de Material sobre la fila gana por especificidad. Se
     // reafirma aquí para que ocultar el pie sin filas funcione siempre.
     tr[hidden] { display: none; }
+
+    /* — utilidades por pantalla (con :host para ganarle al display de los botones de Material) — */
+    @media (min-width: 701px) { :host .solo-celular { display: none; } }
+    @media (max-width: 700px) {
+      :host .solo-escritorio, :host .fuera-de-vista { display: none; }
+      /* La regla del celular de ESTILOS_CIFRAS (.total-card .sub = 0,4,0 con los atributos) le gana a la genérica. */
+      :host .total-card .sub.solo-escritorio { display: none; }
+      /* Esa misma regla recorta los subtítulos a 3 renglones. Un aviso «No cuadra» se lee entero
+         (con la cifra y el «Recargue la página»): (0,6,0) le gana a su (0,4,0). */
+      :host .total-card .sub.aviso-cuadre { display: block; -webkit-line-clamp: unset; overflow: visible; }
+    }
+    .solo-lectores {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    /* — avisos — */
+    .aviso-estado {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin: 0 0 16px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border-left: 4px solid var(--mat-sys-outline);
+      background: var(--mat-sys-surface-container);
+      font-size: 0.88rem;
+      line-height: 1.4;
+    }
+    .aviso-estado.anulado { border-left-color: var(--mat-sys-error); }
+    .aviso-estado p { margin: 0; }
+    .aviso-estado mat-icon { flex: none; color: var(--mat-sys-on-surface-variant); }
+    .aviso-cuadre { margin: 8px 0 0; color: var(--mat-sys-error); font-size: 0.82rem; font-weight: 500; }
+    .total-card .sub.aviso-cuadre { color: var(--mat-sys-error); }
+    .info-grid .dato-sub { font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+
+    /* — cifras: 4 columnas sin hueco; DENTRO de su media query para no pisar las 2 columnas del celular — */
+    @media (min-width: 1100px) { :host .kpi-grid.cifras-viaje { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    @media (min-width: 701px) and (max-width: 1099px) { :host .kpi-grid.cifras-viaje { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+    /* — selector de vista (celular). Botones nativos: no hay piezas internas de Material que pelear — */
+    .selector-vista {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      gap: 4px;
+      padding: 4px;
+      margin: 0 0 14px;
+      border-radius: 14px;
+      background: var(--mat-sys-surface-container);
+    }
+    /* Medido con Roboto: a 360 px cada botón mide 79 px y «Regreso 15» (elegido, en negrita) pide
+       78,6 px con este relleno y esta pastilla (border-box: 18 px con una cifra, 20,9 con dos). Con
+       4 px de relleno y la pastilla de 28 px (min-width sin border-box + 5 px a cada lado) se cortaba
+       en «Regre…» hasta los 390 px, aun con una sola cifra. */
+    .opcion-vista {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      min-width: 0;
+      min-height: 44px;
+      padding: 4px 2px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: var(--mat-sys-on-surface-variant);
+      cursor: pointer;
+    }
+    .opcion-vista[aria-pressed='true'] {
+      background: var(--mat-sys-surface);
+      color: var(--mat-sys-primary);
+      font-weight: 600;
+      box-shadow: var(--mat-sys-level1);
+    }
+    .opcion-vista:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: 1px; }
+    .op-nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .op-cuenta {
+      flex: none;
+      box-sizing: border-box;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 4px;
+      border-radius: 9px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      line-height: 18px;
+      text-align: center;
+      background: color-mix(in srgb, currentColor 14%, transparent);
+    }
+    .op-punto {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--mat-sys-error);
+    }
+
+    /* — fletes — */
+    .encabezado-fletes .leyenda { font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+    .seccion-sentido { margin-bottom: 16px; }
+    .tarjeta-sentido { --tono-sentido: var(--mat-sys-primary); }
+    .tarjeta-sentido.es-regreso { --tono-sentido: var(--mat-sys-tertiary); }
+    .cabeza-sentido {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 16px;
+      padding: 14px 16px 12px 18px;
+      border-bottom: 1px solid var(--mat-sys-outline-variant);
+    }
+    .titulos-sentido { flex: 1 1 260px; min-width: 0; }
+    .cabeza-sentido h3 {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 10px;
+      margin: 0;
+      font-size: 1.02rem;
+      font-weight: 600;
+    }
+    .marca-sentido {
+      padding: 2px 10px;
+      border-radius: 10px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--tono-sentido);
+      background: color-mix(in srgb, var(--tono-sentido) 14%, transparent);
+    }
+    .ruta { font-weight: 500; }
+    .cabeza-sentido .meta, .seccion-header .meta { margin: 2px 0 0; font-size: 0.8rem; color: var(--mat-sys-on-surface-variant); }
+    .carga-desc, .carga-cuenta, .carga-obs { display: block; }
+    .carga-cuenta { font-size: 0.82rem; color: var(--mat-sys-on-surface-variant); font-variant-numeric: tabular-nums; }
+    .carga-obs { font-size: 0.78rem; font-style: italic; color: var(--mat-sys-on-surface-variant); }
+    .cifra-fila { display: inline-flex; flex-direction: column; align-items: flex-end; }
+    .nota-fila { font-size: 0.72rem; font-weight: 400; color: var(--mat-sys-on-surface-variant); }
+    .table-card tr.mat-mdc-row.fila-anulada td.mat-mdc-cell { color: var(--mat-sys-on-surface-variant); }
+    .pie-nota { font-size: 0.8rem; color: var(--mat-sys-on-surface-variant); }
+    td.mat-mdc-footer-cell.pie-nota { font-weight: 400; }
+    .vacio-sentido {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 16px;
+      padding: 18px 16px;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .vacio-sentido p { flex: 1 1 260px; margin: 0; }
+    .motivo-menu {
+      max-width: 280px;
+      margin: 4px 16px 10px;
+      font-size: 0.78rem;
+      line-height: 1.35;
+      color: var(--mat-sys-on-surface-variant);
+    }
+
+    /* Columnas de la derecha con ancho fijo: la columna Valor de la ida queda encima de la del regreso.
+       Solo fuera del celular: en las fichas un «width» rompería la rejilla.
+       Medido: «Abonar» + ⋮ ocupan ~182 px con el relleno de la celda; con menos, la tabla que tiene
+       «Abonar» ensancha esa columna y la que no lo tiene no, y las cifras se corren. Y con el cliente
+       al 20 % no le quedaba sitio a «Qué lleva» con 976 px de tarjeta (PC de 1.280 px con el menú
+       fijo): la tabla se apretaba y encogía las columnas de cifras.
+       Cada ancho deja sitio a su contenido más ancho, o la tabla que lo trae ensancha esa columna y
+       la otra no. Medido con Roboto: Estado = 112 − 32 de relleno = 80 px para el chip «Pendiente»
+       (76,4 px); cifras = 132 − 24 = 108 px para «$ 12.345.678,90» (104 px en la fila y 107,3 en el
+       pie, que va en negrita). */
+    /* Revisado con el viaje real en un PC de 1.280 px: con 132/112/196 px a la derecha, «Qué lleva»
+       quedaba en ~125 px y cada producto se partía en 4 a 6 renglones mientras Estado y Acciones
+       sobraban. Ahora: cifras 120 px (104 de texto: «$ 12.345.678,90»), Estado 104 px (chip de
+       76 px), y Acciones 140 px con «Abonar» sin icono en el PC (el celular lo conserva). Así «Qué
+       lleva» sube a ~225 px a 1.280 y ~365 px a 1.440, y las columnas siguen alineadas entre la ida
+       y el regreso porque todo lo de la derecha es fijo. */
+    @media (min-width: 701px) {
+      :host .tarjeta-sentido { border-left: 4px solid var(--tono-sentido); }
+      :host .fletes th.c-cliente, :host .fletes td.c-cliente { width: 15%; }
+      :host .fletes th.c-num, :host .fletes td.c-num { width: 120px; padding-left: 4px; padding-right: 12px; }
+      :host .fletes th.c-estado, :host .fletes td.c-estado { width: 104px; padding-right: 8px; }
+      :host .fletes th.col-acciones, :host .fletes td.col-acciones { width: 140px; padding-left: 4px; padding-right: 8px; text-align: right; white-space: nowrap; }
+      /* Las filas con varios productos no quedan pegadas a las líneas de la tabla. */
+      :host .fletes td.mat-mdc-cell { padding-top: 10px; padding-bottom: 10px; }
+      :host .fletes td.col-acciones button { vertical-align: middle; }
+      :host .fletes .btn-abonar { min-width: 0; padding: 0 12px; }
+      :host .fletes .btn-abonar mat-icon { display: none; }
+    }
+
+    /* — plata del viaje — */
+    .plata-card {
+      margin-bottom: 16px;
+      padding: 18px;
+      border-radius: 16px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      box-shadow: none;
+    }
+    .plata-card h2 { margin: 0; font-size: 1.1rem; font-weight: 500; }
+    .plata-sub { margin: 2px 0 14px; font-size: 0.85rem; color: var(--mat-sys-on-surface-variant); }
+    .plata-cuentas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 48px; align-items: start; }
+    .cuenta h3 { margin: 0 0 6px; font-size: 0.92rem; font-weight: 600; }
+    table.plata { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    table.plata th { padding: 6px 8px 6px 0; font-weight: 400; text-align: left; }
+    table.plata td.signo { width: 1.5ch; padding: 6px; text-align: center; color: var(--mat-sys-on-surface-variant); }
+    table.plata td.cifra { padding: 6px 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    table.plata tr:not(.total):not(.fila-accion) > * { border-bottom: 1px dotted var(--mat-sys-outline-variant); }
+    table.plata tr.total > * { font-weight: 600; border-top: 1px solid var(--mat-sys-outline); }
+    table.plata tr.fila-accion td { padding: 4px 0 8px; }
+    .deuda-chofer { display: block; margin-top: 4px; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+    .plata-notas {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin: 12px 0 0;
+      padding: 0 0 0 18px;
+      font-size: 0.8rem;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    @media (max-width: 900px) { .plata-cuentas { grid-template-columns: minmax(0, 1fr); } }
+
+    /* — celular: :host + clases repetidas para ganarle a las fichas del parcial (0,4,1)–(0,5,1) — */
+    @media (max-width: 700px) {
+      :host .cabeza-sentido { padding: 0 2px 10px; border-bottom: 0; }
+      :host .fletes tr.mat-mdc-row.fila-anulada { border-style: dashed; opacity: 0.8; }
+      :host .fletes td.mat-mdc-cell.col-acciones { gap: 8px; }
+      :host .fletes td.mat-mdc-footer-cell.pie-titulo { flex-basis: 100%; font-size: 1rem; }
+      :host .fletes td.mat-mdc-footer-cell.pie-nota { flex-basis: 100%; font-size: 0.8rem; font-weight: 400; }
+      :host .fletes td.mat-mdc-footer-cell.pie-vacia { display: none; }
+      :host .vacio-sentido { padding: 8px 2px 16px; }
+      :host .gastos tr.mat-mdc-footer-row.pie-linea { margin-bottom: 4px; border-radius: 12px; }
+      .plata-card { padding: 14px; border-radius: 14px; }
+      .plata-cuentas { gap: 18px; }
+    }
   `],
 })
 export class ViajeDetailPage implements OnInit {
@@ -140,29 +384,77 @@ export class ViajeDetailPage implements OnInit {
   private readonly cajaTurbo = inject(CajaTurboService);
   private readonly dialog = inject(MatDialog);
   private readonly snackbar = inject(MatSnackBar);
+  private readonly auth = inject(AuthService);
 
   /** Id del viaje, enlazado desde la ruta /transporte/viajes/:id. */
   readonly id = input.required<string>();
 
   readonly uploadsBase = UPLOADS_BASE;
   readonly etiquetasCategoria = ETIQUETAS_CATEGORIA_GASTO;
-  readonly columnasServicios = [
-    'sentido', 'cliente', 'descripcion', 'cobro', 'valor', 'abonado', 'saldo',
-    'estado', 'acciones',
-  ];
   readonly viaje = signal<ViajeDetalle | null>(null);
   readonly cargando = signal(false);
   readonly errorCarga = signal<string | null>(null);
 
-  /** La columna «Pagó» solo sale cuando algún gasto del viaje no lo pagó la caja de la turbo. */
-  readonly columnasGastos = computed(() => {
-    const base = ['fecha', 'categoria', 'concepto', 'valor'];
-    if (hayPagoAjeno(this.viaje()?.gastos ?? [])) base.push('pago');
-    return [...base, 'odometro', 'adjunto', 'acciones'];
-  });
-  /** Columnas que ocupa el relleno del pie de gastos (todo lo que queda a la derecha del valor). */
-  readonly rellenoPie = computed(() => this.columnasGastos().length - 4);
+  // ------------------------------------------------------------- fletes por sentido
+  readonly columnasFletes = ['cliente', 'carga', 'valor', 'cobrado', 'porCobrar', 'estado', 'acciones'];
+  /** Qué sección se ve en el celular. `cargar()` no la toca: no se reinicia al recargar. */
+  readonly vista = signal<Vista>('ida');
+  /** Para la plantilla: la misma regla con que se suma es la que pinta cada fila. */
+  readonly cuentaEnCobrado = cuentaEnCobrado;
+  readonly porCobrarDe = porCobrarDe;
 
+  readonly ida = computed(() => grupoDeSentido(this.viaje()?.servicios ?? [], 'ida'));
+  readonly regreso = computed(() => grupoDeSentido(this.viaje()?.servicios ?? [], 'regreso'));
+  readonly grupos = computed(() => [this.ida(), this.regreso()]);
+  /** ¿El reparto de la pantalla da exacto la cifra del servidor? Si no, se dice y no se muestra. */
+  readonly cuadres = computed(() => {
+    const v = this.viaje();
+    return v ? cuadresDelViaje(v, this.ida(), this.regreso()) : null;
+  });
+  readonly gastosFilasCts = computed(() => sumaGastosCts(this.viaje()?.gastos ?? []));
+  /** = la guardia de ViajeService.anular: algún flete con abonado > 0. */
+  readonly cobradoDelViajeCts = computed(() =>
+    (this.viaje()?.servicios ?? []).reduce((a, s) => a + cts(s.abonado), 0),
+  );
+  readonly hayTerceros = computed(() => (this.viaje()?.servicios ?? []).some((s) => cuentaEnCobrado(s)));
+  readonly kmRecorridos = computed(() => {
+    const v = this.viaje();
+    if (!v || v.odometro_salida === null || v.odometro_regreso === null) return null;
+    const d = cts(v.odometro_regreso) - cts(v.odometro_salida);
+    return d > 0 ? d / 100 : null;
+  });
+
+  // -------------------------------------------------------------------- gastos
+  /**
+   * La columna «Pagó» solo sale cuando algún gasto del viaje no lo pagó la caja de la turbo.
+   * «Valor» va al final, junto a las cifras del pie; la etiqueta del pie ocupa todo lo de antes.
+   */
+  readonly columnasGastos = computed(() => {
+    const base = ['fecha', 'categoria', 'concepto'];
+    if (hayPagoAjeno(this.viaje()?.gastos ?? [])) base.push('pago');
+    return [...base, 'odometro', 'adjunto', 'valor', 'acciones'];
+  });
+  readonly colspanPieGastos = computed(() => this.columnasGastos().indexOf('valor'));
+
+  // ------------------------------------------------------------ selector (celular)
+  readonly opcionesVista = computed(() => {
+    const v = this.viaje();
+    if (!v) return [];
+    const ops: { vista: Vista; nombre: string; cuenta: number | null; aviso: boolean }[] = [
+      { vista: 'ida', nombre: 'Ida', cuenta: this.ida().vigentes, aviso: false },
+      { vista: 'regreso', nombre: 'Regreso', cuenta: this.regreso().vigentes, aviso: false },
+      { vista: 'gastos', nombre: 'Gastos', cuenta: v.gastos.length, aviso: false },
+    ];
+    if (v.gastos_pagados_caja !== undefined) {
+      ops.push({ vista: 'plata', nombre: 'Plata', cuenta: null, aviso: (this.deudaConElChofer() ?? 0) > 0 });
+    }
+    return ops;
+  });
+  readonly textoAccionPrincipal = computed(
+    () => ({ ida: 'Flete de ida', regreso: 'Flete de regreso', gastos: 'Gasto', plata: '' })[this.vista()],
+  );
+
+  // ------------------------------------------------------- reintegro al chofer
   /** Lo que el chofer puso de su bolsillo en este viaje (la turbo se lo debe). */
   readonly puestoPorChofer = computed(() => aNumero(this.viaje()?.puesto_por_conductor));
 
@@ -170,7 +462,7 @@ export class ViajeDetailPage implements OnInit {
    * A quién habría que reintegrarle: el chofer que más puso en este viaje o, si ningún gasto
    * trae su nombre, el conductor del viaje.
    */
-  private readonly choferAReintegrar = computed(() => {
+  readonly choferAReintegrar = computed(() => {
     const viaje = this.viaje();
     if (!viaje) return null;
     return choferQuePusoMas(viaje.gastos)?.nombre ?? viaje.conductor_nombre ?? null;
@@ -198,12 +490,6 @@ export class ViajeDetailPage implements OnInit {
     const estado = this.viaje()?.estado ?? '';
     return ETIQUETAS_ESTADO_VIAJE[estado] ?? estado;
   });
-  /** Abonado total de los servicios no anulados (el resto lo trae el backend). */
-  readonly totalAbonado = computed(() =>
-    (this.viaje()?.servicios ?? [])
-      .filter((s) => s.estado !== 'anulada')
-      .reduce((acum, s) => acum + Number(s.abonado), 0),
-  );
 
   ngOnInit(): void {
     this.cargar();
@@ -248,8 +534,95 @@ export class ViajeDetailPage implements OnInit {
     this.deudaConsultada.set(true);
   }
 
+  // ------------------------------------------------------- ayudas de la plantilla
   negativo(valor: Monto): boolean {
     return Number(valor) < 0;
+  }
+
+  /** Centavos → pesos, para pasarlos por `money: true` (un entero / 100 da el decimal exacto). */
+  pesos(c: number): number {
+    return c / 100;
+  }
+
+  positivo(m: Monto | null | undefined): boolean {
+    return cts(m) > 0;
+  }
+
+  puede(accion: string): boolean {
+    return this.auth.hasPermission('transporte', accion);
+  }
+
+  plural(n: number, uno: string, varios: string): string {
+    return n === 1 ? uno : varios;
+  }
+
+  nombreCliente(f: ViajeServicio): string {
+    return f.es_interno ? 'Queso propio' : (f.cliente_nombre ?? f.descripcion);
+  }
+
+  nombreSentido(s: Sentido): string {
+    return s === 'ida' ? 'ida' : 'regreso';
+  }
+
+  tituloSentido(s: Sentido): string {
+    return s === 'ida' ? 'Ida' : 'Regreso';
+  }
+
+  ruta(v: ViajeDetalle, s: Sentido): string {
+    return rutaDe(v, s);
+  }
+
+  metaSentido(g: GrupoSentido): string {
+    const base = `${g.vigentes} ${this.plural(g.vigentes, 'flete', 'fletes')}`;
+    if (g.anulados === 0) return base;
+    return `${base} · ${g.anulados} ${g.anulados === 1 ? 'anulado (no suma)' : 'anulados (no suman)'}`;
+  }
+
+  textoSinAnulados(g: GrupoSentido): string {
+    if (g.anulados === 0) return '';
+    return g.anulados === 1 ? ' (sin el anulado)' : ` (sin los ${g.anulados} anulados)`;
+  }
+
+  textoVacio(s: Sentido): string {
+    if (!this.enCurso()) {
+      return s === 'ida' ? 'No se registraron fletes de ida.' : 'No se registraron fletes de regreso.';
+    }
+    return s === 'ida'
+      ? 'Todavía no hay fletes de ida.'
+      : 'Todavía no hay fletes de regreso. Si la turbo vuelve con carga, agréguela aquí.';
+  }
+
+  accionesFlete(f: ViajeServicio): AccionesFlete {
+    const modificable = this.enCurso() && f.estado !== 'anulada';
+    const verAbonos = !f.es_interno && f.abonos.length > 0;
+    const editar = modificable && this.puede('editar');
+    const eliminar = modificable && this.puede('eliminar');
+    const anular = modificable && this.puede('administrar');
+    return {
+      abonar: this.puedeAbonar(f) && this.puede('crear'),
+      verAbonos,
+      editar,
+      eliminar,
+      anular,
+      conAbonos: cts(f.abonado) > 0,
+      menu: verAbonos || editar || eliminar || anular,
+    };
+  }
+
+  tieneAcciones(f: ViajeServicio): boolean {
+    const a = this.accionesFlete(f);
+    return a.abonar || a.menu;
+  }
+
+  verVista(v: Vista): void {
+    this.vista.set(v);
+  }
+
+  /** El botón flotante del celular: agrega en lo que se está viendo. */
+  agregarDesdeVista(): void {
+    const v = this.vista();
+    if (v === 'ida' || v === 'regreso') this.agregarServicio(v);
+    else if (v === 'gastos') this.agregarGasto();
   }
 
   /** ¿Pagó alguien distinto de la caja de la turbo? Si no, la casilla «Pagó» no dice nada (y en el celular se oculta). */
@@ -297,7 +670,7 @@ export class ViajeDetailPage implements OnInit {
       .open(ConfirmDialog, {
         data: {
           titulo: 'Reabrir viaje',
-          mensaje: `¿Reabrir el viaje Nº ${viaje.numero} para corregir servicios o gastos?`,
+          mensaje: `¿Reabrir el viaje Nº ${viaje.numero} para corregir fletes o gastos?`,
           accion: 'Reabrir',
           peligro: false,
         },
@@ -317,11 +690,13 @@ export class ViajeDetailPage implements OnInit {
   anular(): void {
     const viaje = this.viaje();
     if (!viaje) return;
+    // La misma guardia del servidor: con abonos no se anula (el ítem del menú sale deshabilitado).
+    if (this.cobradoDelViajeCts() > 0) return;
     this.dialog
       .open(ConfirmDialog, {
         data: {
           titulo: 'Anular viaje',
-          mensaje: `¿Anular el viaje Nº ${viaje.numero}? Se anulan también sus servicios y deja de contar en los reportes. Solo es posible si no tiene abonos.`,
+          mensaje: `¿Anular el viaje Nº ${viaje.numero}? Se anulan también sus fletes y el viaje deja de contar en los reportes.`,
           accion: 'Anular',
         },
       })
@@ -337,46 +712,67 @@ export class ViajeDetailPage implements OnInit {
       });
   }
 
-  // --------------------------------------------------------------- servicios
-  agregarServicio(): void {
+  // ------------------------------------------------------------------ fletes
+  /**
+   * En qué sentido quedó lo que devolvió el diálogo: el del flete guardado si el servidor lo
+   * devolvió con su sentido; si no, el que se pidió (nunca se avisa un sentido inventado).
+   */
+  private sentidoGuardado(r: ViajeServicio | true, porDefecto: Sentido): Sentido {
+    return typeof r === 'object' && r !== null && typeof r.sentido === 'string' ? sentidoDe(r) : porDefecto;
+  }
+
+  agregarServicio(sentido: Sentido): void {
     const viaje = this.viaje();
     if (!viaje) return;
     this.dialog
-      .open(ViajeServicioFormDialog, { data: { viaje }, width: '720px' })
+      .open(ViajeServicioFormDialog, { data: { viaje, sentidoInicial: sentido }, width: '720px' })
       .afterClosed()
-      .subscribe((guardado) => {
-        if (guardado) {
-          this.snackbar.open('Servicio guardado', 'OK', { duration: 3000 });
-          this.cargar();
-        }
+      .subscribe((r?: ViajeServicio | true) => {
+        if (!r) return;
+        const quedo = this.sentidoGuardado(r, sentido);
+        this.vista.set(quedo);
+        this.snackbar.open(`Flete guardado en ${quedo === 'ida' ? 'la ida' : 'el regreso'}`, 'OK', {
+          duration: 3000,
+        });
+        this.cargar();
       });
   }
 
   editarServicio(servicioFlete: ViajeServicio): void {
     const viaje = this.viaje();
     if (!viaje) return;
+    const antes = sentidoDe(servicioFlete);
     this.dialog
       .open(ViajeServicioFormDialog, {
         data: { viaje, servicio: servicioFlete },
         width: '720px',
       })
       .afterClosed()
-      .subscribe((guardado) => {
-        if (guardado) {
-          this.snackbar.open('Servicio actualizado', 'OK', { duration: 3000 });
-          this.cargar();
-        }
+      .subscribe((r?: ViajeServicio | true) => {
+        if (!r) return;
+        const ahora = this.sentidoGuardado(r, antes);
+        const v = this.vista();
+        if (v === 'ida' || v === 'regreso') this.vista.set(ahora);
+        const mensaje =
+          ahora === antes
+            ? 'Flete actualizado'
+            : `Flete actualizado: pasó ${ahora === 'ida' ? 'a la ida' : 'al regreso'}`;
+        this.snackbar.open(mensaje, 'OK', { duration: 3000 });
+        this.cargar();
       });
   }
 
   eliminarServicio(servicioFlete: ViajeServicio): void {
     const viaje = this.viaje();
     if (!viaje) return;
+    // La misma guardia del servidor: un flete con abonos no se elimina.
+    if (cts(servicioFlete.abonado) > 0) return;
+    const sentido = this.nombreSentido(sentidoDe(servicioFlete));
     this.dialog
       .open(ConfirmDialog, {
         data: {
-          titulo: 'Eliminar servicio',
-          mensaje: `¿Eliminar el flete "${servicioFlete.descripcion}"? Solo es posible si no tiene abonos.`,
+          titulo: 'Eliminar flete',
+          mensaje: `¿Eliminar el flete de ${this.nombreCliente(servicioFlete)} (${sentido}, ${pesosExactos(servicioFlete.valor_total)})? Se borra del viaje.`,
         },
       })
       .afterClosed()
@@ -384,10 +780,10 @@ export class ViajeDetailPage implements OnInit {
         if (!confirmado) return;
         try {
           await firstValueFrom(this.servicio.eliminarServicio(viaje.id, servicioFlete.id));
-          this.snackbar.open('Servicio eliminado', 'OK', { duration: 3000 });
+          this.snackbar.open('Flete eliminado', 'OK', { duration: 3000 });
           this.cargar();
         } catch (err) {
-          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible eliminar el servicio');
+          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible eliminar el flete');
         }
       });
   }
@@ -395,11 +791,14 @@ export class ViajeDetailPage implements OnInit {
   anularServicio(servicioFlete: ViajeServicio): void {
     const viaje = this.viaje();
     if (!viaje) return;
+    // La misma guardia del servidor: un flete con abonos no se anula.
+    if (cts(servicioFlete.abonado) > 0) return;
+    const sentido = this.nombreSentido(sentidoDe(servicioFlete));
     this.dialog
       .open(ConfirmDialog, {
         data: {
-          titulo: 'Anular servicio',
-          mensaje: `¿Anular el flete "${servicioFlete.descripcion}"? Deja de contar en los ingresos y en la cartera.`,
+          titulo: 'Anular flete',
+          mensaje: `¿Anular el flete de ${this.nombreCliente(servicioFlete)} (${sentido}, ${pesosExactos(servicioFlete.valor_total)})? Queda tachado en la lista y deja de contar en los ingresos y en la cartera.`,
           accion: 'Anular',
         },
       })
@@ -408,10 +807,10 @@ export class ViajeDetailPage implements OnInit {
         if (!confirmado) return;
         try {
           await firstValueFrom(this.servicio.anularServicio(viaje.id, servicioFlete.id));
-          this.snackbar.open('Servicio anulado', 'OK', { duration: 3000 });
+          this.snackbar.open('Flete anulado', 'OK', { duration: 3000 });
           this.cargar();
         } catch (err) {
-          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible anular el servicio');
+          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible anular el flete');
         }
       });
   }
@@ -421,7 +820,7 @@ export class ViajeDetailPage implements OnInit {
       .open(AbonoFleteFormDialog, {
         data: {
           servicioId: servicioFlete.id,
-          titulo: `Abonar a "${servicioFlete.descripcion}"`,
+          titulo: `Abonar: ${this.nombreCliente(servicioFlete)} — ${servicioFlete.descripcion}`,
           saldo: servicioFlete.saldo,
         },
         width: '520px',
@@ -439,7 +838,7 @@ export class ViajeDetailPage implements OnInit {
     this.dialog
       .open(AbonosFleteListDialog, {
         data: {
-          titulo: `Abonos de "${servicioFlete.descripcion}"`,
+          titulo: `Abonos: ${this.nombreCliente(servicioFlete)} — ${servicioFlete.descripcion}`,
           servicioId: servicioFlete.id,
           abonos: servicioFlete.abonos,
         },
@@ -451,11 +850,12 @@ export class ViajeDetailPage implements OnInit {
       });
   }
 
+  /** = la guardia de registrar_abono: tercero, no anulado ni pagado, y con saldo. También con el viaje finalizado. */
   puedeAbonar(servicioFlete: ViajeServicio): boolean {
     return (
       !servicioFlete.es_interno &&
-      ['pendiente', 'parcial'].includes(servicioFlete.estado) &&
-      Number(servicioFlete.saldo) > 0
+      (servicioFlete.estado === 'pendiente' || servicioFlete.estado === 'parcial') &&
+      cts(servicioFlete.saldo) > 0
     );
   }
 
