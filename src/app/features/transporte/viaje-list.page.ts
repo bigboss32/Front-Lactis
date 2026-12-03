@@ -381,6 +381,11 @@ export class ViajeListPage implements OnInit {
     return aNumero(viaje.puesto_por_quesera);
   }
 
+  /** Lo que quedó fiado en el viaje (0 si el servidor no lo manda: uno de antes de lo fiado). */
+  puestoPorProveedor(viaje: Viaje): number {
+    return aNumero(viaje.puesto_por_proveedor);
+  }
+
   /** La caja en rojo no se pinta como una cifra más. */
   cajaNegativa(estado: EstadoCajaTurbo): boolean {
     return centavos(aNumero(estado.caja)) < 0;

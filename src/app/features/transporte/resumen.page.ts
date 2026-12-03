@@ -198,7 +198,7 @@ function primerDiaDelMes(): Date {
               <mat-icon class="icono" aria-hidden="true">money_off</mat-icon>
               <p class="titulo">Debe la turbo</p>
               <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
-              <p class="sub">A la quesera y a choferes, por lo que prestaron o pusieron</p>
+              <p class="sub">Lo que aún debe de lo que le prestaron, le pusieron o le fiaron</p>
             </mat-card>
             <mat-card class="total-card tono-neto">
               <mat-icon class="icono" aria-hidden="true">account_balance</mat-icon>

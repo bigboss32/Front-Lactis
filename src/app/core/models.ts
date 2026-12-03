@@ -1447,10 +1447,11 @@ export interface ViajeServicio extends TenantFields {
 
 /**
  * Quién puso la plata de un egreso del vehículo: la caja de la turbo (lo de siempre), el chofer
- * de su bolsillo (la turbo le queda debiendo) o la quesera directamente (la turbo le queda
- * debiendo a la quesera).
+ * de su bolsillo (la turbo le queda debiendo), la quesera directamente (la turbo le queda
+ * debiendo a la quesera) o nadie todavía: 'proveedor' = quedó fiado en la bomba, el taller…, y la
+ * turbo le queda debiendo a ese proveedor (por su nombre) hasta que le pague.
  */
-export type Pagador = 'caja' | 'conductor' | 'quesera';
+export type Pagador = 'caja' | 'conductor' | 'quesera' | 'proveedor';
 
 export interface VehiculoGasto extends TenantFields {
   vehiculo_id: string;
@@ -1464,7 +1465,7 @@ export interface VehiculoGasto extends TenantFields {
   adjunto_url: string | null;
   /** Quién puso la plata. El servidor lo manda siempre ('caja' por defecto). */
   pagado_por: Pagador | string;
-  /** Solo si pagó el chofer: a quién se le debe. */
+  /** Solo si pagó el chofer o quedó fiado ('proveedor'): a quién se le debe. */
   pagado_por_nombre: string | null;
 }
 
@@ -1492,12 +1493,15 @@ export interface Viaje extends TenantFields {
   saldo_cartera: Monto;
   /**
    * La plata del viaje, en efectivo. total_gastos_viaje = pago_conductor + gastos_pagados_caja +
-   * puesto_por_conductor + puesto_por_quesera. Opcionales: un servidor viejo no los manda.
+   * puesto_por_conductor + puesto_por_quesera + puesto_por_proveedor. Opcionales: un servidor
+   * viejo no los manda (y uno de antes de lo fiado no manda `puesto_por_proveedor`: vale 0).
    */
   total_cobrado?: Monto;
   gastos_pagados_caja?: Monto;
   puesto_por_conductor?: Monto;
   puesto_por_quesera?: Monto;
+  /** Gastos del viaje que quedaron fiados (pagador 'proveedor'): no salieron de la caja. */
+  puesto_por_proveedor?: Monto;
   caja_del_viaje?: Monto;
 }
 
@@ -1643,8 +1647,12 @@ export interface AlertasTransporte {
 
 // ------------------------------------------- caja y deudas de la turbo (transporte)
 export type TipoMovimientoTurbo = 'prestamo' | 'pago' | 'aporte' | 'retiro';
-/** 'admin' = el administrador del negocio cuando presta de su bolsillo (una sola cuenta, sin nombre). */
-export type ContraparteTurbo = 'quesera' | 'conductor' | 'admin';
+/**
+ * 'admin' = el administrador del negocio cuando presta de su bolsillo (una sola cuenta, sin nombre).
+ * 'proveedor' = a quien se le quedó debiendo un gasto fiado (la bomba, el taller…), una deuda por
+ * nombre como el chofer. A un proveedor solo se le paga: no presta, no aporta ni retira.
+ */
+export type ContraparteTurbo = 'quesera' | 'conductor' | 'admin' | 'proveedor';
 export type GranularidadCaja = 'dia' | 'semana' | 'mes';
 
 /** Un préstamo, un pago de deuda, un aporte o un retiro de la cuenta de la turbo. */
@@ -1655,7 +1663,7 @@ export interface MovimientoTurbo extends TenantFields {
   fecha: string;
   tipo: TipoMovimientoTurbo | string;
   contraparte: ContraparteTurbo | string;
-  /** Solo cuando la contraparte es un chofer. */
+  /** Solo cuando la contraparte es un chofer o un proveedor (lo fiado). */
   contraparte_nombre: string | null;
   valor: Monto;
   metodo: string;
@@ -1675,14 +1683,16 @@ export interface MovimientoTurboPayload {
 }
 
 /**
- * Lo que la turbo le debe a UNA contraparte: la quesera, el administrador o un chofer (por su nombre).
- * `saldo` negativo = la turbo le pagó de más (queda a favor de ella).
+ * Lo que la turbo le debe a UNA contraparte: la quesera, el administrador, un chofer o un proveedor
+ * que le fió (estos dos, por su nombre). `saldo` negativo = la turbo le pagó de más (queda a favor
+ * de ella).
  */
 export interface DeudaTurbo {
   contraparte: ContraparteTurbo | string;
   /** Null para la quesera y el administrador. */
   nombre: string | null;
   prestado: Monto;
+  /** Gastos que esa contraparte puso de su bolsillo (o, si es un proveedor, que le fió a la turbo). */
   gastos_pagados: Monto;
   pagado: Monto;
   /** prestado + gastos_pagados − pagado. */
@@ -1716,17 +1726,22 @@ export interface SalidasCaja {
   pago_conductores: Monto;
   mantenimientos: Monto;
   documentos: Monto;
-  /** Devoluciones a la quesera y reintegros a choferes. */
+  /** Devoluciones a la quesera y al administrador, reintegros a choferes y pagos de lo fiado. */
   pagos_deudas: Monto;
   retiros: Monto;
   total: Monto;
 }
 
-/** Todos los egresos del vehículo del período según quién puso la plata. */
+/**
+ * Todos los egresos del vehículo del período según quién puso la plata.
+ * total = caja + conductor + quesera + proveedor.
+ */
 export interface EgresosPorPagador {
   caja: Monto;
   conductor: Monto;
   quesera: Monto;
+  /** Lo que quedó fiado. Opcional: un servidor de antes de lo fiado no lo manda (vale 0). */
+  proveedor?: Monto;
   total: Monto;
 }
 

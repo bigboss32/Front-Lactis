@@ -621,6 +621,83 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
     );
   });
 
+  describe('lo fiado', () => {
+    /** Renglón de «Plata del viaje» por su rótulo: [signo, cifra]. */
+    const renglonPlata = (rotulo: string): [string, string] | null => {
+      const fila = Array.from(raiz().querySelectorAll<HTMLElement>('table.plata tr')).find(
+        (tr) => normal(tr.querySelector('th')?.textContent) === rotulo,
+      );
+      if (!fila) return null;
+      return [normal(fila.querySelector('td.signo')?.textContent), normal(fila.querySelector('td.cifra')?.textContent)];
+    };
+    const FIADO = gasto({
+      id: 'g-3', categoria: 'combustible', valor: '95000', pagado_por: 'proveedor', pagado_por_nombre: 'Bomba Texaco',
+    });
+    /** El viaje Nº 5 con un tanqueo fiado en la bomba: sube el gasto y baja la utilidad; la caja, igual. */
+    const conFiado = (extra: Partial<ViajeDetalle> = {}): ViajeDetalle =>
+      viajeCinco({
+        gastos: [...viajeCinco().gastos, FIADO],
+        total_gastos_viaje: '1365000', utilidad: '1335000', puesto_por_proveedor: '95000',
+        ...extra,
+      });
+
+    it('«¿Quién puso la plata?» trae el renglón «Quedó debiendo (fiado)» y la cuenta cuadra', async () => {
+      await armar(conFiado());
+      expect(renglonPlata('Quedó debiendo (fiado)')).toEqual(['+', '$ 95.000']);
+      expect(renglonPlata('Gastos del viaje')).toEqual(['=', '$ 1.365.000']);
+      // 300.000 + 850.000 + 120.000 + 0 + 95.000 = 1.365.000
+      expect(texto()).not.toContain('No cuadra');
+      // Lo fiado no salió de la caja: la caja del viaje sigue en −50.000.
+      expect(renglonPlata('Caja del viaje')?.[1]).toMatch(/-\s?\$\s?50\.000/);
+    });
+
+    it('la nota dice que lo fiado no salió de la caja, sin afirmar que se siga debiendo', async () => {
+      await armar(conFiado());
+      const notas = notasPlata();
+      expect(notas).toContain(
+        'Lo que quedó fiado ($ 95.000) no salió de la caja: la turbo se lo quedó debiendo a quien se lo fió. Si ya se le pagó, se ve en «Caja y deudas».',
+      );
+      // La del chofer sigue, porque el chofer también puso.
+      expect(notas).toContain('Lo que pusieron el chofer o la quesera no salió de la caja');
+    });
+
+    it('el gasto fiado lleva su chip «Fiado: Bomba Texaco» en la lista de gastos', async () => {
+      await armar(conFiado());
+      const chips = Array.from(raiz().querySelectorAll('.chip-pago')).map((c) => normal(c.textContent));
+      expect(chips).toContain('Fiado: Bomba Texaco');
+      expect(chips).toContain('Chofer: Yojan Pérez');
+    });
+
+    it('solo fiado: ni nota del chofer ni «Reintegrar al chofer» (eso es solo para el chofer)', async () => {
+      await armar(
+        conFiado({
+          gastos: [viajeCinco().gastos[1], FIADO],
+          total_gastos_viaje: '1245000', utilidad: '1455000', puesto_por_conductor: '0',
+        }),
+      );
+      expect(texto()).not.toContain('No cuadra');
+      expect(botonCon('Reintegrar al chofer')).toBeNull();
+      expect(notasPlata()).not.toContain('Lo que pusieron el chofer o la quesera');
+      expect(notasPlata()).toContain('Lo que quedó fiado ($ 95.000)');
+    });
+
+    it('un servidor de antes de lo fiado (sin puesto_por_proveedor): el renglón vale $ 0 y todo cuadra', async () => {
+      const viejo = viajeCinco();
+      expect(viejo.puesto_por_proveedor).toBeUndefined();
+      await armar(viejo);
+      expect(renglonPlata('Quedó debiendo (fiado)')).toEqual(['+', '$ 0']);
+      expect(texto()).not.toContain('No cuadra');
+      expect(notasPlata()).not.toContain('fiado');
+    });
+
+    it('si el total del viaje no incluye lo fiado que dice el servidor, lo avisa con la cuenta', async () => {
+      await armar(conFiado({ total_gastos_viaje: '1270000', utilidad: '1430000' }));
+      expect(texto()).toContain(
+        'No cuadra: estas cinco partes suman $ 1.365.000 y los gastos del viaje son $ 1.270.000.',
+      );
+    });
+  });
+
   it('permisos: solo consultar', async () => {
     await armar(viajeCinco(), { permiso: (_m, a) => a === 'consultar' });
     expect(botonCon('Agregar flete')).toBeNull();

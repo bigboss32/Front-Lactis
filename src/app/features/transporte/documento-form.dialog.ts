@@ -86,14 +86,8 @@ export interface DocumentoFormData {
             <mat-datepicker-toggle matSuffix [for]="pExpedicion" />
             <mat-datepicker #pExpedicion />
             <!-- Sin esta fecha el documento no tiene día en la cuenta de la turbo: si lo
-                 pagó el chofer o la quesera, la deuda desaparecería. -->
-            <mat-hint>
-              {{
-                expedicionObligatoria()
-                  ? 'Obligatoria: de ahí se sabe cuándo se pagó'
-                  : 'Opcional; con ella el valor entra al resumen del período'
-              }}
-            </mat-hint>
+                 pagó el chofer o la quesera, o quedó fiado, la deuda desaparecería. -->
+            <mat-hint>{{ ayudaExpedicion() }}</mat-hint>
           </mat-form-field>
           <mat-form-field>
             <mat-label>Fecha de vencimiento</mat-label>
@@ -213,13 +207,22 @@ export class DocumentoFormDialog {
   });
 
   /**
-   * Si lo pagó el chofer o la quesera (y tiene valor), la fecha de expedición es obligatoria:
-   * el documento cuenta en la cuenta de la turbo ese día, y sin él la deuda no se vería. El
-   * servidor lo exige igual; acá se avisa antes de que el usuario llegue a «Guardar».
+   * Si no lo pagó la caja —lo puso el chofer o la quesera, o quedó fiado— (y tiene valor), la fecha
+   * de expedición es obligatoria: el documento cuenta en la cuenta de la turbo ese día, y sin él la
+   * deuda no se vería. El servidor lo exige igual; acá se avisa antes de que el usuario llegue a
+   * «Guardar».
    */
   readonly expedicionObligatoria = computed(
     () => this.pagadorElegido() !== 'caja' && Number(this.valorEscrito()) > 0,
   );
+
+  /** Lo fiado no «se pagó» ese día: de esa fecha se sabe desde cuándo se debe. */
+  readonly ayudaExpedicion = computed(() => {
+    if (!this.expedicionObligatoria()) return 'Opcional; con ella el valor entra al resumen del período';
+    return this.pagadorElegido() === 'proveedor'
+      ? 'Obligatoria: de ahí se sabe desde cuándo se debe'
+      : 'Obligatoria: de ahí se sabe cuándo se pagó';
+  });
 
   constructor() {
     firstValueFrom(this.vehiculosService.list({ page_size: 100, estado: 'activo' })).then(

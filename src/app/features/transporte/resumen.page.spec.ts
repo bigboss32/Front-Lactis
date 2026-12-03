@@ -311,6 +311,8 @@ describe('TransporteResumenPage', () => {
       await armar();
       expect(tarjeta('Caja de la turbo')).toBe('$ 850.000');
       expect(tarjeta('Debe la turbo')).toBe('$ 250.000');
+      // La cifra es un saldo (lo que se debe menos lo ya pagado), no el total prestado o fiado.
+      expect(subTarjeta('Debe la turbo')).toBe('Lo que aún debe de lo que le prestaron, le pusieron o le fiaron');
       expect(tarjeta('Posición neta')).toBe('$ 800.000');
       const enlace = fixture.nativeElement.querySelector('a[href="/transporte/caja"]');
       expect(enlace).not.toBeNull();

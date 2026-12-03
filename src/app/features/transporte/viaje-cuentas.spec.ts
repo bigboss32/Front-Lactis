@@ -63,7 +63,8 @@ function gasto(valor: string, pagadoPor: string): VehiculoGasto {
     odometro: null,
     adjunto_url: null,
     pagado_por: pagadoPor,
-    pagado_por_nombre: pagadoPor === 'conductor' ? 'Yojan Pérez' : null,
+    pagado_por_nombre:
+      pagadoPor === 'conductor' ? 'Yojan Pérez' : pagadoPor === 'proveedor' ? 'Bomba Texaco' : null,
   };
 }
 
@@ -203,6 +204,48 @@ describe('viaje-cuentas: ida y regreso, al centavo', () => {
     expect(c.cobrado).toBeNull();
     expect(c.ingresos).toBeTrue();
     expect(c.gastos).toBeTrue();
+  });
+
+  describe('lo fiado (puesto_por_proveedor)', () => {
+    /** El mismo viaje con un tanqueo fiado en la bomba: sube el gasto, no toca la caja. */
+    const conFiado = (extra: Partial<ViajeDetalle> = {}): ViajeDetalle =>
+      viaje({
+        gastos: [gasto('120000.00', 'conductor'), gasto('850000.00', 'caja'), gasto('95000.50', 'proveedor')],
+        total_gastos_viaje: '1365000.50',
+        utilidad: '1334999.50',
+        puesto_por_proveedor: '95000.50',
+        ...extra,
+      });
+
+    it('con lo fiado, pago + caja + chofer + quesera + fiado da exacto los gastos del viaje', () => {
+      const v = conFiado();
+      const c = cuadresDelViaje(v, grupoDeSentido(v.servicios, 'ida'), grupoDeSentido(v.servicios, 'regreso'));
+      expect(c.quienPuso).toBeTrue();
+      expect(c.sumaQuienPusoCts).toBe(136_500_050);
+      expect(c.gastos).toBeTrue();
+      expect(c.utilidad).toBeTrue();
+      // Lo fiado no salió de la caja: la caja del viaje es la misma que sin él.
+      expect(c.caja).toBeTrue();
+      expect(c.sumaCajaCts).toBe(-5_000_000);
+    });
+
+    it('un servidor de antes de lo fiado (sin puesto_por_proveedor) sigue cuadrando: vale 0', () => {
+      const v = viaje();
+      expect(v.puesto_por_proveedor).toBeUndefined();
+      const c = cuadresDelViaje(v, grupoDeSentido(v.servicios, 'ida'), grupoDeSentido(v.servicios, 'regreso'));
+      expect(c.quienPuso).toBeTrue();
+      expect(c.sumaQuienPusoCts).toBe(127_000_000);
+    });
+
+    it('si el total trae lo fiado pero el reparto no lo dice, el cuadre lo delata', () => {
+      const v = conFiado({ puesto_por_proveedor: undefined });
+      const c = cuadresDelViaje(v, grupoDeSentido(v.servicios, 'ida'), grupoDeSentido(v.servicios, 'regreso'));
+      expect(c.quienPuso).toBeFalse();
+      expect(c.sumaQuienPusoCts).toBe(127_000_000);
+      // Lo demás sigue cuadrando: el problema es solo ese reparto.
+      expect(c.gastos).toBeTrue();
+      expect(c.caja).toBeTrue();
+    });
   });
 
   it('rutaDe: la ida va de origen a destino y el regreso al revés', () => {

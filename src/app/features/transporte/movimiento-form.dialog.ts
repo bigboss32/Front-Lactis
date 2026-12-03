@@ -32,6 +32,7 @@ import {
   FRASES_MOVIMIENTO,
   aNumero,
   claveDeNombre,
+  contraparteLlevaNombre,
   deudaCon,
   deudasPendientes,
   llaveDeDeuda,
@@ -70,7 +71,9 @@ const METODOS = [
  * En un PAGO solo se puede elegir a quien la turbo le debe de verdad (se consulta la deuda real,
  * sin corte de fecha: es la misma pregunta que se hace el servidor), el diálogo dice cuánto debe,
  * ofrece «Pagar todo» y no deja guardar un valor por encima de la deuda. Esa regla vive en
- * `problemaDelPago` (caja-calculos.ts) y es la única: la usa el botón y el aviso.
+ * `problemaDelPago` (caja-calculos.ts) y es la única: la usa el botón y el aviso. Entre esas
+ * deudas están los proveedores que le fiaron a la turbo («Bomba Texaco (fiado)»), cada uno por su
+ * nombre; a un proveedor solo se le paga, por eso no aparece en «¿Quién presta?».
  */
 @Component({
   selector: 'app-movimiento-form',
@@ -305,8 +308,11 @@ export class MovimientoFormDialog {
     tipo: [(this.data.tipo ?? 'prestamo') as TipoMovimientoTurbo, Validators.required],
     vehiculo_id: [(this.data.vehiculoId ?? null) as string | null, Validators.required],
     fecha: [hoyDate() as Date | null, Validators.required],
-    contraparte: [(this.data.contraparte ?? 'quesera') as ContraparteTurbo],
-    contraparte_nombre: [this.data.contraparteNombre ?? ''],
+    // Solo para el préstamo (en un pago manda la deuda elegida): un proveedor no presta, así que si
+    // se abrió para pagarle a uno, el préstamo arranca en la quesera, que es lo que se ve.
+    contraparte: [prestamista(this.data.contraparte)],
+    // El nombre de un proveedor no es el de un chofer: no se ofrece para un préstamo.
+    contraparte_nombre: [this.data.contraparte === 'proveedor' ? '' : (this.data.contraparteNombre ?? '')],
     /** Solo en un pago: la deuda elegida (ver `llaveDeDeuda`). */
     deuda: [null as string | null],
     valor: [(this.data.valor ?? null) as number | null, [Validators.required, Validators.min(0.01)]],
@@ -348,7 +354,9 @@ export class MovimientoFormDialog {
     const nombres = (this.estado()?.deudas ?? [])
       .filter((d) => d.contraparte === 'conductor' && d.nombre)
       .map((d) => d.nombre as string);
-    if (this.data.contraparteNombre) nombres.push(this.data.contraparteNombre);
+    if (this.data.contraparteNombre && this.data.contraparte !== 'proveedor') {
+      nombres.push(this.data.contraparteNombre);
+    }
     const vistos = new Set<string>();
     return nombres.filter((n) => {
       const clave = claveDeNombre(n);
@@ -372,6 +380,7 @@ export class MovimientoFormDialog {
       this.problema(),
       this.deudaActual(),
       nombreDeLaContraparte(elegida.contraparte, elegida.nombre),
+      elegida.contraparte === 'proveedor',
     );
   });
 
@@ -512,7 +521,10 @@ export class MovimientoFormDialog {
     }
   }
 
-  /** Lo que se manda al servidor. Aporte y retiro son siempre de la quesera. */
+  /**
+   * Lo que se manda al servidor. Aporte y retiro son siempre de la quesera. El nombre viaja solo
+   * con un chofer o un proveedor (lo fiado): cada uno es una deuda aparte por su nombre.
+   */
   private armarPayload(): MovimientoTurboPayload {
     const v = this.form.getRawValue();
     let contraparte: ContraparteTurbo = 'quesera';
@@ -532,7 +544,7 @@ export class MovimientoFormDialog {
       fecha: dateToIso(v.fecha)!,
       tipo: v.tipo,
       contraparte,
-      contraparte_nombre: contraparte === 'conductor' ? nombre : null,
+      contraparte_nombre: contraparteLlevaNombre(contraparte) ? nombre : null,
       valor: Number(v.valor),
       metodo: v.metodo,
       concepto: v.concepto.trim() || null,
@@ -544,4 +556,9 @@ export class MovimientoFormDialog {
       initialValue: control.value,
     });
   }
+}
+
+/** Quién puede prestarle a la turbo: la quesera, un chofer o el administrador (nunca un proveedor). */
+function prestamista(contraparte: ContraparteTurbo | undefined): ContraparteTurbo {
+  return contraparte === 'conductor' || contraparte === 'admin' ? contraparte : 'quesera';
 }

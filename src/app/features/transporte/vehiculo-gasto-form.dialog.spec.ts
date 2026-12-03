@@ -94,7 +94,7 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
     await estabilizar();
   };
 
-  const elegir = async (quien: 'caja' | 'conductor' | 'quesera'): Promise<void> => {
+  const elegir = async (quien: 'caja' | 'conductor' | 'quesera' | 'proveedor'): Promise<void> => {
     dialogo.form.controls.pagado_por.setValue(quien);
     await estabilizar();
   };
@@ -205,6 +205,82 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
     const [id, cuerpo] = gastos.update.calls.mostRecent().args;
     expect(id).toBe('g-9');
     expect(cuerpo.pagado_por).toBe('quesera');
+  });
+
+  it('quedó fiado en un viaje: NO toma al conductor, pide a quién se le debe y lo manda', async () => {
+    await abrir({ viaje: VIAJE });
+    await llenarGasto();
+    await elegir('proveedor');
+
+    // El chofer no es la bomba: el nombre arranca vacío y sin él no se guarda.
+    expect(dialogo.form.controls.pagado_por_nombre.value).toBe('');
+    expect(botonGuardar().disabled).toBeTrue();
+    await dialogo.guardar();
+    expect(viajes.agregarGasto).not.toHaveBeenCalled();
+
+    dialogo.form.controls.pagado_por_nombre.setValue('  Bomba   Texaco ');
+    await estabilizar();
+    expect(botonGuardar().disabled).toBeFalse();
+
+    await dialogo.guardar();
+    const [viajeId, cuerpo] = viajes.agregarGasto.calls.mostRecent().args;
+    expect(viajeId).toBe('viaje-1');
+    expect(cuerpo.pagado_por).toBe('proveedor');
+    expect(cuerpo.pagado_por_nombre).toBe('Bomba Texaco');
+  });
+
+  it('un gasto general fiado viaja con su proveedor', async () => {
+    await abrir({ vehiculoId: 'veh-1' });
+    await llenarGasto();
+    await elegir('proveedor');
+    dialogo.form.controls.pagado_por_nombre.setValue('Taller Don José');
+    await estabilizar();
+    await dialogo.guardar();
+    const cuerpo = gastos.create.calls.mostRecent().args[0];
+    expect(cuerpo.pagado_por).toBe('proveedor');
+    expect(cuerpo.pagado_por_nombre).toBe('Taller Don José');
+  });
+
+  it('REGRESIÓN: de lo fiado a la caja, «Guardar» funciona y el proveedor ya no viaja', async () => {
+    await abrir({ vehiculoId: 'veh-1' });
+    await llenarGasto();
+    await elegir('proveedor');
+    expect(botonGuardar().disabled).toBeTrue(); // pide a quién se le debe
+    dialogo.form.controls.pagado_por_nombre.setValue('Taller Don José');
+
+    await elegir('caja');
+    expect(dialogo.form.valid).toBeTrue();
+    expect(botonGuardar().disabled).toBeFalse();
+    await dialogo.guardar();
+    const cuerpo = gastos.create.calls.mostRecent().args[0];
+    expect(cuerpo.pagado_por).toBe('caja');
+    expect(cuerpo.pagado_por_nombre).toBeNull();
+  });
+
+  it('al editar un gasto fiado lo conserva con su proveedor', async () => {
+    await abrir({
+      vehiculoId: 'veh-1',
+      item: {
+        id: 'g-9',
+        vehiculo_id: 'veh-1',
+        fecha: '2026-03-05',
+        categoria: 'combustible',
+        concepto: null,
+        valor: '95000',
+        odometro: null,
+        pagado_por: 'proveedor',
+        pagado_por_nombre: 'Bomba Texaco',
+      } as VehiculoGasto,
+    });
+    expect(dialogo.form.controls.pagado_por.value).toBe('proveedor');
+    expect(dialogo.form.controls.pagado_por_nombre.value).toBe('Bomba Texaco');
+    expect(botonGuardar().disabled).toBeFalse();
+
+    await dialogo.guardar();
+    const [id, cuerpo] = gastos.update.calls.mostRecent().args;
+    expect(id).toBe('g-9');
+    expect(cuerpo.pagado_por).toBe('proveedor');
+    expect(cuerpo.pagado_por_nombre).toBe('Bomba Texaco');
   });
 
   it('al editar un gasto del chofer sin nombre guardado, pide el nombre antes de guardar', async () => {

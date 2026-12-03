@@ -32,7 +32,7 @@ export interface VehiculoDocumentoPayload {
   estado?: string;
   /** Quién puso la plata. Sin mandarlo, el servidor entiende 'caja' al crear y no lo toca al editar. */
   pagado_por?: Pagador;
-  /** Solo si pagó el chofer: a quién se le debe. */
+  /** Solo si pagó el chofer o quedó fiado ('proveedor', obligatorio): a quién se le debe. */
   pagado_por_nombre?: string | null;
 }
 

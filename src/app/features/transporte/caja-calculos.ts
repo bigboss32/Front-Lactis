@@ -56,26 +56,37 @@ export const ETIQUETAS_PAGADOR: Record<Pagador, string> = {
   caja: 'Caja de la turbo',
   conductor: 'El chofer, de su bolsillo',
   quesera: 'La quesera',
+  proveedor: 'Quedó debiendo (fiado)',
 };
 
 /** Lo que llegue del servidor como Pagador; lo desconocido se trata como caja (lo de siempre). */
 export function normalizarPagador(valor: string | null | undefined): Pagador {
-  return valor === 'conductor' || valor === 'quesera' ? valor : 'caja';
+  return valor === 'conductor' || valor === 'quesera' || valor === 'proveedor' ? valor : 'caja';
 }
 
-/** Qué se manda al servidor: el nombre solo cuenta si pagó el chofer. */
+/**
+ * ¿Ese pagador necesita un nombre? El chofer (a quién se le devuelve) y lo fiado (a quién se le
+ * quedó debiendo): cada uno es una deuda aparte por su nombre. La caja y la quesera no llevan.
+ */
+export function pagadorLlevaNombre(pagadoPor: string | null | undefined): boolean {
+  const pagador = normalizarPagador(pagadoPor);
+  return pagador === 'conductor' || pagador === 'proveedor';
+}
+
+/** Qué se manda al servidor: el nombre solo cuenta si pagó el chofer o si quedó fiado. */
 export function cuerpoPagador(
   pagadoPor: Pagador,
   nombre: string | null | undefined,
 ): { pagado_por: Pagador; pagado_por_nombre: string | null } {
-  if (pagadoPor !== 'conductor') return { pagado_por: pagadoPor, pagado_por_nombre: null };
+  if (!pagadorLlevaNombre(pagadoPor)) return { pagado_por: pagadoPor, pagado_por_nombre: null };
   const limpio = (nombre ?? '').split(/\s+/).filter(Boolean).join(' ');
   return { pagado_por: pagadoPor, pagado_por_nombre: limpio || null };
 }
 
 /**
  * El chip "Pagó" de las tablas: null cuando pagó la caja (lo normal, no hace falta decirlo).
- * Para el chofer incluye su nombre: es a quien hay que devolverle.
+ * Para el chofer incluye su nombre: es a quien hay que devolverle. Lo fiado dice a quién se le
+ * quedó debiendo («Fiado: Bomba Texaco»).
  */
 export function etiquetaPagador(
   pagadoPor: string | null | undefined,
@@ -84,7 +95,26 @@ export function etiquetaPagador(
   const pagador = normalizarPagador(pagadoPor);
   if (pagador === 'caja') return null;
   if (pagador === 'quesera') return 'La quesera';
+  if (pagador === 'proveedor') return nombre ? `Fiado: ${nombre}` : 'Fiado';
   return nombre ? `Chofer: ${nombre}` : 'El chofer';
+}
+
+/**
+ * Lo que dice el chip al pasar el mouse. Lo fiado NO lo «puso» nadie: no salió plata de ningún
+ * lado, quedó como deuda. No se afirma que se siga debiendo: pudo pagarse después desde «Caja y
+ * deudas», y el gasto no lo sabe.
+ */
+export function explicacionPagador(
+  pagadoPor: string | null | undefined,
+  nombre: string | null | undefined,
+): string | null {
+  const etiqueta = etiquetaPagador(pagadoPor, nombre);
+  if (etiqueta === null) return null;
+  if (normalizarPagador(pagadoPor) === 'proveedor') {
+    const quien = nombre?.trim() ? ` a ${nombre.trim()}` : '';
+    return `Quedó debiendo${quien} (fiado): no salió de la caja. Lo que ya se le pagó se ve en «Caja y deudas».`;
+  }
+  return `Esta plata la puso: ${etiqueta}`;
 }
 
 /**
@@ -162,9 +192,18 @@ export function entraALaCaja(tipo: string): boolean {
   return tipo === 'prestamo' || tipo === 'aporte';
 }
 
-/** "La quesera", "El administrador" o el nombre del chofer. */
+/**
+ * ¿Esa contraparte es una deuda por nombre? El chofer y el proveedor que fió sí (cada nombre es una
+ * cuenta aparte); la quesera y el administrador son una sola cuenta cada uno, sin nombre.
+ */
+export function contraparteLlevaNombre(contraparte: string | null | undefined): boolean {
+  return contraparte === 'conductor' || contraparte === 'proveedor';
+}
+
+/** "La quesera", "El administrador", el nombre del chofer o «Bomba Texaco (fiado)». */
 export function nombreDeLaContraparte(contraparte: string, nombre: string | null): string {
   if (contraparte === 'admin') return 'El administrador';
+  if (contraparte === 'proveedor') return `${nombre?.trim() || 'Proveedor sin nombre'} (fiado)`;
   return contraparte === 'conductor' ? (nombre?.trim() || 'Chofer sin nombre') : 'La quesera';
 }
 
@@ -180,19 +219,22 @@ export function claveDeNombre(nombre: string | null | undefined): string {
 }
 
 function esLaMisma(deuda: DeudaTurbo, contraparte: string, nombre: string | null): boolean {
-  if (contraparte === 'conductor') {
-    return deuda.contraparte === 'conductor' && claveDeNombre(deuda.nombre) === claveDeNombre(nombre);
+  if (contraparteLlevaNombre(contraparte)) {
+    // El chofer y el proveedor, por su nombre (un proveedor nunca es un chofer, aunque se llamen igual)
+    return deuda.contraparte === contraparte && claveDeNombre(deuda.nombre) === claveDeNombre(nombre);
   }
   // La quesera y el administrador son una sola cuenta cada uno, sin nombre
   return deuda.contraparte === contraparte;
 }
 
 /**
- * Identifica una deuda para elegirla en una lista: 'quesera', 'admin' o 'conductor:yojan perez'. El
- * chofer se junta por su nombre sin importar mayúsculas ni espacios de sobra, como en el servidor.
+ * Identifica una deuda para elegirla en una lista: 'quesera', 'admin', 'conductor:yojan perez' o
+ * 'proveedor:bomba texaco'. El chofer y el proveedor se juntan por su nombre sin importar
+ * mayúsculas ni espacios de sobra, como en el servidor.
  */
 export function llaveDeDeuda(contraparte: string, nombre: string | null): string {
   if (contraparte === 'conductor') return `conductor:${claveDeNombre(nombre)}`;
+  if (contraparte === 'proveedor') return `proveedor:${claveDeNombre(nombre)}`;
   return contraparte === 'admin' ? 'admin' : 'quesera';
 }
 
@@ -218,18 +260,25 @@ export interface ResumenDeDeudas {
   administrador: number;
   /** Suma de los saldos con todos los choferes. */
   choferes: number;
-  /** quesera + administrador + choferes: es lo mismo que `total_deuda` del servidor. */
+  /** Suma de los saldos con los proveedores que le fiaron (la bomba, el taller…). */
+  proveedores: number;
+  /** quesera + administrador + choferes + proveedores: es lo mismo que `total_deuda` del servidor. */
   total: number;
 }
 
-/** Cuánto de lo que debe la turbo es a la quesera, al administrador y a choferes (suma exacta, en centavos). */
+/**
+ * Cuánto de lo que debe la turbo es a la quesera, al administrador, a choferes y a proveedores
+ * por lo fiado (suma exacta, en centavos).
+ */
 export function resumenDeDeudas(deudas: DeudaTurbo[]): ResumenDeDeudas {
   let quesera = 0;
   let administrador = 0;
   let choferes = 0;
+  let proveedores = 0;
   for (const deuda of deudas) {
     const cts = centavos(aNumero(deuda.saldo));
     if (deuda.contraparte === 'conductor') choferes += cts;
+    else if (deuda.contraparte === 'proveedor') proveedores += cts;
     else if (deuda.contraparte === 'admin') administrador += cts;
     else quesera += cts;
   }
@@ -237,7 +286,8 @@ export function resumenDeDeudas(deudas: DeudaTurbo[]): ResumenDeDeudas {
     quesera: quesera / 100,
     administrador: administrador / 100,
     choferes: choferes / 100,
-    total: (quesera + administrador + choferes) / 100,
+    proveedores: proveedores / 100,
+    total: (quesera + administrador + choferes + proveedores) / 100,
   };
 }
 
@@ -279,17 +329,24 @@ export function pagoValido(valor: number | null | undefined, deuda: number): boo
   return problemaDelPago(valor, deuda) === null;
 }
 
-/** El aviso de un problema del pago, en palabras; null para el que no merece aviso (vacío). */
+/**
+ * El aviso de un problema del pago, en palabras; null para el que no merece aviso (vacío).
+ * A un proveedor (lo fiado) no se le sugiere aporte ni retiro: lo que se le pague de más
+ * es un gasto nuevo, no plata de la quesera.
+ */
 export function mensajeDelProblema(
   problema: ProblemaDelPago | null,
   deuda: number,
   quien: string,
+  esProveedor = false,
 ): string | null {
   if (problema === 'sin-deuda') return `La turbo no le debe nada a ${quien}.`;
   if (problema === 'excede') {
     return (
       `La turbo solo le debe ${pesosExactos(deuda)} a ${quien}: no se puede pagar más. ` +
-      'Si es otra cosa, regístrela como aporte o retiro.'
+      (esProveedor
+        ? 'Si es un gasto nuevo, anótelo como gasto del vehículo.'
+        : 'Si es otra cosa, regístrela como aporte o retiro.')
     );
   }
   return null;

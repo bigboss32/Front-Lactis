@@ -91,9 +91,10 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
     await estabilizar();
   };
 
-  const elegir = async (quien: 'caja' | 'conductor' | 'quesera'): Promise<void> => {
+  const elegir = async (quien: 'caja' | 'conductor' | 'quesera' | 'proveedor'): Promise<void> => {
     dialogo.form.controls.pagado_por.setValue(quien);
     if (quien === 'conductor') dialogo.form.controls.pagado_por_nombre.setValue('Yojan');
+    if (quien === 'proveedor') dialogo.form.controls.pagado_por_nombre.setValue('Seguros El Llano');
     await estabilizar();
   };
 
@@ -108,7 +109,7 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
     expect(botonGuardar().disabled).toBeFalse();
   });
 
-  for (const quien of ['quesera', 'conductor'] as const) {
+  for (const quien of ['quesera', 'conductor', 'proveedor'] as const) {
     it(`pagado por ${quien}, sin expedición no deja guardar, y con ella sí`, async () => {
       await abrir({ vehiculoId: 'veh-1' });
       await llenarSinExpedicion(100000);
@@ -127,6 +128,36 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
       expect(documentos.create.calls.mostRecent().args[0].fecha_expedicion).toBe('2026-07-05');
     });
   }
+
+  it('la pista de la expedición dice para qué es: cuándo se pagó o, si quedó fiado, desde cuándo se debe', async () => {
+    await abrir({ vehiculoId: 'veh-1' });
+    await llenarSinExpedicion(100000);
+    expect(dialogo.ayudaExpedicion()).toBe('Opcional; con ella el valor entra al resumen del período');
+
+    await elegir('quesera');
+    expect(dialogo.ayudaExpedicion()).toBe('Obligatoria: de ahí se sabe cuándo se pagó');
+
+    await elegir('proveedor');
+    expect(dialogo.ayudaExpedicion()).toBe('Obligatoria: de ahí se sabe desde cuándo se debe');
+    expect(fixture.nativeElement.textContent).toContain('de ahí se sabe desde cuándo se debe');
+  });
+
+  it('un documento fiado sin a quién se le debe no deja guardar; con el nombre, viaja', async () => {
+    await abrir({ vehiculoId: 'veh-1' });
+    await llenarSinExpedicion(100000);
+    dialogo.form.controls.fecha_expedicion.setValue(new Date(2026, 6, 5));
+    dialogo.form.controls.pagado_por.setValue('proveedor');
+    await estabilizar();
+    expect(botonGuardar().disabled).toBeTrue();
+
+    dialogo.form.controls.pagado_por_nombre.setValue(' Seguros  El Llano ');
+    await estabilizar();
+    expect(botonGuardar().disabled).toBeFalse();
+    await dialogo.guardar();
+    const cuerpo = documentos.create.calls.mostRecent().args[0];
+    expect(cuerpo.pagado_por).toBe('proveedor');
+    expect(cuerpo.pagado_por_nombre).toBe('Seguros El Llano');
+  });
 
   it('si el valor es cero no hay plata de por medio y no se exige', async () => {
     await abrir({ vehiculoId: 'veh-1' });

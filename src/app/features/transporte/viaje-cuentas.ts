@@ -98,7 +98,10 @@ export interface CuadresViaje {
   gastos: boolean;
   /** total_ingresos − total_gastos_viaje = utilidad */
   utilidad: boolean;
-  /** pago + caja + chofer + quesera = total_gastos_viaje (null sin campos de plata) */
+  /**
+   * pago + caja + chofer + quesera + fiado = total_gastos_viaje (null sin campos de plata). Un
+   * servidor de antes de lo fiado no manda `puesto_por_proveedor`: vale 0 y sigue cuadrando.
+   */
   quienPuso: boolean | null;
   /** total_cobrado − pago − caja = caja_del_viaje (null sin campos de plata) */
   caja: boolean | null;
@@ -114,7 +117,11 @@ export function cuadresDelViaje(v: ViajeDetalle, ida: GrupoSentido, regreso: Gru
   const totalGastos = cts(v.total_gastos_viaje);
   const sumaGastos = sumaGastosCts(v.gastos) + pago;
   const sumaQuienPuso =
-    pago + cts(v.gastos_pagados_caja) + cts(v.puesto_por_conductor) + cts(v.puesto_por_quesera);
+    pago +
+    cts(v.gastos_pagados_caja) +
+    cts(v.puesto_por_conductor) +
+    cts(v.puesto_por_quesera) +
+    cts(v.puesto_por_proveedor);
   const sumaCaja = cts(v.total_cobrado) - pago - cts(v.gastos_pagados_caja);
   return {
     ingresos: ida.valorCts + regreso.valorCts === cts(v.total_ingresos),

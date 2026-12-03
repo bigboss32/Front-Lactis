@@ -14,6 +14,7 @@ import {
   centavos,
   choferQuePusoMas,
   claveDeNombre,
+  contraparteLlevaNombre,
   cuerpoPagador,
   datosCajaYDeuda,
   datosClientes,
@@ -27,6 +28,7 @@ import {
   entraALaCaja,
   etiquetaDeTramo,
   etiquetaPagador,
+  explicacionPagador,
   hayPagoAjeno,
   indicadoresDeTransporte,
   llaveDeDeuda,
@@ -35,6 +37,7 @@ import {
   nombreDelCliente,
   normalizarPagador,
   opcionesDePesos,
+  pagadorLlevaNombre,
   pagoValido,
   pesosCompactos,
   pesosEnteros,
@@ -52,7 +55,7 @@ import {
 
 /** Una deuda de la turbo con lo mínimo que importa para las cuentas. */
 function deuda(
-  contraparte: 'quesera' | 'conductor' | 'admin',
+  contraparte: 'quesera' | 'conductor' | 'admin' | 'proveedor',
   nombre: string | null,
   saldo: string | number,
 ): DeudaTurbo {
@@ -176,6 +179,31 @@ describe('caja-calculos', () => {
       expect(normalizarPagador(undefined)).toBe('caja');
     });
 
+    it('normalizarPagador reconoce lo fiado (proveedor)', () => {
+      expect(normalizarPagador('proveedor')).toBe('proveedor');
+    });
+
+    it('pagadorLlevaNombre: el chofer y lo fiado sí; la caja y la quesera no', () => {
+      expect(pagadorLlevaNombre('conductor')).toBeTrue();
+      expect(pagadorLlevaNombre('proveedor')).toBeTrue();
+      expect(pagadorLlevaNombre('caja')).toBeFalse();
+      expect(pagadorLlevaNombre('quesera')).toBeFalse();
+      expect(pagadorLlevaNombre('raro')).toBeFalse();
+      expect(pagadorLlevaNombre(null)).toBeFalse();
+    });
+
+    it('cuerpoPagador: lo fiado lleva a quién se le debe, sin espacios de sobra', () => {
+      expect(cuerpoPagador('proveedor', '  Bomba   Texaco ')).toEqual({
+        pagado_por: 'proveedor',
+        pagado_por_nombre: 'Bomba Texaco',
+      });
+      // Vacío viaja como null: el servidor lo rechaza con su mensaje (y la pantalla no deja llegar ahí).
+      expect(cuerpoPagador('proveedor', '   ')).toEqual({
+        pagado_por: 'proveedor',
+        pagado_por_nombre: null,
+      });
+    });
+
     it('cuerpoPagador: el nombre solo viaja si pagó el chofer, y sin espacios de sobra', () => {
       expect(cuerpoPagador('caja', 'Yojan')).toEqual({ pagado_por: 'caja', pagado_por_nombre: null });
       expect(cuerpoPagador('quesera', 'Yojan')).toEqual({
@@ -201,11 +229,28 @@ describe('caja-calculos', () => {
       expect(etiquetaPagador('conductor', null)).toBe('El chofer');
     });
 
+    it('etiquetaPagador de lo fiado: «Fiado: nombre»', () => {
+      expect(etiquetaPagador('proveedor', 'Bomba Texaco')).toBe('Fiado: Bomba Texaco');
+      expect(etiquetaPagador('proveedor', null)).toBe('Fiado');
+    });
+
+    it('explicacionPagador: lo fiado no dice que alguien «puso» la plata ni que se siga debiendo', () => {
+      expect(explicacionPagador('caja', null)).toBeNull();
+      expect(explicacionPagador('quesera', null)).toBe('Esta plata la puso: La quesera');
+      expect(explicacionPagador('conductor', 'Yojan')).toBe('Esta plata la puso: Chofer: Yojan');
+      const fiado = explicacionPagador('proveedor', ' Bomba Texaco ') as string;
+      expect(fiado).toContain('Quedó debiendo a Bomba Texaco (fiado)');
+      expect(fiado).toContain('no salió de la caja');
+      expect(fiado).not.toContain('la puso');
+      expect(explicacionPagador('proveedor', null)).toContain('Quedó debiendo (fiado)');
+    });
+
     it('hayPagoAjeno solo es cierto si alguna fila no la pagó la caja', () => {
       expect(hayPagoAjeno([])).toBeFalse();
       expect(hayPagoAjeno([{ pagado_por: 'caja' }, { pagado_por: null }, {}])).toBeFalse();
       expect(hayPagoAjeno([{ pagado_por: 'caja' }, { pagado_por: 'quesera' }])).toBeTrue();
       expect(hayPagoAjeno([{ pagado_por: 'conductor' }])).toBeTrue();
+      expect(hayPagoAjeno([{ pagado_por: 'caja' }, { pagado_por: 'proveedor' }])).toBeTrue();
     });
 
     it('choferQuePusoMas junta al mismo chofer sin importar mayúsculas ni espacios', () => {
@@ -215,6 +260,8 @@ describe('caja-calculos', () => {
         { valor: '50000', pagado_por: 'conductor', pagado_por_nombre: 'Carlos' },
         { valor: '999999', pagado_por: 'caja', pagado_por_nombre: null },
         { valor: '999999', pagado_por: 'quesera', pagado_por_nombre: null },
+        // Lo fiado no es plata del chofer, aunque el proveedor se llame como él.
+        { valor: '999999', pagado_por: 'proveedor', pagado_por_nombre: 'Carlos' },
       ]);
       expect(ganador).toEqual({ nombre: 'Yojan Pérez', total: 65000.5 });
     });
@@ -247,6 +294,16 @@ describe('caja-calculos', () => {
       expect(nombreDeLaContraparte('quesera', null)).toBe('La quesera');
       expect(nombreDeLaContraparte('conductor', ' Yojan ')).toBe('Yojan');
       expect(nombreDeLaContraparte('conductor', null)).toBe('Chofer sin nombre');
+      expect(nombreDeLaContraparte('proveedor', ' Bomba Texaco ')).toBe('Bomba Texaco (fiado)');
+      expect(nombreDeLaContraparte('proveedor', null)).toBe('Proveedor sin nombre (fiado)');
+    });
+
+    it('contraparteLlevaNombre: el chofer y el proveedor son deudas por nombre', () => {
+      expect(contraparteLlevaNombre('conductor')).toBeTrue();
+      expect(contraparteLlevaNombre('proveedor')).toBeTrue();
+      expect(contraparteLlevaNombre('quesera')).toBeFalse();
+      expect(contraparteLlevaNombre('admin')).toBeFalse();
+      expect(contraparteLlevaNombre(null)).toBeFalse();
     });
   });
 
@@ -317,12 +374,58 @@ describe('caja-calculos', () => {
       expect(r.quesera + r.administrador + r.choferes).toBeCloseTo(r.total, 2);
     });
 
+    it('cada proveedor que fió es una deuda por su nombre, aparte de la quesera y de los choferes', () => {
+      expect(llaveDeDeuda('proveedor', '  Bomba   TEXACO ')).toBe('proveedor:bomba texaco');
+      const e = estado([
+        deuda('quesera', null, '500000'),
+        deuda('proveedor', 'Bomba Texaco', '80000'),
+        deuda('proveedor', 'Taller Don José', '150000'),
+        // Un proveedor que se llama igual que un chofer sigue siendo otra deuda
+        deuda('conductor', 'Carlos', '10000'),
+        deuda('proveedor', 'Carlos', '7000'),
+      ]);
+      expect(deudaCon(e, 'proveedor', 'bomba  texaco')).toBe(80000);
+      expect(deudaCon(e, 'proveedor', 'Taller Don José')).toBe(150000);
+      expect(deudaCon(e, 'proveedor', 'Nadie')).toBe(0);
+      expect(deudaCon(e, 'conductor', 'Carlos')).toBe(10000);
+      expect(deudaCon(e, 'proveedor', 'Carlos')).toBe(7000);
+      // El proveedor ya no se confunde con la quesera (antes todo lo desconocido caía en ella)
+      expect(deudaCon(e, 'quesera', null)).toBe(500000);
+      expect(llaveDeDeuda('proveedor', 'Carlos')).not.toBe(llaveDeDeuda('conductor', 'Carlos'));
+    });
+
+    it('deudasPendientes incluye a los proveedores con saldo y deja fuera al que ya se le pagó', () => {
+      const pendientes = deudasPendientes(
+        estado([deuda('proveedor', 'Bomba Texaco', '80000'), deuda('proveedor', 'Taller', '0')]),
+      );
+      expect(pendientes.map((d) => d.nombre)).toEqual(['Bomba Texaco']);
+    });
+
+    it('resumenDeDeudas con lo fiado: los cuatro saldos suman exacto el total', () => {
+      const r = resumenDeDeudas([
+        deuda('quesera', null, '500000'),
+        deuda('admin', null, '120000.25'),
+        deuda('conductor', 'Yojan Pérez', '90000'),
+        deuda('proveedor', 'Bomba Texaco', '80000.10'),
+        deuda('proveedor', 'Taller Don José', '150000'),
+      ]);
+      expect(r.quesera).toBe(500000);
+      expect(r.administrador).toBe(120000.25);
+      expect(r.choferes).toBe(90000);
+      expect(r.proveedores).toBe(230000.1);
+      expect(r.total).toBe(940000.35);
+      expect(
+        centavos(r.quesera) + centavos(r.administrador) + centavos(r.choferes) + centavos(r.proveedores),
+      ).toBe(centavos(r.total));
+    });
+
     it('resumenDeDeudas separa quesera y choferes y suma igual que el total', () => {
       const r = resumenDeDeudas(deudas);
       expect(r.quesera).toBe(500000);
       expect(r.choferes).toBe(90000.5);
       expect(r.total).toBe(590000.5);
       expect(r.quesera + r.choferes).toBe(r.total);
+      expect(r.proveedores).toBe(0);
     });
 
     it('sumarMontos suma en centavos sin arrastrar error de coma flotante', () => {
@@ -381,6 +484,12 @@ describe('caja-calculos', () => {
       expect(excede).toContain('250.000');
       expect(excede).toContain('La quesera');
       expect(excede).toContain('aporte o retiro');
+      // A un proveedor lo de más sería un gasto nuevo, no un aporte ni un retiro de la quesera
+      const deMasAlProveedor = mensajeDelProblema('excede', 50000, 'Bomba Texaco (fiado)', true) ?? '';
+      expect(deMasAlProveedor).toContain('50.000');
+      expect(deMasAlProveedor).toContain('Bomba Texaco (fiado)');
+      expect(deMasAlProveedor).toContain('anótelo como gasto del vehículo');
+      expect(deMasAlProveedor).not.toContain('aporte');
       expect(mensajeDelProblema('sin-valor', 1000, 'Yojan')).toBeNull();
       expect(mensajeDelProblema(null, 1000, 'Yojan')).toBeNull();
     });

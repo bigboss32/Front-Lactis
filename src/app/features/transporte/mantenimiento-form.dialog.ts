@@ -101,6 +101,7 @@ export interface MantenimientoFormData {
             [pagadoPor]="form.controls.pagado_por"
             [nombre]="form.controls.pagado_por_nombre"
             [vehiculoId]="vehiculoElegido()"
+            [proveedorSugerido]="tallerEscrito()"
           />
         </form>
       } @else {
@@ -201,6 +202,11 @@ export class MantenimientoFormDialog {
     proxima_fecha: [isoToDate(this.data.item?.proxima_fecha) as Date | null],
     pagado_por: [normalizarPagador(this.data.item?.pagado_por) as Pagador],
     pagado_por_nombre: [this.data.item?.pagado_por_nombre ?? ''],
+  });
+
+  /** Si el mantenimiento quedó fiado, lo natural es que se le deba al taller: se sugiere (no se llena). */
+  readonly tallerEscrito = toSignal(this.form.controls.taller.valueChanges, {
+    initialValue: this.form.controls.taller.value,
   });
 
   /** El vehículo elegido hoy: de él salen los choferes con deuda que se sugieren como pagadores. */

@@ -518,11 +518,13 @@
                     </tr>
                   }
                   <tr><th scope="row">Puestos por la quesera</th><td class="signo">+</td><td class="cifra">{{ v.puesto_por_quesera | money: true }}</td></tr>
+                  <!-- Un servidor de antes de lo fiado no manda puesto_por_proveedor: vale 0 (el cuadre también lo toma así). -->
+                  <tr><th scope="row">Quedó debiendo (fiado)</th><td class="signo">+</td><td class="cifra">{{ (v.puesto_por_proveedor ?? 0) | money: true }}</td></tr>
                   <tr class="total"><th scope="row">Gastos del viaje</th><td class="signo">{{ c.quienPuso === false ? '' : '=' }}</td><td class="cifra">{{ v.total_gastos_viaje | money: true }}</td></tr>
                 </tbody>
               </table>
               @if (c.quienPuso === false) {
-                <p class="aviso-cuadre" role="alert">No cuadra: estas cuatro partes suman {{ pesos(c.sumaQuienPusoCts) | money: true }} y los gastos del viaje son {{ v.total_gastos_viaje | money: true }}. Recargue la página; si sigue igual, avise.</p>
+                <p class="aviso-cuadre" role="alert">No cuadra: estas cinco partes suman {{ pesos(c.sumaQuienPusoCts) | money: true }} y los gastos del viaje son {{ v.total_gastos_viaje | money: true }}. Recargue la página; si sigue igual, avise.</p>
               }
             </div>
             <div class="cuenta">
@@ -556,6 +558,9 @@
             } @else {
               @if (positivo(v.puesto_por_conductor) || positivo(v.puesto_por_quesera)) {
                 <li>Lo que pusieron el chofer o la quesera no salió de la caja: la turbo se lo quedó debiendo. Si ya se les devolvió, se ve en «Caja y deudas».</li>
+              }
+              @if (positivo(v.puesto_por_proveedor)) {
+                <li>Lo que quedó fiado ({{ v.puesto_por_proveedor | money: true }}) no salió de la caja: la turbo se lo quedó debiendo a quien se lo fió. Si ya se le pagó, se ve en «Caja y deudas».</li>
               }
               @if (positivo(v.saldo_cartera)) {
                 <li>Todavía falta por cobrar {{ v.saldo_cartera | money: true }}; esa plata aún no está en la caja.</li>

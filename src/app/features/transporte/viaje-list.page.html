@@ -182,6 +182,11 @@
                   Quesera puso {{ fila.puesto_por_quesera | money }}
                 </span>
               }
+              @if (puestoPorProveedor(fila) > 0) {
+                <span class="chip-puso" matTooltip="Gastos que quedaron fiados (la bomba, el taller…): no salieron de la caja y quedaron como deuda de la turbo">
+                  Fiado {{ fila.puesto_por_proveedor | money }}
+                </span>
+              }
             </td>
           </ng-container>
 

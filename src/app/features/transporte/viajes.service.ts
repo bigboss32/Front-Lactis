@@ -95,7 +95,10 @@ export interface ViajeGastoPayload {
   odometro?: number | null;
   /** Quién puso la plata. Sin mandarlo, el servidor entiende 'caja'. */
   pagado_por?: Pagador;
-  /** Solo si pagó el chofer. Sin nombre, el servidor toma el conductor del viaje. */
+  /**
+   * Solo si pagó el chofer o quedó fiado ('proveedor'). Del chofer, sin nombre el servidor toma el
+   * conductor del viaje; de lo fiado es obligatorio (nunca se toma el conductor).
+   */
   pagado_por_nombre?: string | null;
 }
 

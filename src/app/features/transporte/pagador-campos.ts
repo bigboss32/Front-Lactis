@@ -13,13 +13,23 @@ import { MatSelectModule } from '@angular/material/select';
 import { firstValueFrom } from 'rxjs';
 
 import { Pagador } from '../../core/models';
-import { claveDeNombre, ETIQUETAS_PAGADOR } from './caja-calculos';
+import { claveDeNombre, ETIQUETAS_PAGADOR, pagadorLlevaNombre } from './caja-calculos';
 import { CajaTurboService } from './caja.service';
 
-/** El nombre del chofer no puede quedar vacío ni de puros espacios cuando es quien puso la plata. */
+/**
+ * El nombre no puede quedar vacío ni de puros espacios cuando hace falta: el del chofer que puso la
+ * plata, o el de a quién se le quedó debiendo lo fiado.
+ */
 export function nombreDeChoferObligatorio(control: AbstractControl): ValidationErrors | null {
   return String(control.value ?? '').trim() ? null : { required: true };
 }
+
+/**
+ * Lo que dice el servidor si falta a quién se le quedó debiendo (la MISMA pregunta que su guardia):
+ * la pantalla lo muestra bajo el campo antes de que se intente guardar.
+ */
+export const MENSAJE_FALTA_PROVEEDOR =
+  'Escriba a quién se le quedó debiendo (la bomba, el taller…): así se sabe a quién se le debe';
 
 let contador = 0;
 
@@ -30,14 +40,17 @@ let contador = 0;
  *   · El chofer, de su bolsillo: la turbo le queda debiendo; pide su nombre, porque así se sabe a
  *     quién se le devuelve.
  *   · La quesera: la turbo le queda debiendo a la quesera.
+ *   · Quedó debiendo (fiado): nadie lo pagó todavía (la bomba, el taller…); no sale de la caja y
+ *     la turbo le queda debiendo a ese proveedor. Pide a quién, porque así se sabe a quién pagarle.
  *
  * Los dos controles (`pagadoPor` y `nombre`) viven en el formulario de quien lo usa: así el
  * formulario sabe si hay cambios sin guardar y si es válido. Este componente solo los pinta y
- * mantiene la regla del nombre (obligatorio únicamente si pagó el chofer).
+ * mantiene la regla del nombre (obligatorio únicamente si pagó el chofer o si quedó fiado).
  *
- * El nombre se sugiere con el conductor del viaje y con los choferes a quienes la turbo ya les
- * debe (se consultan para el vehículo dado). Si esa consulta falla no pasa nada: son solo
- * sugerencias, el nombre se puede escribir igual.
+ * El nombre del chofer se sugiere con el conductor del viaje y con los choferes a quienes la turbo
+ * ya les debe; el de lo fiado, con los proveedores que ya le han fiado (todos se consultan para el
+ * vehículo dado). Lo fiado NUNCA se llena con el conductor del viaje: el chofer no es la bomba. Si
+ * esa consulta falla no pasa nada: son solo sugerencias, el nombre se puede escribir igual.
  *
  * Se mete dentro de un `.form-grid` con `display: contents`, para que sus campos sean celdas de
  * la rejilla del formulario como cualquier otro.
@@ -72,6 +85,24 @@ let contador = 0;
         </datalist>
         <mat-hint>A este chofer se le debe devolver la plata</mat-hint>
       </mat-form-field>
+    } @else if (quien() === 'proveedor') {
+      <mat-form-field class="full campo-nombre-proveedor">
+        <mat-label>¿A quién se le quedó debiendo?</mat-label>
+        <input
+          matInput
+          [formControl]="nombre()"
+          maxlength="150"
+          autocomplete="off"
+          [attr.list]="idListaProveedores"
+        />
+        <datalist [id]="idListaProveedores">
+          @for (sugerido of sugerenciasProveedor(); track sugerido) {
+            <option [value]="sugerido"></option>
+          }
+        </datalist>
+        <mat-hint>Ej.: Bomba Texaco, Taller Don José</mat-hint>
+        <mat-error>{{ mensajeFaltaProveedor }}</mat-error>
+      </mat-form-field>
     }
   `,
   styles: `
@@ -84,34 +115,38 @@ export class PagadorCampos implements OnInit {
 
   readonly pagadoPor = input.required<FormControl<Pagador>>();
   readonly nombre = input.required<FormControl<string>>();
-  /** Vehículo del egreso: de él salen las deudas con choferes que se sugieren. */
+  /** Vehículo del egreso: de él salen las deudas con choferes y con proveedores que se sugieren. */
   readonly vehiculoId = input<string | null>(null);
   /** Conductor del viaje (gasto de viaje): es el primer nombre que se sugiere. */
   readonly conductorDelViaje = input<string | null>(null);
+  /**
+   * Primer nombre que se sugiere si quedó fiado (el taller de un mantenimiento). Solo se sugiere:
+   * nunca se escribe solo en el campo.
+   */
+  readonly proveedorSugerido = input<string | null>(null);
 
   readonly opciones = (Object.keys(ETIQUETAS_PAGADOR) as Pagador[]).map((valor) => ({
     valor,
     etiqueta: ETIQUETAS_PAGADOR[valor],
   }));
   readonly idLista = `choferes-con-deuda-${++contador}`;
+  readonly idListaProveedores = `proveedores-con-deuda-${contador}`;
+  readonly mensajeFaltaProveedor = MENSAJE_FALTA_PROVEEDOR;
 
   /** Lo que vale el selector hoy (el control no es reactivo para las señales). */
   readonly quien = signal<Pagador>('caja');
   private readonly choferesConDeuda = signal<string[]>([]);
+  private readonly proveedoresConocidos = signal<string[]>([]);
   private consulta = 0;
 
-  readonly sugerencias = computed(() => {
-    const vistos = new Set<string>();
-    const lista: string[] = [];
-    for (const nombre of [this.conductorDelViaje(), ...this.choferesConDeuda()]) {
-      const limpio = (nombre ?? '').split(/\s+/).filter(Boolean).join(' ');
-      const clave = claveDeNombre(limpio);
-      if (!clave || vistos.has(clave)) continue;
-      vistos.add(clave);
-      lista.push(limpio);
-    }
-    return lista;
-  });
+  readonly sugerencias = computed(() =>
+    sinRepetir([this.conductorDelViaje(), ...this.choferesConDeuda()]),
+  );
+
+  /** A quién se le ha fiado antes en este vehículo: así se escribe igual y queda en la misma deuda. */
+  readonly sugerenciasProveedor = computed(() =>
+    sinRepetir([this.proveedorSugerido(), ...this.proveedoresConocidos()]),
+  );
 
   readonly ayuda = computed(() => {
     switch (this.quien()) {
@@ -119,6 +154,8 @@ export class PagadorCampos implements OnInit {
         return 'La turbo le queda debiendo este valor al chofer; se le devuelve desde «Caja y deudas».';
       case 'quesera':
         return 'La turbo le queda debiendo este valor a la quesera.';
+      case 'proveedor':
+        return 'No sale de la caja: la turbo le queda debiendo este valor a quien se lo fió; se le paga desde «Caja y deudas».';
       default:
         return 'Sale de la caja de la turbo.';
     }
@@ -140,7 +177,10 @@ export class PagadorCampos implements OnInit {
   }
 
   /**
-   * Deja el nombre obligatorio solo si pagó el chofer; al cambiar de quién pagó, lo reajusta.
+   * Deja el nombre obligatorio solo si pagó el chofer o si quedó fiado; al cambiar de quién pagó,
+   * lo reajusta. El nombre de uno no sirve para el otro (el chofer no es la bomba), así que al
+   * pasar de uno a otro se empieza de nuevo: el chofer arranca con el conductor del viaje y lo
+   * fiado, vacío.
    *
    * La obligatoriedad vive en los validadores del control y NO en un atributo `required` del
    * input: ese atributo mete su propio validador mientras el input existe, y al quitarse el
@@ -149,14 +189,18 @@ export class PagadorCampos implements OnInit {
    * `Validators.required` el campo igual muestra su asterisco.
    */
   private aplicar(valor: Pagador, cambio: boolean): void {
+    const antes = this.quien();
     this.quien.set(valor);
     const nombre = this.nombre();
-    if (valor === 'conductor') {
+    if (pagadorLlevaNombre(valor)) {
       nombre.addValidators([Validators.required, nombreDeChoferObligatorio]);
-      if (cambio && !nombre.value.trim()) nombre.setValue(this.conductorDelViaje() ?? '');
     } else {
       nombre.removeValidators([Validators.required, nombreDeChoferObligatorio]);
-      if (cambio) nombre.setValue('');
+    }
+    if (cambio && antes !== valor) {
+      nombre.setValue(valor === 'conductor' ? (this.conductorDelViaje() ?? '') : '');
+    } else if (cambio && valor === 'conductor' && !nombre.value.trim()) {
+      nombre.setValue(this.conductorDelViaje() ?? '');
     }
     nombre.updateValueAndValidity({ emitEvent: false });
   }
@@ -165,19 +209,38 @@ export class PagadorCampos implements OnInit {
     const mia = ++this.consulta;
     if (!vehiculo) {
       this.choferesConDeuda.set([]);
+      this.proveedoresConocidos.set([]);
       return;
     }
     try {
       const estado = await firstValueFrom(this.caja.estado(null, vehiculo));
       if (mia !== this.consulta) return;
-      this.choferesConDeuda.set(
+      const nombresDe = (contraparte: string): string[] =>
         estado.deudas
-          .filter((d) => d.contraparte === 'conductor' && d.nombre)
-          .map((d) => d.nombre as string),
-      );
+          .filter((d) => d.contraparte === contraparte && d.nombre)
+          .map((d) => d.nombre as string);
+      this.choferesConDeuda.set(nombresDe('conductor'));
+      this.proveedoresConocidos.set(nombresDe('proveedor'));
     } catch {
       // Son solo sugerencias: sin ellas el nombre se escribe a mano.
-      if (mia === this.consulta) this.choferesConDeuda.set([]);
+      if (mia === this.consulta) {
+        this.choferesConDeuda.set([]);
+        this.proveedoresConocidos.set([]);
+      }
     }
   }
+}
+
+/** Nombres sin espacios de sobra y sin repetir ("Yojan" y "yojan  " son el mismo). */
+function sinRepetir(nombres: (string | null | undefined)[]): string[] {
+  const vistos = new Set<string>();
+  const lista: string[] = [];
+  for (const nombre of nombres) {
+    const limpio = (nombre ?? '').split(/\s+/).filter(Boolean).join(' ');
+    const clave = claveDeNombre(limpio);
+    if (!clave || vistos.has(clave)) continue;
+    vistos.add(clave);
+    lista.push(limpio);
+  }
+  return lista;
 }

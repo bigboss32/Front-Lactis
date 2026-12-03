@@ -440,5 +440,30 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(limpio(celda(2, 'Gastos').textContent)).not.toContain('puso');
       expect(fixture.nativeElement.querySelectorAll('.chip-puso').length).toBe(2);
     });
+
+    it('marca lo que quedó fiado en el viaje, con cuánto, sin decir que alguien lo puso', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(
+          pagina([
+            viaje(4, {
+              total_gastos_viaje: '495000',
+              total_cobrado: '800000',
+              gastos_pagados_caja: '300000',
+              puesto_por_conductor: '0',
+              puesto_por_quesera: '0',
+              puesto_por_proveedor: '95000',
+              caja_del_viaje: '400000',
+            }),
+            TODO_CAJA,
+          ]),
+        );
+      });
+      const gastos = limpio(celda(0, 'Gastos').textContent);
+      expect(gastos).toContain('$ 495.000');
+      expect(gastos).toContain('Fiado $ 95.000');
+      expect(gastos).not.toContain('puso');
+      // El viaje donde todo salió de la caja sigue sin marca (y uno de un servidor viejo tampoco).
+      expect(fixture.nativeElement.querySelectorAll('.chip-puso').length).toBe(1);
+    });
   });
 });

@@ -52,6 +52,15 @@ const DEBE_YOJAN: DeudaTurbo = {
   pagado: '0',
   saldo: '120000',
 };
+/** Lo fiado en la bomba: la turbo le debe a ese proveedor, por su nombre. */
+const DEBE_BOMBA: DeudaTurbo = {
+  contraparte: 'proveedor',
+  nombre: 'Bomba Texaco',
+  prestado: '0',
+  gastos_pagados: '80000',
+  pagado: '0',
+  saldo: '80000',
+};
 /** Ya está al día con Carlos (saldo 0) y le pagó de más a Pedro: a ninguno de los dos se le paga. */
 const AL_DIA: DeudaTurbo = { ...DEBE_YOJAN, nombre: 'Carlos', gastos_pagados: '0', saldo: '0' };
 const DE_MAS: DeudaTurbo = { ...DEBE_YOJAN, nombre: 'Pedro', saldo: '-30000' };
@@ -307,6 +316,92 @@ describe('MovimientoFormDialog', () => {
     it('pregunta la deuda real: sin corte de fecha y del vehículo elegido', async () => {
       await abrir({ tipo: 'pago', vehiculoId: 'veh-1' });
       expect(caja.estado).toHaveBeenCalledWith(null, 'veh-1');
+    });
+  });
+
+  describe('pagarle a un proveedor lo fiado', () => {
+    it('el proveedor sale entre las deudas, con su nombre y «(fiado)», aparte de la quesera', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1' }, (c) => {
+        c.respuestaEstado = of(estadoCon(DEBE_QUESERA, DEBE_BOMBA, { ...DEBE_BOMBA, nombre: 'Taller', saldo: '0' }));
+      });
+      // El taller ya está pagado: no se ofrece.
+      expect(dialogo.pendientes().map((d) => dialogo.nombreDe(d))).toEqual([
+        'La quesera',
+        'Bomba Texaco (fiado)',
+      ]);
+      // Cada uno es su propia deuda: elegir la bomba no es elegir a la quesera.
+      dialogo.form.controls.deuda.setValue(dialogo.llave(DEBE_BOMBA));
+      await estabilizar();
+      expect(dialogo.deudaActual()).toBe(80000);
+      dialogo.form.controls.deuda.setValue(dialogo.llave(DEBE_QUESERA));
+      await estabilizar();
+      expect(dialogo.deudaActual()).toBe(250000);
+    });
+
+    it('no deja pagarle más de lo que se le debe, y lo dice con su nombre', async () => {
+      await abrir(
+        { tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'proveedor', contraparteNombre: 'bomba  texaco' },
+        (c) => {
+          c.respuestaEstado = of(estadoCon(DEBE_QUESERA, DEBE_BOMBA));
+        },
+      );
+      expect(dialogo.deudaElegida()).toEqual(DEBE_BOMBA);
+      await ponerValor(80000.01);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+      expect(texto()).toContain('La turbo solo le debe $ 80.000 a Bomba Texaco (fiado)');
+
+      await ponerValor(80000);
+      expect(dialogo.puedeGuardar()).toBeTrue();
+    });
+
+    it('el pago viaja como proveedor con el nombre que tiene la deuda', async () => {
+      await abrir(
+        { tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'proveedor', contraparteNombre: 'bomba texaco', valor: 999999 },
+        (c) => {
+          c.respuestaEstado = of(estadoCon(DEBE_QUESERA, DEBE_BOMBA));
+        },
+      );
+      // Lo propuesto se recorta a lo que de verdad se le debe.
+      expect(dialogo.form.controls.valor.value).toBe(80000);
+      await dialogo.guardar();
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.tipo).toBe('pago');
+      expect(payload.contraparte).toBe('proveedor');
+      expect(payload.contraparte_nombre).toBe('Bomba Texaco');
+      expect(payload.valor).toBe(80000);
+    });
+
+    it('si ya se le pagó todo al proveedor, lo dice y no deja guardar', async () => {
+      await abrir(
+        { tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'proveedor', contraparteNombre: 'Bomba Texaco', valor: 5000 },
+        (c) => {
+          c.respuestaEstado = of(estadoCon(DEBE_QUESERA, { ...DEBE_BOMBA, pagado: '80000', saldo: '0' }));
+        },
+      );
+      expect(dialogo.avisoSinDeuda()).toContain('no le debe nada a Bomba Texaco (fiado)');
+      expect(dialogo.deudaElegida()).toBeNull();
+      expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+
+    it('a un proveedor no se le pide un préstamo: si se cambia a préstamo, arranca en la quesera y sin su nombre', async () => {
+      await abrir(
+        { tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'proveedor', contraparteNombre: 'Bomba Texaco' },
+        (c) => {
+          c.respuestaEstado = of(estadoCon(DEBE_BOMBA));
+        },
+      );
+      dialogo.form.controls.tipo.setValue('prestamo');
+      await ponerValor(10000);
+      expect(dialogo.form.controls.contraparte.value).toBe('quesera');
+      expect(dialogo.form.controls.contraparte_nombre.value).toBe('');
+      // Si eligen un chofer, la bomba no aparece como nombre sugerido.
+      expect(dialogo.choferesConocidos()).not.toContain('Bomba Texaco');
+
+      await dialogo.guardar();
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.tipo).toBe('prestamo');
+      expect(payload.contraparte).toBe('quesera');
+      expect(payload.contraparte_nombre).toBeNull();
     });
   });
 

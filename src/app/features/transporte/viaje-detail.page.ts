@@ -330,6 +330,8 @@ interface AccionesFlete {
       :host .fletes td.col-acciones button { vertical-align: middle; }
       :host .fletes .btn-abonar { min-width: 0; padding: 0 12px; }
       :host .fletes .btn-abonar mat-icon { display: none; }
+      /* El pie de gastos («+ $ 200.000», «= $ 556.000») no se parte en dos renglones. */
+      :host .gastos td.mat-mdc-footer-cell.num { white-space: nowrap; }
     }
 
     /* — plata del viaje — */
@@ -625,7 +627,10 @@ export class ViajeDetailPage implements OnInit {
     else if (v === 'gastos') this.agregarGasto();
   }
 
-  /** ¿Pagó alguien distinto de la caja de la turbo? Si no, la casilla «Pagó» no dice nada (y en el celular se oculta). */
+  /**
+   * ¿No lo pagó la caja de la turbo (lo puso otro o quedó fiado)? Si lo pagó la caja, la casilla
+   * «Pagó» no dice nada (y en el celular se oculta).
+   */
   pagoAjeno(gasto: { pagado_por?: string | null; pagado_por_nombre?: string | null }): boolean {
     return etiquetaPagador(gasto.pagado_por, gasto.pagado_por_nombre) !== null;
   }

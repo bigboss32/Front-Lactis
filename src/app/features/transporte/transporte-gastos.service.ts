@@ -40,7 +40,10 @@ export interface VehiculoGastoPayload {
   estado?: string;
   /** Quién puso la plata. Sin mandarlo, el servidor entiende 'caja' al crear y no lo toca al editar. */
   pagado_por?: Pagador;
-  /** Solo si pagó el chofer. En un gasto de viaje, sin nombre se toma el conductor del viaje. */
+  /**
+   * Solo si pagó el chofer o quedó fiado ('proveedor'). Del chofer, en un gasto de viaje, sin nombre
+   * se toma el conductor del viaje; de lo fiado es obligatorio (nunca se toma el conductor).
+   */
   pagado_por_nombre?: string | null;
 }
 

@@ -253,7 +253,7 @@ describe('CajaTurboPage', () => {
     expect(valorDelFlujo('Caja al final')).toBe('$ 850.000');
     // Cada desglose es lo que dice el servidor, sin recalcular nada.
     expect(valorDelFlujo('Cobros de fletes')).toBe('$ 800.000');
-    expect(valorDelFlujo('Pagos de deudas (quesera y choferes)')).toBe('$ 50.000');
+    expect(valorDelFlujo('Pagos de deudas (quesera, administrador, choferes y fiados)')).toBe('$ 50.000');
   });
 
   it('dice quién puso la plata de los gastos y el total cuadra', async () => {
@@ -261,7 +261,86 @@ describe('CajaTurboPage', () => {
     expect(valorDelFlujo('La caja de la turbo')).toBe('$ 300.000');
     expect(valorDelFlujo('Los choferes, de su bolsillo')).toBe('$ 120.000');
     expect(valorDelFlujo('La quesera')).toBe('$ 0');
+    // Un servidor de antes de lo fiado no manda «proveedor»: se lee 0 y la cuenta sigue cuadrando.
+    expect(valorDelFlujo('Quedó debiendo (fiado)')).toBe('$ 0');
     expect(valorDelFlujo('Total de gastos')).toBe('$ 420.000');
+  });
+
+  describe('lo fiado', () => {
+    const BOMBA: DeudaTurbo = {
+      contraparte: 'proveedor',
+      nombre: 'Bomba Texaco',
+      prestado: '0',
+      gastos_pagados: '80000',
+      pagado: '0',
+      saldo: '80000',
+    };
+    const CON_FIADO: CajaTurbo = {
+      ...cajaCon([QUESERA, YOJAN, BOMBA]),
+      egresos_por_pagador: {
+        caja: '300000', conductor: '120000', quesera: '0', proveedor: '80000', total: '500000',
+      },
+    };
+    CON_FIADO.estado = { ...CON_FIADO.estado, total_deuda: '450000', posicion_neta: '600000' };
+
+    it('dice cuánto quedó fiado entre quién puso la plata de los gastos, y el total cuadra', async () => {
+      await armar((s) => (s.respuestaCaja = of(CON_FIADO)));
+      expect(valorDelFlujo('La caja de la turbo')).toBe('$ 300.000');
+      expect(valorDelFlujo('Los choferes, de su bolsillo')).toBe('$ 120.000');
+      expect(valorDelFlujo('La quesera')).toBe('$ 0');
+      expect(valorDelFlujo('Quedó debiendo (fiado)')).toBe('$ 80.000');
+      expect(valorDelFlujo('Total de gastos')).toBe('$ 500.000');
+      expect(texto()).toContain('y lo que quedó fiado, no sale de la caja');
+    });
+
+    it('cada proveedor es su propia deuda «(fiado)», el desglose suma exacto lo que debe la turbo', async () => {
+      await armar((s) => (s.respuestaCaja = of(CON_FIADO)));
+      expect(filaDeDeuda(2).slice(0, 5)).toEqual([
+        'Bomba Texaco (fiado)', '$ 0', '$ 80.000', '$ 0', '$ 80.000',
+      ]);
+      expect(pieDeDeudas()[4]).toBe('$ 450.000');
+      // 250.000 + 120.000 + 80.000 = 450.000
+      expect(texto()).toContain('A la quesera $ 250.000 · a choferes $ 120.000 · por lo fiado $ 80.000');
+      expect(componente.deudas().total).toBe(450000);
+    });
+
+    it('«Pagar» del proveedor abre el pago de esa deuda, con su nombre y lo que se le debe', async () => {
+      await armar((s) => (s.respuestaCaja = of(CON_FIADO)));
+      expect(botonesPagar().length).toBe(3);
+      botonesPagar()[2].click();
+      const [cual, config] = dialogoAbierto.calls.mostRecent().args;
+      expect(cual).toBe(MovimientoFormDialog);
+      expect(config.data).toEqual({
+        tipo: 'pago',
+        vehiculoId: null,
+        contraparte: 'proveedor',
+        contraparteNombre: 'Bomba Texaco',
+        valor: 80000,
+      });
+    });
+
+    it('sin nada fiado no lo menciona en el desglose de la deuda', async () => {
+      await armar();
+      expect(texto()).not.toContain('por lo fiado');
+    });
+
+    it('el pago a un proveedor se lista con su nombre, y se pueden filtrar los fiados', async () => {
+      await armar((s) => {
+        s.respuestaMovimientos = of(
+          pagina([{ ...MOVIMIENTO, tipo: 'pago', contraparte: 'proveedor', contraparte_nombre: 'Bomba Texaco' }]),
+        );
+      });
+      const fila = limpio(
+        (fixture.nativeElement.querySelector('.alto-limitado tr.mat-mdc-row') as HTMLElement).textContent,
+      );
+      expect(fila).toContain('Pago de deuda');
+      expect(fila).toContain('Sale de la caja');
+      expect(fila).toContain('Bomba Texaco (fiado)');
+
+      componente.contraparte.setValue('proveedor');
+      await estabilizar();
+      expect(servicio.movimientos.calls.mostRecent().args[0].contraparte).toBe('proveedor');
+    });
   });
 
   it('la tabla de deudas suma por columna y el pie es el total de deuda del servidor', async () => {

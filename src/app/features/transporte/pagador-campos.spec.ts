@@ -1,12 +1,13 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl } from '@angular/forms';
+import { By } from '@angular/platform-browser';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { Observable, of, throwError } from 'rxjs';
 
 import { EstadoCajaTurbo, Pagador } from '../../core/models';
 import { CajaTurboService } from './caja.service';
-import { PagadorCampos, nombreDeChoferObligatorio } from './pagador-campos';
+import { MENSAJE_FALTA_PROVEEDOR, PagadorCampos, nombreDeChoferObligatorio } from './pagador-campos';
 import { PagoChip } from './pago-chip';
 
 const ESTADO: EstadoCajaTurbo = {
@@ -17,6 +18,7 @@ const ESTADO: EstadoCajaTurbo = {
     { contraparte: 'quesera', nombre: null, prestado: '1', gastos_pagados: '0', pagado: '0', saldo: '1' },
     { contraparte: 'conductor', nombre: 'Yojan Pérez', prestado: '0', gastos_pagados: '5', pagado: '0', saldo: '5' },
     { contraparte: 'conductor', nombre: 'Carlos', prestado: '0', gastos_pagados: '7', pagado: '0', saldo: '7' },
+    { contraparte: 'proveedor', nombre: 'Bomba Texaco', prestado: '0', gastos_pagados: '9', pagado: '9', saldo: '0' },
   ],
   total_deuda: '13',
   por_cobrar: '0',
@@ -37,6 +39,7 @@ class CajaFalsa {
       [nombre]="nombre"
       [vehiculoId]="vehiculoId()"
       [conductorDelViaje]="conductor()"
+      [proveedorSugerido]="taller()"
     />
   `,
 })
@@ -45,6 +48,7 @@ class Anfitrion {
   nombre = new FormControl('', { nonNullable: true });
   readonly vehiculoId = signal<string | null>('veh-1');
   readonly conductor = signal<string | null>('Yojan Pérez');
+  readonly taller = signal<string | null>(null);
 }
 
 describe('PagadorCampos', () => {
@@ -76,6 +80,14 @@ describe('PagadorCampos', () => {
 
   const campoNombre = (): HTMLInputElement | null =>
     fixture.nativeElement.querySelector('.campo-nombre-chofer input');
+
+  const campoProveedor = (): HTMLInputElement | null =>
+    fixture.nativeElement.querySelector('.campo-nombre-proveedor input');
+
+  const textoDe = (selector: string): string =>
+    ((fixture.nativeElement.querySelector(selector) as HTMLElement | null)?.textContent ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
 
   const sugerencias = (): string[] =>
     Array.from(fixture.nativeElement.querySelectorAll('datalist option')).map(
@@ -201,6 +213,126 @@ describe('PagadorCampos', () => {
     expect(caja.estado).not.toHaveBeenCalled();
   });
 
+  describe('quedó debiendo (fiado)', () => {
+    it('se ofrece como «Quedó debiendo (fiado)», después de las opciones de siempre', async () => {
+      await armar();
+      const campos = fixture.debugElement.query(By.directive(PagadorCampos))
+        .componentInstance as PagadorCampos;
+      expect(campos.opciones).toEqual([
+        { valor: 'caja', etiqueta: 'Caja de la turbo' },
+        { valor: 'conductor', etiqueta: 'El chofer, de su bolsillo' },
+        { valor: 'quesera', etiqueta: 'La quesera' },
+        { valor: 'proveedor', etiqueta: 'Quedó debiendo (fiado)' },
+      ]);
+    });
+
+    it('pregunta a quién se le quedó debiendo, con su pista, y NO lo llena con el conductor del viaje', async () => {
+      await armar();
+      await elegir('proveedor');
+
+      expect(campoNombre()).toBeNull();
+      expect(campoProveedor()).not.toBeNull();
+      expect(textoDe('.campo-nombre-proveedor')).toContain('¿A quién se le quedó debiendo?');
+      expect(textoDe('.campo-nombre-proveedor')).toContain('Ej.: Bomba Texaco, Taller Don José');
+      expect(host.nombre.value).toBe('');
+      expect(host.nombre.valid).toBeFalse();
+      expect(
+        fixture.nativeElement.querySelector('.campo-nombre-proveedor .mat-mdc-form-field-required-marker'),
+      ).not.toBeNull();
+      expect(fixture.nativeElement.textContent).toContain('No sale de la caja');
+      expect(fixture.nativeElement.textContent).toContain('a quien se lo fió');
+    });
+
+    it('a quién es obligatorio: vacío o de puros espacios no pasa, y lo dice con las palabras del servidor', async () => {
+      await armar();
+      await elegir('proveedor');
+
+      host.nombre.setValue('   ');
+      host.nombre.markAsTouched();
+      await estabilizar();
+      expect(host.nombre.valid).toBeFalse();
+      expect(textoDe('.campo-nombre-proveedor')).toContain(MENSAJE_FALTA_PROVEEDOR);
+
+      host.nombre.setValue('Bomba Texaco');
+      await estabilizar();
+      expect(host.nombre.valid).toBeTrue();
+      expect(textoDe('.campo-nombre-proveedor')).not.toContain(MENSAJE_FALTA_PROVEEDOR);
+    });
+
+    it('el nombre del chofer no pasa a lo fiado, ni el del proveedor al chofer', async () => {
+      await armar();
+      await elegir('conductor');
+      expect(host.nombre.value).toBe('Yojan Pérez');
+
+      await elegir('proveedor');
+      expect(host.nombre.value).toBe('');
+      expect(host.nombre.valid).toBeFalse();
+
+      host.nombre.setValue('Bomba Texaco');
+      await elegir('conductor');
+      // Vuelve a arrancar con el conductor del viaje, no se queda con «Bomba Texaco».
+      expect(host.nombre.value).toBe('Yojan Pérez');
+      expect(host.nombre.valid).toBeTrue();
+    });
+
+    it('al pasar de lo fiado a la caja o a la quesera borra el nombre y deja guardar', async () => {
+      await armar();
+      await elegir('proveedor');
+      host.nombre.setValue('Bomba Texaco');
+
+      await elegir('caja');
+      expect(campoProveedor()).toBeNull();
+      expect(host.nombre.value).toBe('');
+      expect(host.nombre.errors).toBeNull();
+
+      await elegir('proveedor');
+      await elegir('quesera');
+      expect(host.nombre.value).toBe('');
+      expect(host.nombre.valid).toBeTrue();
+    });
+
+    it('al editar algo que quedó fiado conserva a quién se le debe', async () => {
+      await armar((h) => {
+        h.pagadoPor.setValue('proveedor');
+        h.nombre.setValue('Taller Don José');
+      });
+      expect(host.nombre.value).toBe('Taller Don José');
+      expect(host.nombre.valid).toBeTrue();
+      expect(campoProveedor()).not.toBeNull();
+    });
+
+    it('al editar algo fiado SIN nombre guardado, no lo da por bueno', async () => {
+      await armar((h) => h.pagadoPor.setValue('proveedor'));
+      expect(host.nombre.valid).toBeFalse();
+    });
+
+    it('sugiere el taller y a quienes ya le han fiado a la turbo; nunca al chofer', async () => {
+      await armar((h, c) => {
+        h.taller.set('Taller Don José');
+        c.respuesta = of({
+          ...ESTADO,
+          deudas: [
+            ...ESTADO.deudas,
+            { ...ESTADO.deudas[3], nombre: 'BOMBA  texaco' }, // la misma bomba escrita distinto
+            { ...ESTADO.deudas[3], nombre: 'Llantera El Paso', saldo: '50' },
+          ],
+        });
+      });
+      await elegir('proveedor');
+      expect(sugerencias()).toEqual(['Taller Don José', 'Bomba Texaco', 'Llantera El Paso']);
+    });
+
+    it('si la consulta falla, lo fiado se escribe a mano igual', async () => {
+      await armar((_, c) => {
+        c.respuesta = throwError(() => new Error('sin red'));
+      });
+      await elegir('proveedor');
+      expect(sugerencias()).toEqual([]);
+      host.nombre.setValue('Bomba Texaco');
+      expect(host.nombre.valid).toBeTrue();
+    });
+  });
+
   it('nombreDeChoferObligatorio: vacío y espacios fallan; un nombre pasa', () => {
     expect(nombreDeChoferObligatorio(new FormControl(''))).toEqual({ required: true });
     expect(nombreDeChoferObligatorio(new FormControl('  '))).toEqual({ required: true });
@@ -237,5 +369,13 @@ describe('PagoChip', () => {
     pintar('quesera', null);
     const chip = fixture.nativeElement.querySelector('.chip-pago') as HTMLElement;
     expect(chip.getAttribute('title')).toBe('Esta plata la puso: La quesera');
+  });
+
+  it('lo fiado dice «Fiado: nombre» y al pasar el mouse no dice que alguien puso la plata', () => {
+    expect(pintar('proveedor', 'Bomba Texaco')).toBe('Fiado: Bomba Texaco');
+    const chip = fixture.nativeElement.querySelector('.chip-pago') as HTMLElement;
+    const titulo = chip.getAttribute('title') ?? '';
+    expect(titulo).toContain('Quedó debiendo a Bomba Texaco (fiado)');
+    expect(titulo).not.toContain('la puso');
   });
 });

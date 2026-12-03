@@ -72,7 +72,9 @@ const TRAMO: Record<GranularidadCaja, string> = {
 
 /**
  * Caja y deudas de la turbo: cuánta plata hay en la caja, a quién se le debe y cuánto, qué
- * entró y qué salió en el período, y los préstamos, pagos, aportes y retiros registrados.
+ * entró y qué salió en el período, y los préstamos, pagos, aportes y retiros registrados. Cada
+ * proveedor que le fió a la turbo (la bomba, el taller…) es una deuda propia, «Bomba Texaco
+ * (fiado)», que se paga como las demás.
  *
  * Toda cifra sale de una sola lista de hechos en el servidor, así que los desgloses SUMAN EXACTO
  * la cifra grande: caja final = caja inicial + entradas − salidas, y el saldo de cada deuda =
@@ -157,7 +159,8 @@ const TRAMO: Record<GranularidadCaja, string> = {
       @if (caja(); as c) {
         <div class="kpi-grid">
           <!-- Caja y deuda llevan el ancho completo en el celular: la caja es LA cifra, y el desglose de
-               la deuda (quesera, administrador, choferes) no cabe en media pantalla sin cortarse. -->
+               la deuda (quesera, administrador, choferes, fiado) no cabe en media pantalla sin cortarse.
+               El desglose suma exacto la cifra grande: lo que se omite (administrador, fiado) es cero. -->
           <mat-card class="total-card tono-caja kpi-ancho">
             <mat-icon class="icono" aria-hidden="true">account_balance_wallet</mat-icon>
             <p class="titulo">Caja de la turbo</p>
@@ -181,6 +184,9 @@ const TRAMO: Record<GranularidadCaja, string> = {
                 al administrador {{ deudas().administrador | money: true }} ·
               }
               a choferes {{ deudas().choferes | money: true }}
+              @if (deudas().proveedores !== 0) {
+                · por lo fiado {{ deudas().proveedores | money: true }}
+              }
             </p>
           </mat-card>
 
@@ -223,7 +229,7 @@ const TRAMO: Record<GranularidadCaja, string> = {
                 <tr><th scope="row">Pago a conductores</th><td>{{ c.salidas.pago_conductores | money: true }}</td></tr>
                 <tr><th scope="row">Mantenimientos</th><td>{{ c.salidas.mantenimientos | money: true }}</td></tr>
                 <tr><th scope="row">Documentos</th><td>{{ c.salidas.documentos | money: true }}</td></tr>
-                <tr><th scope="row">Pagos de deudas (quesera y choferes)</th><td>{{ c.salidas.pagos_deudas | money: true }}</td></tr>
+                <tr><th scope="row">Pagos de deudas (quesera, administrador, choferes y fiados)</th><td>{{ c.salidas.pagos_deudas | money: true }}</td></tr>
                 <tr><th scope="row">Retiros de utilidades</th><td>{{ c.salidas.retiros | money: true }}</td></tr>
                 <tr class="subtotal sale"><th scope="row">Total salidas</th><td>− {{ c.salidas.total | money: true }}</td></tr>
                 <tr class="total final">
@@ -234,7 +240,8 @@ const TRAMO: Record<GranularidadCaja, string> = {
             </table>
             <p class="nota-flujo">
               Caja al final = caja al empezar + entradas − salidas.
-              Lo que puso el chofer o la quesera de su bolsillo no sale de la caja: queda como deuda.
+              Lo que puso el chofer o la quesera de su bolsillo, y lo que quedó fiado, no sale de la caja:
+              queda como deuda hasta que se paga.
             </p>
           </mat-card>
 
@@ -246,6 +253,8 @@ const TRAMO: Record<GranularidadCaja, string> = {
                 <tr><th scope="row">La caja de la turbo</th><td>{{ c.egresos_por_pagador.caja | money: true }}</td></tr>
                 <tr><th scope="row">Los choferes, de su bolsillo</th><td>{{ c.egresos_por_pagador.conductor | money: true }}</td></tr>
                 <tr><th scope="row">La quesera</th><td>{{ c.egresos_por_pagador.quesera | money: true }}</td></tr>
+                <!-- Un servidor de antes de lo fiado no manda «proveedor»: vale 0 y la cuenta sigue cuadrando. -->
+                <tr><th scope="row">Quedó debiendo (fiado)</th><td>{{ (c.egresos_por_pagador.proveedor ?? 0) | money: true }}</td></tr>
                 <tr class="total final"><th scope="row">Total de gastos</th><td>{{ c.egresos_por_pagador.total | money: true }}</td></tr>
               </tbody>
             </table>
@@ -260,7 +269,7 @@ const TRAMO: Record<GranularidadCaja, string> = {
           <div class="cabeza-tabla">
             <h3>Lo que debe la turbo al {{ fechaCorta(c.hasta) }}</h3>
             <p class="chart-sub">
-              Saldo = lo que prestó + los gastos que puso de su bolsillo − lo que ya se le pagó
+              Saldo = lo que prestó + los gastos que puso de su bolsillo o le fió a la turbo − lo que ya se le pagó
             </p>
           </div>
           @if (c.estado.deudas.length > 0) {
@@ -278,9 +287,9 @@ const TRAMO: Record<GranularidadCaja, string> = {
               </ng-container>
 
               <ng-container matColumnDef="gastos">
-                <th mat-header-cell *matHeaderCellDef class="num">Gastos que puso</th>
-                <td mat-cell *matCellDef="let fila" class="num deuda-linea" [attr.data-label]="'Gastos que puso'">{{ fila.gastos_pagados | money: true }}</td>
-                <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Gastos que puso'">{{ totales().gastos | money: true }}</td>
+                <th mat-header-cell *matHeaderCellDef class="num">Gastos que puso o fió</th>
+                <td mat-cell *matCellDef="let fila" class="num deuda-linea" [attr.data-label]="'Gastos que puso o fió'">{{ fila.gastos_pagados | money: true }}</td>
+                <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Gastos que puso o fió'">{{ totales().gastos | money: true }}</td>
               </ng-container>
 
               <ng-container matColumnDef="pagado">
@@ -363,7 +372,7 @@ const TRAMO: Record<GranularidadCaja, string> = {
       <div class="page-toolbar filtros-plegables" [class.filtros-abiertos]="filtrosAbiertos()">
         <mat-form-field subscriptSizing="dynamic" class="campo-buscar">
           <mat-label>Buscar</mat-label>
-          <input matInput [formControl]="buscar" placeholder="Concepto o nombre del chofer…" />
+          <input matInput [formControl]="buscar" placeholder="Concepto, chofer o proveedor…" />
           @if (buscar.value) {
             <button matSuffix mat-icon-button aria-label="Limpiar" (click)="buscar.setValue('')">
               <mat-icon>close</mat-icon>
@@ -404,6 +413,7 @@ const TRAMO: Record<GranularidadCaja, string> = {
               <mat-option value="quesera">La quesera</mat-option>
               <mat-option value="admin">El administrador</mat-option>
               <mat-option value="conductor">Choferes</mat-option>
+              <mat-option value="proveedor">Proveedores (fiado)</mat-option>
             </mat-select>
           </mat-form-field>
           @if (contarFiltros() > 0 || buscar.value) {
@@ -783,7 +793,7 @@ export class CajaTurboPage implements OnInit {
   private turnoCaja = 0;
   private turnoMovimientos = 0;
 
-  /** Saldo con la quesera y con los choferes (suman el total que dice el servidor). */
+  /** Saldo con la quesera, el administrador, los choferes y lo fiado (suman el total que dice el servidor). */
   readonly deudas = computed(() => resumenDeDeudas(this.caja()?.estado.deudas ?? []));
 
   /** Totales por columna de la tabla de deudas, sumados exacto en centavos. */
@@ -970,7 +980,7 @@ export class CajaTurboPage implements OnInit {
       vehiculoId: this.vehiculoId.value,
       contraparte: fila ? (fila.contraparte as ContraparteTurbo) : undefined,
       contraparteNombre: fila?.nombre ?? null,
-      // El diálogo lo recorta a lo que de verdad se debe hoy.
+      // El diálogo lo recorta a lo que de verdad se debe hoy (también a un proveedor de lo fiado).
       valor: fila ? aNumero(fila.saldo) : null,
     });
   }
