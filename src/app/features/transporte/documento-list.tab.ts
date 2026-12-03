@@ -27,7 +27,7 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
-import { hayPagoAjeno } from './caja-calculos';
+import { etiquetaPagador, hayPagoAjeno } from './caja-calculos';
 import { DocumentoFormDialog } from './documento-form.dialog';
 import { PagoChip } from './pago-chip';
 import {
@@ -89,6 +89,29 @@ import { VehiculosService } from './vehiculos.service';
       .banner-alertas { color: #ffb74d; border-color: color-mix(in srgb, #ffb74d 35%, transparent); }
       .banner-alertas .chip.vencido { color: #e57373; }
     }
+
+    @media (max-width: 700px) {
+      :host { padding-top: 2px; }
+
+      // El aviso de vencimientos: cada documento en su propio renglón (corrían seguidos y se
+      // partían a media frase) y el texto un punto más grande para leerse al paso.
+      .banner-alertas {
+        align-items: flex-start;
+        font-size: 0.9rem;
+
+        mat-icon { margin-top: 1px; }
+        > span { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+        .chip { display: block; margin: 0; padding: 3px 10px; font-size: 0.85rem; }
+      }
+
+      // El vencimiento en la ficha: con el color de su aviso, como el chip de vigencia.
+      .table-card.fichas td.mat-mdc-cell.vence-vencido { color: #c62828; }
+      .table-card.fichas td.mat-mdc-cell.vence-pronto { color: #b26a00; }
+      :host-context(html.dark) {
+        .table-card.fichas td.mat-mdc-cell.vence-vencido { color: #e57373; }
+        .table-card.fichas td.mat-mdc-cell.vence-pronto { color: #ffb74d; }
+      }
+    }
   `,
 })
 export class DocumentoListTab implements OnInit {
@@ -123,6 +146,11 @@ export class DocumentoListTab implements OnInit {
   readonly desde = new FormControl<Date | null>(null);
   readonly hasta = new FormControl<Date | null>(null);
 
+  /** En el celular los filtros (menos el buscador) van plegados hasta que se toca «Filtros». */
+  readonly filtrosAbiertos = signal(false);
+  /** Mientras se limpian los filtros no se recarga por cada uno: se recarga una sola vez al final. */
+  private limpiando = false;
+
   constructor() {
     this.buscar.valueChanges
       .pipe(debounceTime(300), takeUntilDestroyed())
@@ -154,8 +182,37 @@ export class DocumentoListTab implements OnInit {
   }
 
   recargar(): void {
+    if (this.limpiando) return;
     this.page.set(1);
     this.cargar();
+  }
+
+  /** Cuántos de los filtros plegables (vehículo, tipo, fechas de vencimiento) están puestos: va en el botón «Filtros». */
+  contarFiltros(): number {
+    return [this.vehiculoId.value, this.tipo.value, this.desde.value, this.hasta.value].filter(
+      (valor) => valor !== null && valor !== '',
+    ).length;
+  }
+
+  /** Vuelve a la lista completa: sin búsqueda, vehículo, tipo ni fechas. */
+  limpiarFiltros(): void {
+    this.limpiando = true;
+    try {
+      // El buscador se limpia sin avisar: su aviso llega 300 ms tarde y recargaría por segunda vez.
+      this.buscar.setValue('', { emitEvent: false });
+      this.vehiculoId.setValue(null);
+      this.tipo.setValue(null);
+      this.desde.setValue(null);
+      this.hasta.setValue(null);
+    } finally {
+      this.limpiando = false;
+    }
+    this.recargar();
+  }
+
+  /** Quién puso la plata cuando NO fue la caja de la turbo (vacío si la pagó la caja). */
+  textoPago(documento: VehiculoDocumento): string | null {
+    return etiquetaPagador(documento.pagado_por, documento.pagado_por_nombre);
   }
 
   async cargar(): Promise<void> {

@@ -7,6 +7,7 @@ import {
   CarteraFleteDetalle,
   Pagador,
   ResumenTransporte,
+  UnidadLinea,
   VehiculoGasto,
   Viaje,
   ViajeDetalle,
@@ -47,6 +48,14 @@ export interface ViajeFinalizarPayload {
   odometro_regreso?: number | null;
 }
 
+/** Un producto del flete tal como se manda al servidor. Para unidad «fijo» la cantidad es 1. */
+export interface LineaServicioPayload {
+  descripcion: string;
+  unidad: UnidadLinea;
+  cantidad: number;
+  precio_unitario: number;
+}
+
 export interface ViajeServicioPayload {
   sentido: 'ida' | 'regreso';
   tipo_cobro: 'por_kilo' | 'precio_fijo';
@@ -60,6 +69,11 @@ export interface ViajeServicioPayload {
   /** Precio fijo: obligatorio. Por kilo lo calcula el backend (kilos × tarifa). */
   valor_total?: number | null;
   observaciones?: string | null;
+  /**
+   * Varios productos (cada uno con su unidad, cantidad y precio): el servidor calcula el valor
+   * total sumándolos y deriva descripción, kilos y tipo de cobro; los campos viejos se ignoran.
+   */
+  lineas?: LineaServicioPayload[];
   /** Solo al crear: registra el abono automático y deja el servicio pagado. */
   pagado_de_contado?: boolean;
 }

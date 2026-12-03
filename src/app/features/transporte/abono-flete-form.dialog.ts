@@ -32,6 +32,8 @@ export interface AbonoFleteDialogData {
     MatSelectModule, MatDatepickerModule, MatButtonModule, MoneyPipe,
     MilesInputDirective, SpinnerBoton,
   ],
+  // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>{{ data.titulo }}</h2>
     <mat-dialog-content>

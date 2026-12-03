@@ -48,6 +48,8 @@ export interface DocumentoFormData {
     MatSelectModule, MatButtonModule, MatIconModule, MatDatepickerModule,
     MilesInputDirective, SelectBuscable, SpinnerBoton, PagadorCampos,
   ],
+  // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>{{ data.item ? 'Editar documento' : 'Nuevo documento' }}</h2>
     <mat-dialog-content>

@@ -1,0 +1,529 @@
+// ============================================================================
+//  TRANSPORTE EN EL CELULAR
+//
+//  Todo lo de aquí cuelga de `.pagina-transporte` (la clase que lleva la raíz de cada pantalla del
+//  módulo), así que NO toca a Ventas, Reventa ni a ningún otro módulo. Escritorio y tablet siguen
+//  como estaban: cada regla vive dentro de la media query del celular (700 px, el mismo punto de
+//  corte que ya usan las tablas «como tarjetas» del resto de la aplicación).
+//
+//  Qué resuelve, en el orden en que se nota con el dedo:
+//   1. El encabezado deja de ser una pila de botones de ancho completo: la acción principal pasa a
+//      un botón flotante (alcanzable con el pulgar) y las demás a una fila compacta.
+//   2. Las cifras clave van de a dos por fila y más bajitas: antes cada una era una tarjeta de
+//      ancho completo y la lista quedaba a cinco pantallas de distancia.
+//   3. Los filtros van en cuadrícula de dos columnas, con los rangos rápidos en una fila que se
+//      desliza, y se pueden plegar (`.filtros-plegables`).
+//   4. Las tablas pasan a «fichas»: una tarjeta por fila con lo importante arriba y el resto en
+//      casillas de dos por fila, en vez de nueve renglones «Etiqueta: valor».
+//
+//  Las clases `f-*` son opcionales y se ponen en las celdas de la tabla (ver `.fichas` abajo).
+// ============================================================================
+
+$celular: 700px;
+
+// Un botón dentro de un estado vacío («Agregar el primer servicio», «Quitar filtros»): el icono de
+// 48 px del estado vacío no es el suyo, vuelve al tamaño normal de un icono de botón. Vale en
+// cualquier ancho.
+.pagina-transporte .empty-state button {
+  margin-top: 14px;
+
+  mat-icon {
+    width: 1.125rem;
+    height: 1.125rem;
+    margin-bottom: 0;
+    font-size: 1.125rem;
+  }
+}
+
+// Filtros plegables (ver más abajo): fuera del celular todo va a la vista como siempre — el
+// contenedor `.filtros-extra` no genera caja propia y el botón «Filtros» no existe. Así una pantalla
+// no necesita repetir estas tres reglas en sus estilos; en el celular las pisan las de la media query
+// (llevan más clases, o sea más especificidad).
+.pagina-transporte .filtros-plegables {
+  .filtros-extra { display: contents; }
+  .btn-filtros { display: none; }
+  // El número de filtros puestos, junto al texto «Filtros».
+  .btn-filtros .contador-filtros {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 10px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    background: var(--mat-sys-primary);
+    color: var(--mat-sys-on-primary);
+  }
+}
+
+@media (max-width: $celular) {
+  // ---------------------------------------------------------------------- página
+  .pagina-transporte.page {
+    padding: 12px 12px 24px;
+  }
+  // Si la pantalla tiene botón flotante, se deja sitio al pie para que no tape la última tarjeta.
+  .pagina-transporte.page:has(.accion-principal) {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+
+  // ------------------------------------------------------------------ encabezado
+  .pagina-transporte app-page-header .encabezado {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+
+    .titulos {
+      flex: 1 1 100%;
+      min-width: 0;
+      padding-left: 10px;
+    }
+    h1 { font-size: 1.3rem; line-height: 1.2; }
+    p {
+      margin-top: 1px;
+      font-size: 0.8rem;
+      line-height: 1.3;
+      // Dos renglones como mucho: el subtítulo es un adorno, no debe empujar el contenido.
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .spacer { display: none; }
+
+    // Botones secundarios: una fila que se reparte el ancho, con altura cómoda para el dedo.
+    button,
+    a[mat-flat-button],
+    a[mat-stroked-button],
+    a[mat-button] {
+      flex: 1 1 auto;
+      width: auto;
+      min-height: 44px;
+      white-space: nowrap;
+    }
+  }
+
+  // «Volver»: solo la flecha, a la izquierda del título (44 px de botón + 8 de hueco + el título).
+  .pagina-transporte app-page-header .encabezado:has(.accion-volver) {
+    // border-box: sin esto el relleno y la barrita de color se suman al ancho y el título salta de renglón.
+    .titulos { box-sizing: border-box; flex-basis: calc(100% - 53px); }
+    .accion-volver { order: -1; }
+  }
+  // Botón de acción que en el celular se queda en el icono (volver, anular…). Debe llevar aria-label.
+  // (la clase repetida sube la especificidad por encima de la regla de «botones secundarios» de arriba)
+  .pagina-transporte app-page-header .encabezado .accion-icono.accion-icono,
+  .pagina-transporte app-page-header .encabezado .accion-volver.accion-volver {
+    flex: 0 0 44px;
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+    .mdc-button__label { display: none; }
+    mat-icon { margin: 0; }
+  }
+
+  // Acción principal de la pantalla: botón flotante, a la altura del pulgar. `fixed` y no `sticky`:
+  // tiene que seguir ahí aunque se baje por una lista larga.
+  .pagina-transporte .accion-principal {
+    position: fixed;
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    z-index: 20;
+    flex: none;
+    width: auto;
+    height: 56px;
+    padding: 0 22px 0 16px;
+    border-radius: 18px;
+    --mat-button-filled-container-shape: 18px;
+    --mdc-filled-button-container-shape: 18px;
+    box-shadow: var(--mat-sys-level3, 0 4px 12px rgba(0, 0, 0, 0.3));
+    font-weight: 600;
+  }
+
+  // ------------------------------------------------------------------- pestañas
+  // Una pantalla con `mat-tab-group` (Mantenimiento) tiene un botón flotante por pestaña, y solo debe
+  // verse el de la pestaña a la vista: la que se está yendo todavía está unos instantes en pantalla
+  // mientras se desliza el cambio.
+  .pagina-transporte .mat-mdc-tab-body:not(.mat-mdc-tab-body-active) .accion-principal { display: none; }
+  // Las etiquetas de las pestañas se reparten el ancho en vez de pedir 90 px y 24 px de relleno
+  // cada una (con tres pestañas aparecían las flechas de desplazamiento y una quedaba escondida).
+  .pagina-transporte .mat-mdc-tab-header .mat-mdc-tab {
+    flex-grow: 1;
+    min-width: 0;
+    padding: 0 10px;
+  }
+  // El contenido de la pestaña no se desplaza por su cuenta: Material le pone `overflow: auto` y, como
+  // el borde táctil de los últimos botones (el paginador) sobresale unos píxeles, salía una barra de
+  // desplazamiento dentro de la página. El recorte horizontal del deslizamiento lo hace el contenedor.
+  .pagina-transporte .mat-mdc-tab-body.mat-mdc-tab-body-active,
+  .pagina-transporte .mat-mdc-tab-body-active .mat-mdc-tab-body-content { overflow: visible; }
+
+  // ---------------------------------------------------------------- cifras clave
+  // De a dos por fila. Una cifra que merece el ancho completo lleva `.kpi-ancho`.
+  .pagina-transporte .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+
+    > .kpi-ancho { grid-column: 1 / -1; }
+  }
+
+  // ---------------------------------------------------------------------- gráficas
+  // El lienzo de `app-chart` mide 280 px de alto. Una gráfica con muchas barras horizontales
+  // (clientes, rutas) pide más con la variable `--alto-grafica` en el propio `app-chart`
+  // (`[style.--alto-grafica]="'420px'"`); sin ella queda igual que siempre.
+  .pagina-transporte app-chart .lienzo { height: var(--alto-grafica, 280px); }
+
+  // ---------------------------------------------------------------------- filtros
+  // La barra de filtros como cuadrícula de dos columnas: el primer campo y los rangos rápidos
+  // ocupan el ancho completo; Desde/Hasta, Estado/Vehículo… van de a dos.
+  .pagina-transporte .page-toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    align-items: start;
+    margin-bottom: 14px;
+
+    > * { min-width: 0; }
+    // `.ancho` y los rangos rápidos pueden estar dentro de un `.filtros-extra` (display: contents),
+    // por eso no se piden como hijos directos.
+    > :first-child,
+    .ancho,
+    app-rango-fechas-rapido { grid-column: 1 / -1; }
+    .mat-mdc-form-field { width: 100%; flex: none; }
+
+    // En un campo de fecha angosto no caben el texto y dos iconos: se quita el del calendario
+    // (tocar el campo ya lo abre) y se deja el de «quitar».
+    mat-datepicker-toggle { display: none; }
+
+    // «Desde / Hasta» de `app-rango-de-fechas` (el que avisa si las fechas están mal puestas): ni el
+    // componente ni su envoltorio `.campos` generan caja, así que las dos casillas entran en esta
+    // misma cuadrícula, de a dos, y el aviso ocupa un renglón completo. (Las clases repetidas suben
+    // la especificidad por encima de la del componente, que le fija 236 px o el 100 % de una fila.)
+    app-rango-de-fechas,
+    app-rango-de-fechas .campos { display: contents; }
+    app-rango-de-fechas .mat-mdc-form-field.campo-fecha.campo-fecha.campo-fecha { width: 100%; }
+    app-rango-de-fechas .aviso-al-reves.aviso-al-reves {
+      grid-column: 1 / -1;
+      width: auto;
+      min-width: 0;
+    }
+
+    // Los rangos rápidos se deslizan en una sola fila en vez de partirse en dos o tres.
+    app-rango-fechas-rapido .rangos {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      padding: 2px 2px 6px;
+      margin: 0 -2px;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+
+      &::-webkit-scrollbar { display: none; }
+      button { flex: none; }
+      .etiqueta { flex: none; }
+    }
+
+    // Filtros que se pliegan: en el celular solo se ve el buscador y el botón «Filtros». Rejilla de
+    // 6 columnas: el buscador toma 4 y el botón 2 en la misma fila; los campos de abajo, 3 y 3.
+    &.filtros-plegables {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      align-items: center;
+
+      .btn-filtros {
+        display: inline-flex;
+        grid-column: span 2;
+        height: 56px;
+        padding: 0 10px;
+        gap: 2px;
+      }
+      .filtros-extra { display: none; }
+      &.filtros-abiertos .filtros-extra { display: contents; }
+      .mat-mdc-form-field { grid-column: span 3; }
+      .mat-mdc-form-field.campo-buscar { grid-column: span 4; }
+      .ancho,
+      app-rango-fechas-rapido { grid-column: 1 / -1; }
+    }
+  }
+
+  // ------------------------------------------------------- encabezados de sección
+  .pagina-transporte .seccion-header {
+    gap: 8px;
+    margin: 18px 0 8px;
+
+    h2 { flex: 1 1 auto; min-width: 0; }
+    .spacer { display: none; }
+    button { min-height: 40px; }
+  }
+
+  // ----------------------------------------------------------------------- fichas
+  // Una tabla marcada `.table-card.fichas` se pinta en el celular como una lista de tarjetas.
+  // La rejilla es de 6 columnas para poder repartir cada fila en mitades (3+3), tercios (2+2+2) o
+  // una casilla ancha (4+2, 5+1, 6). Sin ninguna clase, cada celda ocupa la mitad: «etiqueta
+  // pequeña arriba, valor debajo». Lo que mande se marca con:
+  //   f-titulo        encabezado de la ficha (grande, sin etiqueta, primera fila)
+  //   f-num           el Nº del registro, como una pastilla al lado del título
+  //   f-estado        el chip de estado, sin etiqueta, arriba a la derecha
+  //   f-meta          dato de segunda fila, pequeño y atenuado
+  //   f-tercio        casilla de un tercio de la fila
+  //   f-completa      casilla de ancho completo, con etiqueta
+  //   f-sin-etiqueta  oculta la etiqueta de esa celda
+  //   f-linea         renglón «etiqueta ……… cifra» de ancho completo (cifras largas)
+  //   f-grande        la cifra principal de la ficha, grande, bajo el título
+  //   f-oculta        no se muestra en el celular
+  //   f-pie / f-pie-acciones   estado y acciones juntos en la última fila
+  .pagina-transporte .table-card.fichas {
+    // La tarjeta contenedora desaparece: las tarjetas son las filas. Dos bordes, uno dentro del
+    // otro, se leen como una caja de cajas.
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+
+    .zona-tabla { overflow: visible; max-height: none; }
+
+    table.mat-mdc-table {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      background: transparent;
+    }
+    thead,
+    tr.mat-mdc-header-row { display: none; }
+    tbody,
+    tfoot { display: block; }
+
+    tr.mat-mdc-row {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 8px 10px;
+      height: auto;
+      margin: 0 0 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 16px;
+      background: var(--mat-sys-surface-container-low);
+    }
+    // El toque se nota (en vez del «hover» del escritorio, que en pantalla táctil se queda pegado).
+    tr.fila-click:active { background: var(--mat-sys-surface-container); }
+
+    td.mat-mdc-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1px;
+      grid-column: span 3;
+      min-width: 0;
+      min-height: 0;
+      height: auto;
+      padding: 0;
+      border: 0;
+      text-align: left;
+      font-size: 0.95rem;
+      line-height: 1.3;
+      overflow-wrap: anywhere;
+      background: transparent;
+
+      &::before {
+        content: attr(data-label);
+        font-size: 0.66rem;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--mat-sys-on-surface-variant);
+        white-space: nowrap;
+      }
+      // Las cifras se leen mejor alineadas a la izquierda, bajo su etiqueta.
+      &.num { text-align: left; }
+    }
+
+    td.f-titulo {
+      grid-column: span 4;
+      order: -3;
+      font-size: 1.05rem;
+      font-weight: 600;
+      &::before { display: none; }
+    }
+    // Con el Nº al lado, el título toma el resto de la fila (1 + 5).
+    tr.mat-mdc-row:has(td.f-num) td.f-titulo { grid-column: span 5; }
+    td.f-num {
+      grid-column: span 1;
+      order: -4;
+      flex-direction: row;
+      align-items: center;
+      align-self: center;
+      justify-self: start;
+      padding: 2px 9px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      background: color-mix(in srgb, var(--mat-sys-primary) 16%, transparent);
+      color: var(--mat-sys-primary);
+      &::before {
+        content: 'Nº';
+        margin-right: 3px;
+        font: inherit;
+        letter-spacing: 0;
+        text-transform: none;
+        color: inherit;
+      }
+    }
+    td.f-estado {
+      grid-column: span 2;
+      order: -2;
+      align-items: flex-end;
+      justify-self: end;
+      &::before { display: none; }
+    }
+    td.f-meta {
+      grid-column: span 2;
+      order: -1;
+      font-size: 0.8rem;
+      color: var(--mat-sys-on-surface-variant);
+      &::before { font-size: 0.6rem; }
+    }
+    td.f-tercio { grid-column: span 2; }
+    td.f-doble { grid-column: span 4; }
+    td.f-completa { grid-column: 1 / -1; }
+    // Renglón de descripción justo bajo el título: ancho completo, sin etiqueta, atenuado.
+    td.f-sub {
+      grid-column: 1 / -1;
+      order: -1;
+      font-size: 0.9rem;
+      color: var(--mat-sys-on-surface-variant);
+      &::before { display: none; }
+    }
+    // Lo que solo diría «—» no ocupa sitio en la ficha.
+    td.f-vacia { display: none; }
+    td.f-sin-etiqueta::before { display: none; }
+    td.f-oculta { display: none; }
+    td.f-fuerte { font-weight: 600; font-size: 1.02rem; }
+    // Renglón «etiqueta ……… cifra» de ancho completo: para las cifras de varios dígitos, que no
+    // caben en un tercio de la ficha. La etiqueta se lee como frase, no como versalita.
+    td.f-linea {
+      grid-column: 1 / -1;
+      flex-direction: row;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      font-size: 0.92rem;
+      &::before {
+        font-size: 0.85rem;
+        font-weight: 400;
+        letter-spacing: 0;
+        text-transform: none;
+        white-space: normal;
+      }
+    }
+    // La cifra principal de la ficha: ancho completo, grande y en negrita, con su etiqueta arriba.
+    // (Con `order: -2` queda justo bajo el título.)
+    td.f-grande {
+      grid-column: 1 / -1;
+      order: -2;
+      font-size: 1.3rem;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    // Estado y acciones en la misma fila, al pie de la ficha.
+    td.f-pie {
+      grid-column: span 4;
+      order: 8;
+      justify-content: center;
+      &::before { display: none; }
+    }
+    td.f-pie-acciones {
+      grid-column: span 2;
+      order: 9;
+      border-top: 0;
+      padding-top: 0;
+      margin-top: 0;
+    }
+
+    // Acciones (los botones de icono): una fila al pie, con blanco táctil de 44 px.
+    td.mat-mdc-cell.col-acciones {
+      grid-column: 1 / -1;
+      order: 9;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 2px;
+      width: auto;
+      margin-top: 2px;
+      padding: 6px 0 0;
+      border-top: 1px solid var(--mat-sys-outline-variant);
+      &::before { display: none; }
+
+      .mat-mdc-icon-button.mat-mdc-button-base {
+        --mat-icon-button-state-layer-size: 44px;
+        width: 44px;
+        height: 44px;
+        padding: 10px;
+      }
+      // Un botón con texto («Pagar», «Abonar») también mide 44 px de alto.
+      .mat-mdc-button.mat-mdc-button-base,
+      .mat-mdc-outlined-button.mat-mdc-button-base,
+      .mat-mdc-unelevated-button.mat-mdc-button-base { min-height: 44px; }
+    }
+    td.mat-mdc-cell.col-acciones.f-pie-acciones {
+      grid-column: span 2;
+      align-self: center;
+      justify-content: flex-end;
+      border-top: 0;
+      padding-top: 0;
+    }
+
+    // El pie de la tabla (totales): una franja resumen con cada cifra bajo su etiqueta.
+    tr.mat-mdc-footer-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px 14px;
+      height: auto;
+      margin: 0 0 10px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: color-mix(in srgb, var(--mat-sys-primary) 12%, var(--mat-sys-surface-container-low));
+      position: static;
+    }
+    td.mat-mdc-footer-cell {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      height: auto;
+      min-height: 0;
+      padding: 0;
+      border: 0;
+      font-size: 0.95rem;
+      font-weight: 700;
+      background: transparent;
+      box-shadow: none;
+      position: static;
+
+      &:empty { display: none; }
+      &::before {
+        content: attr(data-label);
+        font-size: 0.62rem;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--mat-sys-on-surface-variant);
+      }
+      &.num { text-align: left; }
+    }
+    // El pie que la pantalla oculta con `[hidden]` (sin filas no hay nada que totalizar) debe seguir
+    // oculto: el `display: flex` de arriba le gana al `display: none` del propio atributo.
+    tr.mat-mdc-footer-row[hidden] { display: none; }
+    // Pie de una sola línea («Pago del conductor ……… $ 200.000»): etiqueta a la izquierda, cifra a la derecha.
+    tr.mat-mdc-footer-row.pie-linea {
+      flex-wrap: nowrap;
+      align-items: baseline;
+      td.mat-mdc-footer-cell { flex-direction: row; }
+    }
+
+    mat-paginator { background: transparent; }
+  }
+}

@@ -1,0 +1,288 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/core';
+import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { NoopAnimationsModule } from '@angular/platform-browser/animations';
+import { EMPTY, of } from 'rxjs';
+
+import { ApiService } from '../../core/api.service';
+import { AuthService } from '../../core/auth/auth.service';
+import { ViajeDetalle, ViajeServicio } from '../../core/models';
+import { ClientesService } from '../clientes/clientes.service';
+import { VehiculosService } from './vehiculos.service';
+import { ViajeServicioFormData, ViajeServicioFormDialog } from './viaje-servicio-form.dialog';
+import { ViajesService } from './viajes.service';
+
+/**
+ * Varios productos en un mismo flete («200 cajas de tomate a $5.000 + 30 kg de queso a $1.200»):
+ * el formulario de productos, lo que se manda al servidor y que el queso propio y los fletes de
+ * antes sigan con el formulario de siempre.
+ */
+
+const VIAJE = { id: 'viaje-1', vehiculo_id: 'veh-1' } as ViajeDetalle;
+
+function viajesFalso() {
+  return {
+    agregarServicio: jasmine.createSpy('agregarServicio').and.callFake(() => of({})),
+    actualizarServicio: jasmine.createSpy('actualizarServicio').and.callFake(() => of({})),
+  };
+}
+
+/** Un flete de antes: un solo renglón por kilo, sin productos. */
+function fleteDeAntes(): ViajeServicio {
+  return {
+    id: 's-1',
+    sentido: 'ida',
+    tipo_cobro: 'por_kilo',
+    es_interno: false,
+    cliente_id: null,
+    cliente_nombre: 'Doña Rosa',
+    descripcion: 'Queso',
+    kilos: '116',
+    tarifa_kilo: '1200',
+    valor_total: '139200',
+    abonado: '0',
+    saldo: '139200',
+    observaciones: null,
+    abonos: [],
+    lineas: [],
+  } as unknown as ViajeServicio;
+}
+
+describe('ViajeServicioFormDialog: productos del flete', () => {
+  let fixture: ComponentFixture<ViajeServicioFormDialog>;
+  let dialogo: ViajeServicioFormDialog;
+
+  const abrir = async (
+    viajes: ReturnType<typeof viajesFalso>,
+    data: Partial<ViajeServicioFormData> = {},
+  ): Promise<void> => {
+    await TestBed.configureTestingModule({
+      imports: [ViajeServicioFormDialog, NoopAnimationsModule],
+      providers: [
+        provideNativeDateAdapter(),
+        { provide: MAT_DATE_LOCALE, useValue: 'es-CO' },
+        { provide: MAT_DIALOG_DATA, useValue: { viaje: VIAJE, ...data } },
+        {
+          provide: MatDialogRef,
+          useValue: {
+            disableClose: false,
+            backdropClick: () => EMPTY,
+            keydownEvents: () => EMPTY,
+            close: jasmine.createSpy('close'),
+          },
+        },
+        { provide: MatSnackBar, useValue: { open: jasmine.createSpy('open') } },
+        { provide: ApiService, useValue: { get: () => of({ items: [] }) } },
+        { provide: VehiculosService, useValue: { getById: () => of({ tarifa_kilo: '1200' }) } },
+        { provide: ViajesService, useValue: viajes },
+        { provide: ClientesService, useValue: {} },
+        {
+          provide: AuthService,
+          useValue: { hasPermission: () => true, perfil: () => null, esSuperadmin: () => false },
+        },
+      ],
+    }).compileComponents();
+    fixture = TestBed.createComponent(ViajeServicioFormDialog);
+    dialogo = fixture.componentInstance;
+    await estabilizar();
+  };
+
+  const estabilizar = async (): Promise<void> => {
+    for (let i = 0; i < 3; i++) {
+      fixture.detectChanges();
+      await fixture.whenStable();
+    }
+    fixture.detectChanges();
+  };
+
+  /** Un flete nuevo, de contado y con cliente ocasional: solo falta llenar los productos. */
+  const abrirNuevo = async (): Promise<ReturnType<typeof viajesFalso>> => {
+    const viajes = viajesFalso();
+    await abrir(viajes);
+    dialogo.form.patchValue({
+      modo_cliente: 'ocasional',
+      cliente_nombre: 'Doña Rosa',
+      pagado_de_contado: true,
+    });
+    await estabilizar();
+    return viajes;
+  };
+
+  const producto = (i: number) => dialogo.lineas.at(i);
+
+  it('un flete nuevo abre con un producto en blanco y sin poder guardar', async () => {
+    await abrirNuevo();
+    expect(dialogo.esClasico()).toBeFalse();
+    expect(dialogo.lineas.length).toBe(1);
+    expect(dialogo.puedeGuardar()).toBeFalse();
+  });
+
+  it('con nombre, cantidad y precio ya se puede guardar, y el total es la suma', async () => {
+    await abrirNuevo();
+    producto(0).patchValue({ descripcion: 'Cajas de tomate', unidad: 'caja', cantidad: 200, precio: 5000 });
+    dialogo.agregarProducto();
+    producto(1).patchValue({ descripcion: 'Queso', unidad: 'kg', cantidad: 30, precio: 1200 });
+    await estabilizar();
+
+    expect(dialogo.valoresProductos()).toEqual([1_000_000, 36_000]);
+    expect(dialogo.totalProductos()).toBe(1_036_000);
+    expect(dialogo.puedeGuardar()).toBeTrue();
+  });
+
+  it('un producto sin cantidad o sin precio bloquea el guardado; «valor fijo» no pide cantidad', async () => {
+    await abrirNuevo();
+    producto(0).patchValue({ descripcion: 'Cajas de tomate', unidad: 'caja', cantidad: null, precio: 5000 });
+    await estabilizar();
+    expect(dialogo.puedeGuardar()).toBeFalse();
+
+    producto(0).patchValue({ cantidad: 200, precio: null });
+    await estabilizar();
+    expect(dialogo.puedeGuardar()).toBeFalse();
+
+    producto(0).patchValue({ unidad: 'fijo', cantidad: null, precio: 350_000 });
+    await estabilizar();
+    expect(dialogo.puedeGuardar()).toBeTrue();
+    expect(dialogo.totalProductos()).toBe(350_000);
+  });
+
+  it('al guardar manda las líneas (cantidad 1 en «fijo») y el resumen como descripción', async () => {
+    const viajes = await abrirNuevo();
+    producto(0).patchValue({ descripcion: ' Cajas de  tomate ', unidad: 'caja', cantidad: 200, precio: 5000 });
+    dialogo.agregarProducto();
+    producto(1).patchValue({ descripcion: 'Flete del cargue', unidad: 'fijo', cantidad: null, precio: 80_000 });
+    await estabilizar();
+
+    await dialogo.guardar();
+
+    expect(viajes.agregarServicio).toHaveBeenCalledTimes(1);
+    const [viajeId, payload] = viajes.agregarServicio.calls.mostRecent().args as unknown as [string, Record<string, unknown>];
+    expect(viajeId).toBe('viaje-1');
+    expect(payload['lineas']).toEqual([
+      { descripcion: 'Cajas de tomate', unidad: 'caja', cantidad: 200, precio_unitario: 5000 },
+      { descripcion: 'Flete del cargue', unidad: 'fijo', cantidad: 1, precio_unitario: 80_000 },
+    ]);
+    expect(payload['descripcion']).toBe('Cajas de tomate + Flete del cargue');
+    expect(payload['tipo_cobro']).toBe('precio_fijo');
+    expect(payload['pagado_de_contado']).toBeTrue();
+    expect(payload['es_interno']).toBeFalse();
+    // El valor lo calcula el servidor: no se manda.
+    expect(payload['valor_total']).toBeUndefined();
+  });
+
+  it('un solo producto en kilos se manda como «por_kilo»', async () => {
+    const viajes = await abrirNuevo();
+    producto(0).patchValue({ descripcion: 'Queso', unidad: 'kg', cantidad: 116, precio: 1200 });
+    await estabilizar();
+    await dialogo.guardar();
+    const payload = viajes.agregarServicio.calls.mostRecent().args[1] as unknown as Record<string, unknown>;
+    expect(payload['tipo_cobro']).toBe('por_kilo');
+    expect((payload['lineas'] as unknown[]).length).toBe(1);
+  });
+
+  it('la tarifa del vehículo (por kilo) no se queda como precio al cambiar a cajas, pero un precio escrito sí', async () => {
+    await abrirNuevo();
+    expect(producto(0).controls.precio.value).toBe(1200); // sugerida por ser kilos
+
+    producto(0).controls.unidad.setValue('caja');
+    dialogo.alCambiarUnidad(producto(0));
+    expect(producto(0).controls.precio.value).toBeNull();
+
+    // De vuelta a kilos se sugiere otra vez; si alguien la escribió, se respeta al cambiar de unidad.
+    producto(0).controls.unidad.setValue('kg');
+    dialogo.alCambiarUnidad(producto(0));
+    expect(producto(0).controls.precio.value).toBe(1200);
+    producto(0).controls.precio.setValue(1200);
+    producto(0).controls.precio.markAsDirty();
+    producto(0).controls.unidad.setValue('bulto');
+    dialogo.alCambiarUnidad(producto(0));
+    expect(producto(0).controls.precio.value).toBe(1200);
+  });
+
+  it('no se puede quitar el único producto, pero sí uno de varios', async () => {
+    await abrirNuevo();
+    dialogo.quitarProducto(0);
+    expect(dialogo.lineas.length).toBe(1);
+    dialogo.agregarProducto();
+    dialogo.agregarProducto();
+    expect(dialogo.lineas.length).toBe(3);
+    dialogo.quitarProducto(1);
+    expect(dialogo.lineas.length).toBe(2);
+  });
+
+  it('el queso propio (interno) sigue con el formulario de siempre y manda kilos y tarifa', async () => {
+    const viajes = viajesFalso();
+    await abrir(viajes);
+    dialogo.form.patchValue({ es_interno: true });
+    await estabilizar();
+    expect(dialogo.esClasico()).toBeTrue();
+    dialogo.form.patchValue({ descripcion: 'Queso propio', kilos: 100, tarifa_kilo: 1200 });
+    await estabilizar();
+    expect(dialogo.puedeGuardar()).toBeTrue();
+
+    await dialogo.guardar();
+    const payload = viajes.agregarServicio.calls.mostRecent().args[1] as unknown as Record<string, unknown>;
+    expect(payload['es_interno']).toBeTrue();
+    expect(payload['kilos']).toBe(100);
+    expect(payload['lineas']).toBeUndefined();
+  });
+
+  it('editar un flete de antes conserva el formulario clásico y manda lo de siempre', async () => {
+    const viajes = viajesFalso();
+    await abrir(viajes, { servicio: fleteDeAntes() });
+
+    expect(dialogo.esClasico()).toBeTrue();
+    expect(dialogo.puedeGuardar()).toBeTrue();
+    await dialogo.guardar();
+    const payload = viajes.actualizarServicio.calls.mostRecent().args[2] as unknown as Record<string, unknown>;
+    expect(payload['lineas']).toBeUndefined();
+    expect(payload['kilos']).toBe(116);
+    expect(payload['tarifa_kilo']).toBe(1200);
+  });
+
+  it('«Pasar a varios productos» convierte el flete de antes en un producto con el mismo valor', async () => {
+    await abrir(viajesFalso(), { servicio: fleteDeAntes() });
+    dialogo.pasarAProductos();
+    await estabilizar();
+
+    expect(dialogo.esClasico()).toBeFalse();
+    expect(dialogo.lineas.length).toBe(1);
+    expect(producto(0).getRawValue()).toEqual({
+      descripcion: 'Queso',
+      unidad: 'kg',
+      cantidad: 116,
+      precio: 1200,
+    });
+    expect(dialogo.totalProductos()).toBe(139_200);
+  });
+
+  it('un flete que ya tiene productos abre con ellos, en su unidad, y no se puede volver interno', async () => {
+    const conProductos = {
+      ...fleteDeAntes(),
+      id: 's-2',
+      tipo_cobro: 'precio_fijo',
+      descripcion: 'Cajas de tomate + Cargue',
+      kilos: null,
+      tarifa_kilo: null,
+      valor_total: '1080000',
+      saldo: '1080000',
+      lineas: [
+        { id: 'l1', orden: 1, descripcion: 'Cajas de tomate', unidad: 'caja', cantidad: '200.00', precio_unitario: '5000.00', valor: '1000000.00' },
+        { id: 'l2', orden: 2, descripcion: 'Cargue', unidad: 'fijo', cantidad: '1.00', precio_unitario: '80000.00', valor: '80000.00' },
+      ],
+    } as unknown as ViajeServicio;
+    await abrir(viajesFalso(), { servicio: conProductos });
+
+    expect(dialogo.esClasico()).toBeFalse();
+    expect(dialogo.lineas.length).toBe(2);
+    expect(producto(0).getRawValue().unidad).toBe('caja');
+    expect(producto(1).getRawValue()).toEqual({
+      descripcion: 'Cargue',
+      unidad: 'fijo',
+      cantidad: null,
+      precio: 80_000,
+    });
+    expect(dialogo.totalProductos()).toBe(1_080_000);
+    expect(dialogo.form.controls.es_interno.disabled).toBeTrue();
+  });
+});

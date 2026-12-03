@@ -1,24 +1,52 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import {
+  FormArray,
+  FormBuilder,
+  FormControl,
+  FormGroup,
+  ReactiveFormsModule,
+  Validators,
+} from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom, merge } from 'rxjs';
 
 import { ApiService } from '../../core/api.service';
-import { Cliente, Page, ViajeDetalle, ViajeServicio } from '../../core/models';
+import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
+import { Cliente, Page, UnidadLinea, ViajeDetalle, ViajeServicio } from '../../core/models';
+import { ClientesService } from '../clientes/clientes.service';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
+import { MoneyPipe } from '../../shared/pipes';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
+import {
+  UNIDADES,
+  UnidadInfo,
+  infoUnidad,
+  resumenDeProductos,
+  totalDeLineas,
+  valorDeLinea,
+} from './lineas-servicio';
 import { VehiculosService } from './vehiculos.service';
-import { ViajeServicioPayload, ViajesService } from './viajes.service';
+import { LineaServicioPayload, ViajeServicioPayload, ViajesService } from './viajes.service';
+
+/** Un producto del flete tal como vive en el formulario. */
+type GrupoProducto = FormGroup<{
+  descripcion: FormControl<string>;
+  unidad: FormControl<UnidadLinea>;
+  cantidad: FormControl<number | null>;
+  precio: FormControl<number | null>;
+}>;
 
 export interface ViajeServicioFormData {
   viaje: ViajeDetalle;
@@ -34,16 +62,23 @@ export interface ViajeServicioFormData {
  * - Cliente híbrido: del directorio (crédito permitido) o texto libre para
  *   ocasionales; el crédito EXIGE cliente del directorio, así que un ocasional
  *   solo puede quedar pagado de contado.
- * - Por kilo el valor se calcula (kilos × tarifa) y queda bloqueado; a precio
- *   fijo se digita directo.
+ * - Un flete de un tercero lleva uno o VARIOS PRODUCTOS (200 cajas de tomate a
+ *   $5.000 + 30 kg de queso a $1.200): cada uno con su unidad (kilos, cajas,
+ *   bultos, unidades o un valor fijo), cantidad y precio; el valor del flete es
+ *   la suma. El queso propio (interno) y los fletes de antes —un solo renglón
+ *   por kilo o a precio fijo— conservan el formulario clásico: por kilo el valor
+ *   se calcula (kilos × tarifa) y queda bloqueado; a precio fijo se digita.
+ *   Un flete de antes se puede pasar a productos con un botón.
  */
 @Component({
   selector: 'app-viaje-servicio-form',
   imports: [
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
-    MatButtonModule, MatButtonToggleModule, MatCheckboxModule,
-    MilesInputDirective, SelectBuscable, SpinnerBoton,
+    MatButtonModule, MatButtonToggleModule, MatCheckboxModule, MatIconModule, MatSelectModule,
+    MilesInputDirective, SelectBuscable, SpinnerBoton, HasPermissionDirective, MoneyPipe,
   ],
+  // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>{{ data.servicio ? 'Editar servicio' : 'Nuevo servicio de flete' }}</h2>
     <mat-dialog-content>
@@ -71,6 +106,45 @@ export interface ViajeServicioFormData {
               [opciones]="opcionesClientes()"
               label="Cliente"
             />
+            <!-- ¿No está en el directorio? Se crea aquí mismo, sin salir del servicio: basta el nombre
+                 (lo demás se completa después en «Clientes»). Queda elegido al crearlo. -->
+            <ng-container *hasPermission="'clientes:crear'">
+              @if (!creandoCliente()) {
+                <button mat-button type="button" class="full btn-nuevo-cliente" (click)="abrirNuevoCliente()">
+                  <mat-icon>person_add</mat-icon> ¿No está? Crear cliente nuevo
+                </button>
+              } @else {
+                <div class="full nuevo-cliente">
+                  <mat-form-field subscriptSizing="dynamic">
+                    <mat-label>Nombre del cliente nuevo</mat-label>
+                    <input
+                      #campoNuevo
+                      matInput
+                      [formControl]="nombreNuevo"
+                      maxlength="150"
+                      autocomplete="off"
+                      (keydown.enter)="$event.preventDefault(); crearClienteNuevo()"
+                    />
+                    <mat-hint>Queda guardado en el directorio de clientes</mat-hint>
+                  </mat-form-field>
+                  <div class="acciones-nuevo-cliente">
+                    <button mat-button type="button" (click)="cerrarNuevoCliente()">Cancelar</button>
+                    <button
+                      mat-flat-button
+                      type="button"
+                      [disabled]="!nombreNuevoValido() || creandoEnCurso()"
+                      (click)="crearClienteNuevo()"
+                    >
+                      @if (creandoEnCurso()) {
+                        <app-spinner-boton /> Creando…
+                      } @else {
+                        Crear y elegir
+                      }
+                    </button>
+                  </div>
+                </div>
+              }
+            </ng-container>
           } @else {
             <mat-form-field class="full">
               <mat-label>Nombre del cliente ocasional</mat-label>
@@ -80,6 +154,7 @@ export interface ViajeServicioFormData {
           }
         }
 
+        @if (esClasico()) {
         <mat-form-field class="full">
           <mat-label>Descripción de la carga</mat-label>
           <input matInput formControlName="descripcion" required maxlength="200" cdkFocusInitial />
@@ -133,6 +208,92 @@ export interface ViajeServicioFormData {
           }
         </mat-form-field>
 
+        @if (data.servicio && !esInterno()) {
+          <!-- Un flete de antes (un solo renglón): se puede pasar a la lista de productos. -->
+          <button mat-stroked-button type="button" class="full btn-productos" (click)="pasarAProductos()">
+            <mat-icon>playlist_add</mat-icon> Pasar a varios productos
+          </button>
+        }
+        } @else {
+          <!-- LOS PRODUCTOS DEL FLETE: cada uno con su unidad, cantidad y precio; el flete vale la suma. -->
+          <div class="full productos" formArrayName="lineas">
+            <p class="productos-titulo">¿Qué lleva este flete?</p>
+            @for (producto of lineas.controls; track producto; let i = $index) {
+              <div class="producto" [formGroupName]="i">
+                <mat-form-field class="producto-nombre" subscriptSizing="dynamic">
+                  <mat-label>Producto</mat-label>
+                  <input
+                    matInput
+                    formControlName="descripcion"
+                    required
+                    maxlength="120"
+                    autocomplete="off"
+                    placeholder="Ej.: cajas de tomate"
+                    cdkFocusInitial
+                  />
+                </mat-form-field>
+                <div class="producto-fila">
+                  @if (producto.controls.unidad.value !== 'fijo') {
+                    <mat-form-field subscriptSizing="dynamic">
+                      <mat-label>{{ unidadDe(producto).cantidad }}</mat-label>
+                      <input
+                        matInput
+                        type="number"
+                        inputmode="decimal"
+                        min="0"
+                        step="any"
+                        formControlName="cantidad"
+                      />
+                    </mat-form-field>
+                  }
+                  <mat-form-field subscriptSizing="dynamic">
+                    <mat-label>Se mide en</mat-label>
+                    <mat-select formControlName="unidad" (selectionChange)="alCambiarUnidad(producto)">
+                      @for (u of unidades; track u.valor) {
+                        <mat-option [value]="u.valor">{{ u.nombre }}</mat-option>
+                      }
+                    </mat-select>
+                  </mat-form-field>
+                </div>
+                <mat-form-field subscriptSizing="dynamic">
+                  <mat-label>{{ unidadDe(producto).precio }}</mat-label>
+                  <input
+                    matInput
+                    type="text"
+                    inputmode="decimal"
+                    appMiles
+                    [decimales]="2"
+                    formControlName="precio"
+                  />
+                  <span matTextPrefix>$&nbsp;</span>
+                </mat-form-field>
+                <div class="producto-pie">
+                  <span class="subtotal">
+                    Subtotal <strong>{{ valoresProductos()[i] | money: true }}</strong>
+                  </span>
+                  @if (lineas.length > 1) {
+                    <button
+                      mat-icon-button
+                      type="button"
+                      aria-label="Quitar este producto"
+                      (click)="quitarProducto(i)"
+                    >
+                      <mat-icon>delete</mat-icon>
+                    </button>
+                  }
+                </div>
+              </div>
+            }
+            <button mat-stroked-button type="button" class="btn-agregar-producto" (click)="agregarProducto()">
+              <mat-icon>add</mat-icon> Agregar otro producto
+            </button>
+            <div class="total-flete">
+              <span>Total del flete</span>
+              <strong>{{ totalProductos() | money: true }}</strong>
+            </div>
+          </div>
+        }
+
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
           <textarea matInput formControlName="observaciones" rows="2"></textarea>
@@ -143,10 +304,27 @@ export interface ViajeServicioFormData {
             Pagado de contado
           </mat-checkbox>
           @if (avisoCredito()) {
-            <p class="aviso full">
-              Un cliente ocasional no puede quedar a crédito: marque "Pagado de
-              contado" o regístrelo en el directorio de clientes.
-            </p>
+            <div class="aviso full">
+              <p>
+                Un cliente ocasional no puede quedar a crédito: marque "Pagado de
+                contado" o regístrelo en el directorio de clientes.
+              </p>
+              <!-- El atajo: crea ese mismo nombre en el directorio y lo deja elegido, a crédito. -->
+              <ng-container *hasPermission="'clientes:crear'">
+                @if (nombreOcasionalValido()) {
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    class="btn-fiar"
+                    [disabled]="creandoEnCurso()"
+                    (click)="pasarOcasionalAlDirectorio()"
+                  >
+                    <mat-icon>person_add</mat-icon>
+                    Crear «{{ nombreOcasional() }}» en el directorio y dejarlo a crédito
+                  </button>
+                }
+              </ng-container>
+            </div>
           }
         }
       </form>
@@ -182,10 +360,74 @@ export interface ViajeServicioFormData {
       font-size: 0.85rem;
     }
     .aviso {
-      margin: 0;
       font-size: 0.84rem;
       line-height: 1.45;
       color: var(--mat-sys-error);
+
+      p { margin: 0; }
+      .btn-fiar {
+        height: auto;
+        min-height: 40px;
+        margin-top: 10px;
+        padding: 8px 14px;
+        line-height: 1.3;
+        white-space: normal;
+        text-align: left;
+        color: var(--mat-sys-primary);
+      }
+    }
+    /* La lista de productos del flete: una tarjeta por producto, el total al final. */
+    .productos { display: flex; flex-direction: column; gap: 14px; }
+    .productos-titulo { margin: 0; font-size: 0.95rem; font-weight: 600; }
+    .producto {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 14px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 14px;
+      background: var(--mat-sys-surface-container-low);
+    }
+    .producto-fila { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .producto-fila:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+    .producto-pie {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 44px;
+    }
+    .subtotal { font-size: 0.9rem; color: var(--mat-sys-on-surface-variant); strong { color: var(--mat-sys-on-surface); font-size: 1.05rem; } }
+    .btn-agregar-producto { align-self: flex-start; min-height: 44px; }
+    .btn-productos { justify-self: start; min-height: 44px; }
+    .total-flete {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: color-mix(in srgb, var(--mat-sys-primary) 12%, transparent);
+      font-size: 0.95rem;
+
+      strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+    }
+    /* Crear un cliente sin salir del servicio. */
+    .btn-nuevo-cliente { justify-self: start; margin-top: -10px; }
+    .nuevo-cliente {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px;
+      border: 1px dashed var(--mat-sys-outline-variant);
+      border-radius: 12px;
+    }
+    .acciones-nuevo-cliente { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+    /* Celular: los botoncitos de crear cliente miden lo que un dedo (≥ 44 px). */
+    @media (max-width: 700px) {
+      .btn-nuevo-cliente { min-height: 48px; }
+      .acciones-nuevo-cliente button { min-height: 44px; }
     }
   `,
 })
@@ -196,10 +438,20 @@ export class ViajeServicioFormDialog {
   private readonly api = inject(ApiService);
   private readonly dialogRef = inject(MatDialogRef<ViajeServicioFormDialog>);
   private readonly snackbar = inject(MatSnackBar);
+  private readonly clientesService = inject(ClientesService);
+  private readonly anfitrion = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly data = inject<ViajeServicioFormData>(MAT_DIALOG_DATA);
   readonly clientes = signal<Cliente[]>([]);
   readonly guardando = signal(false);
+
+  /** Crear un cliente nuevo sin salir del servicio: el panelito del nombre y su estado. */
+  readonly creandoCliente = signal(false);
+  readonly creandoEnCurso = signal(false);
+  readonly nombreNuevo = new FormControl('', { nonNullable: true });
+  private readonly nombreNuevoTexto = toSignal(this.nombreNuevo.valueChanges, { initialValue: '' });
+  readonly nombreNuevoValido = computed(() => this.nombreNuevoTexto().trim().length >= 2);
+  private readonly campoNuevo = viewChild<ElementRef<HTMLInputElement>>('campoNuevo');
 
   readonly opcionesClientes = computed(() =>
     this.clientes().map((c) => ({ id: c.id, nombre: c.nombre })),
@@ -236,14 +488,51 @@ export class ViajeServicioFormDialog {
     valor_total: [Number(this.data.servicio?.valor_total ?? 0), [Validators.min(0)]],
     observaciones: [this.data.servicio?.observaciones ?? ''],
     pagado_de_contado: [false],
+    // Los productos del flete (solo los usa el formulario de productos; ver `esClasico`).
+    lineas: this.fb.array<GrupoProducto>(this.productosIniciales()),
   });
 
   /** Re-emite en cada cambio del formulario para recalcular en vivo. */
   private readonly cambios = toSignal(this.form.valueChanges);
 
+  readonly unidades = UNIDADES;
+  /** Tarifa base del vehículo: se sugiere como precio de un producto que se mide en kilos. */
+  private tarifaVehiculo: number | null = null;
+  /** Se pulsó «Pasar a varios productos» en un flete de antes. */
+  readonly pasoAProductos = signal(false);
+
+  get lineas(): FormArray<GrupoProducto> {
+    return this.form.controls.lineas;
+  }
+
   readonly esInterno = computed(() => {
     this.cambios();
     return this.form.getRawValue().es_interno;
+  });
+
+  /**
+   * Formulario de siempre (descripción, kilos, tarifa, valor): el queso propio y los fletes de
+   * antes que no se han pasado a productos. Todo lo demás —fletes nuevos y los que ya tienen
+   * productos— usa la lista de productos.
+   */
+  readonly esClasico = computed(() => {
+    if (this.esInterno()) return true;
+    return !!this.data.servicio && !this.data.servicio.lineas?.length && !this.pasoAProductos();
+  });
+
+  /** Valor de cada producto (cantidad × precio) y el total, para ver la cuenta mientras se escribe. */
+  readonly valoresProductos = computed(() => {
+    this.cambios();
+    return this.lineas.controls.map((g) => this.valorDe(g));
+  });
+  readonly totalProductos = computed(() => {
+    this.cambios();
+    return totalDeLineas(
+      this.lineas.controls.map((g) => ({
+        cantidad: this.cantidadDe(g),
+        precio: g.controls.precio.value,
+      })),
+    );
   });
   readonly modoCliente = computed(() => {
     this.cambios();
@@ -266,14 +555,25 @@ export class ViajeServicioFormDialog {
     );
   });
 
+  /** El nombre que se lleva escrito en «Ocasional» (para ofrecer pasarlo al directorio). */
+  readonly nombreOcasional = computed(() => {
+    this.cambios();
+    return this.form.getRawValue().cliente_nombre.trim();
+  });
+  readonly nombreOcasionalValido = computed(() => this.nombreOcasional().length >= 2);
+
   readonly puedeGuardar = computed(() => {
     this.cambios();
     const valores = this.form.getRawValue();
-    if (!valores.descripcion || valores.descripcion.trim().length < 2) return false;
-    const porKilo = valores.es_interno || valores.tipo_cobro === 'por_kilo';
-    if (porKilo) {
-      if (!(Number(valores.kilos) > 0) || !(Number(valores.tarifa_kilo) > 0)) return false;
-    } else if (!(Number(valores.valor_total) > 0)) {
+    if (this.esClasico()) {
+      if (!valores.descripcion || valores.descripcion.trim().length < 2) return false;
+      const porKilo = valores.es_interno || valores.tipo_cobro === 'por_kilo';
+      if (porKilo) {
+        if (!(Number(valores.kilos) > 0) || !(Number(valores.tarifa_kilo) > 0)) return false;
+      } else if (!(Number(valores.valor_total) > 0)) {
+        return false;
+      }
+    } else if (!this.productosCompletos()) {
       return false;
     }
     if (!valores.es_interno) {
@@ -302,11 +602,17 @@ export class ViajeServicioFormDialog {
     // Tarifa sugerida = la base del vehículo del viaje (editable por servicio).
     firstValueFrom(this.vehiculosService.getById(this.data.viaje.vehiculo_id))
       .then((vehiculo) => {
+        this.tarifaVehiculo = Number(vehiculo.tarifa_kilo) > 0 ? Number(vehiculo.tarifa_kilo) : null;
         if (!this.data.servicio && !(Number(this.form.controls.tarifa_kilo.value) > 0)) {
           this.form.controls.tarifa_kilo.setValue(Number(vehiculo.tarifa_kilo), {
             emitEvent: false,
           });
           this.recalcularValor();
+        }
+        // El primer producto de un flete nuevo parte con la tarifa del vehículo si se mide en kilos.
+        if (!this.data.servicio) {
+          const primero = this.lineas.at(0);
+          if (primero) this.sugerirTarifa(primero);
         }
       })
       .catch(() => undefined);
@@ -333,8 +639,8 @@ export class ViajeServicioFormDialog {
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.recalcularValor());
 
-    // No se puede volver interno (ni dejar de serlo) un servicio con abonos.
-    if ((this.data.servicio?.abonos.length ?? 0) > 0) {
+    // No se puede volver interno (ni dejar de serlo) un servicio con abonos, ni uno con productos.
+    if ((this.data.servicio?.abonos.length ?? 0) > 0 || (this.data.servicio?.lineas?.length ?? 0) > 0) {
       this.form.controls.es_interno.disable();
     }
 
@@ -356,6 +662,192 @@ export class ViajeServicioFormDialog {
     }
   }
 
+  // ------------------------------------------------------------ productos del flete
+  /** Un producto en blanco (o con lo que se le pase). */
+  private crearProducto(inicial?: {
+    descripcion?: string;
+    unidad?: UnidadLinea;
+    cantidad?: number | null;
+    precio?: number | null;
+  }): GrupoProducto {
+    return this.fb.group({
+      descripcion: [inicial?.descripcion ?? '', [Validators.required, Validators.minLength(2)]],
+      unidad: [(inicial?.unidad ?? 'kg') as UnidadLinea],
+      cantidad: [(inicial?.cantidad ?? null) as number | null, [Validators.min(0)]],
+      precio: [(inicial?.precio ?? null) as number | null, [Validators.min(0)]],
+    });
+  }
+
+  /** Los productos con que abre el formulario: los del flete, o uno en blanco si es nuevo. */
+  private productosIniciales(): GrupoProducto[] {
+    const servicio = this.data.servicio;
+    if (servicio?.lineas?.length) {
+      return servicio.lineas.map((l) =>
+        this.crearProducto({
+          descripcion: l.descripcion,
+          unidad: infoUnidad(l.unidad).valor,
+          cantidad: l.unidad === 'fijo' ? null : Number(l.cantidad),
+          precio: Number(l.precio_unitario),
+        }),
+      );
+    }
+    // Un flete de antes arranca sin productos: se llenan si se pasa a productos.
+    return servicio ? [] : [this.crearProducto()];
+  }
+
+  /** «fijo» no tiene cantidad: cuenta como 1. */
+  private cantidadDe(g: GrupoProducto): number | null {
+    return g.controls.unidad.value === 'fijo' ? 1 : g.controls.cantidad.value;
+  }
+
+  private valorDe(g: GrupoProducto): number {
+    return valorDeLinea(this.cantidadDe(g), g.controls.precio.value);
+  }
+
+  unidadDe(g: GrupoProducto): UnidadInfo {
+    return infoUnidad(g.controls.unidad.value);
+  }
+
+  /** Todos los productos con nombre, cantidad y precio. */
+  private productosCompletos(): boolean {
+    const grupos = this.lineas.controls;
+    if (grupos.length === 0) return false;
+    return grupos.every((g) => {
+      const v = g.getRawValue();
+      if (v.descripcion.trim().length < 2) return false;
+      if (v.unidad !== 'fijo' && !(Number(v.cantidad) > 0)) return false;
+      return Number(v.precio) > 0;
+    });
+  }
+
+  /** Un producto que se mide en kilos y no tiene precio parte con la tarifa del vehículo. */
+  private sugerirTarifa(g: GrupoProducto): void {
+    if (this.tarifaVehiculo && g.controls.unidad.value === 'kg' && !(Number(g.controls.precio.value) > 0)) {
+      g.controls.precio.setValue(this.tarifaVehiculo);
+    }
+  }
+
+  alCambiarUnidad(g: GrupoProducto): void {
+    const precio = g.controls.precio;
+    // La tarifa del vehículo es por KILO: si se sugirió sola (no la escribió nadie) y la unidad deja de
+    // ser kilos, se quita para que «$1.200 por caja» no pase por un precio ya pensado.
+    if (
+      g.controls.unidad.value !== 'kg' &&
+      !precio.dirty &&
+      this.tarifaVehiculo !== null &&
+      Number(precio.value) === this.tarifaVehiculo
+    ) {
+      precio.setValue(null);
+    }
+    this.sugerirTarifa(g);
+  }
+
+  agregarProducto(): void {
+    const nuevo = this.crearProducto();
+    this.sugerirTarifa(nuevo);
+    this.lineas.push(nuevo);
+    this.form.markAsDirty();
+    // El teclado del celular se abre en el nombre del producto nuevo.
+    setTimeout(() => {
+      const nombres = this.anfitrion.nativeElement.querySelectorAll<HTMLInputElement>('.producto-nombre input');
+      nombres[nombres.length - 1]?.focus();
+    }, 0);
+  }
+
+  quitarProducto(indice: number): void {
+    if (this.lineas.length <= 1) return;
+    this.lineas.removeAt(indice);
+    this.form.markAsDirty();
+  }
+
+  /**
+   * Un flete de antes (un solo renglón) pasa a la lista de productos con lo que ya tenía: por kilo
+   * queda como un producto en kilos (mismo valor), a precio fijo como un valor fijo.
+   */
+  pasarAProductos(): void {
+    const v = this.form.getRawValue();
+    const porKilo = v.tipo_cobro === 'por_kilo';
+    this.lineas.clear({ emitEvent: false });
+    this.lineas.push(
+      this.crearProducto({
+        descripcion: v.descripcion,
+        unidad: porKilo ? 'kg' : 'fijo',
+        cantidad: porKilo ? Number(v.kilos) || null : null,
+        precio: porKilo ? Number(v.tarifa_kilo) || null : Number(v.valor_total) || null,
+      }),
+    );
+    this.pasoAProductos.set(true);
+    this.form.markAsDirty();
+  }
+
+  abrirNuevoCliente(): void {
+    this.creandoCliente.set(true);
+    // Espera a que el campo exista en pantalla y le da el foco (en el celular abre el teclado).
+    setTimeout(() => this.campoNuevo()?.nativeElement.focus(), 0);
+  }
+
+  cerrarNuevoCliente(): void {
+    this.creandoCliente.set(false);
+    this.nombreNuevo.reset('');
+  }
+
+  /** Crea el cliente del panelito, lo deja elegido y cierra el panelito. */
+  async crearClienteNuevo(): Promise<void> {
+    if (!this.nombreNuevoValido() || this.creandoEnCurso()) return;
+    const cliente = await this.crearEnElDirectorio(this.nombreNuevo.value);
+    if (!cliente) return;
+    this.form.controls.cliente_id.setValue(cliente.id);
+    this.form.controls.cliente_id.markAsDirty();
+    this.cerrarNuevoCliente();
+  }
+
+  /**
+   * «Ocasional» + crédito: el cliente ocasional no puede quedar debiendo porque la cartera cuenta
+   * por cliente del directorio. Con un toque se crea ese mismo nombre en el directorio y se pasa el
+   * servicio a «Del directorio» con él elegido; el servicio queda a crédito (sin «pagado de contado»).
+   */
+  async pasarOcasionalAlDirectorio(): Promise<void> {
+    if (!this.nombreOcasionalValido() || this.creandoEnCurso()) return;
+    const cliente = await this.crearEnElDirectorio(this.nombreOcasional());
+    if (!cliente) return;
+    this.form.patchValue({ modo_cliente: 'directorio', cliente_id: cliente.id, cliente_nombre: '' });
+    this.form.markAsDirty();
+  }
+
+  /**
+   * Crea el cliente en el directorio (solo el nombre es obligatorio) y lo agrega a la lista de
+   * opciones. Si ya hay uno con ese mismo nombre (sin importar mayúsculas ni espacios de más) NO se
+   * duplica: se usa el que ya estaba. Devuelve `null` si no se pudo, avisando el motivo.
+   */
+  private async crearEnElDirectorio(nombre: string): Promise<Cliente | null> {
+    const limpio = nombre.trim().replace(/\s+/g, ' ');
+    if (limpio.length < 2) return null;
+    const igual = (c: Cliente) => c.nombre.trim().toLowerCase() === limpio.toLowerCase();
+    const existente = this.clientes().find(igual);
+    if (existente) {
+      this.snackbar.open(`«${existente.nombre}» ya estaba en el directorio: lo elegí`, 'OK', {
+        duration: 4000,
+      });
+      return existente;
+    }
+    this.creandoEnCurso.set(true);
+    try {
+      const nuevo = await firstValueFrom(this.clientesService.create({ nombre: limpio }));
+      this.clientes.update((lista) =>
+        [...lista, nuevo].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
+      );
+      this.snackbar.open(`Cliente «${nuevo.nombre}» creado en el directorio`, 'OK', {
+        duration: 3500,
+      });
+      return nuevo;
+    } catch (err) {
+      avisarErrorAlGuardar(this.snackbar, err, 'No fue posible crear el cliente');
+      return null;
+    } finally {
+      this.creandoEnCurso.set(false);
+    }
+  }
+
   async guardar(): Promise<void> {
     if (!this.puedeGuardar()) return;
     this.guardando.set(true);
@@ -363,22 +855,49 @@ export class ViajeServicioFormDialog {
       const valores = this.form.getRawValue();
       const interno = valores.es_interno;
       const porKilo = interno || valores.tipo_cobro === 'por_kilo';
-      const payload: ViajeServicioPayload = {
-        sentido: valores.sentido,
-        tipo_cobro: porKilo ? 'por_kilo' : 'precio_fijo',
-        es_interno: interno,
+      const clienteDelServicio = {
         cliente_id: !interno && valores.modo_cliente === 'directorio' ? valores.cliente_id : null,
         cliente_nombre:
           !interno && valores.modo_cliente === 'ocasional'
             ? valores.cliente_nombre.trim()
             : null,
-        descripcion: valores.descripcion.trim(),
-        kilos: Number(valores.kilos) > 0 ? Number(valores.kilos) : null,
-        tarifa_kilo: porKilo ? Number(valores.tarifa_kilo) : null,
-        // Por kilo el backend calcula el valor (kilos × tarifa); no se envía.
-        valor_total: porKilo ? null : Number(valores.valor_total),
-        observaciones: valores.observaciones || null,
       };
+      let payload: ViajeServicioPayload;
+      if (this.esClasico()) {
+        payload = {
+          sentido: valores.sentido,
+          tipo_cobro: porKilo ? 'por_kilo' : 'precio_fijo',
+          es_interno: interno,
+          ...clienteDelServicio,
+          descripcion: valores.descripcion.trim(),
+          kilos: Number(valores.kilos) > 0 ? Number(valores.kilos) : null,
+          tarifa_kilo: porKilo ? Number(valores.tarifa_kilo) : null,
+          // Por kilo el backend calcula el valor (kilos × tarifa); no se envía.
+          valor_total: porKilo ? null : Number(valores.valor_total),
+          observaciones: valores.observaciones || null,
+        };
+      } else {
+        // Productos: el servidor suma el valor y deriva descripción, kilos y tipo de cobro. Se manda
+        // igual un resumen y un tipo de cobro razonables por si alguno de esos campos fuera obligatorio.
+        const lineas: LineaServicioPayload[] = this.lineas.controls.map((g) => {
+          const v = g.getRawValue();
+          return {
+            descripcion: v.descripcion.trim().replace(/\s+/g, ' '),
+            unidad: v.unidad,
+            cantidad: v.unidad === 'fijo' ? 1 : Number(v.cantidad),
+            precio_unitario: Number(v.precio),
+          };
+        });
+        payload = {
+          sentido: valores.sentido,
+          tipo_cobro: lineas.length === 1 && lineas[0].unidad === 'kg' ? 'por_kilo' : 'precio_fijo',
+          es_interno: false,
+          ...clienteDelServicio,
+          descripcion: resumenDeProductos(lineas.map((l) => l.descripcion)),
+          observaciones: valores.observaciones || null,
+          lineas,
+        };
+      }
       if (this.data.servicio) {
         await firstValueFrom(
           this.servicio.actualizarServicio(this.data.viaje.id, this.data.servicio.id, payload),

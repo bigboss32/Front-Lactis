@@ -23,6 +23,7 @@ import { CantidadPipe, MoneyPipe } from '../../shared/pipes';
 import { detalleDeError } from '../../shared/errores-ui';
 import { AbonoFleteFormDialog } from './abono-flete-form.dialog';
 import { AbonosFleteListDialog } from './abonos-flete-list.dialog';
+import { ProductosFlete } from './productos-flete';
 import { ViajesService } from './viajes.service';
 
 export interface CarteraClienteDetalleData {
@@ -37,10 +38,12 @@ export interface CarteraClienteDetalleData {
  */
 @Component({
   selector: 'app-cartera-cliente-detalle',
+  // La clase le da al diálogo el aspecto de «hoja inferior» en el celular (_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   imports: [
     DatePipe, MatDialogModule, MatButtonModule, MatIconModule, MatTableModule,
     MatProgressBarModule, MatTooltipModule, EstadoChip, MoneyPipe, CantidadPipe,
-    HasPermissionDirective,
+    HasPermissionDirective, ProductosFlete,
   ],
   template: `
     <h2 mat-dialog-title>Cartera de {{ data.cliente.cliente_nombre }}</h2>
@@ -76,79 +79,98 @@ export interface CarteraClienteDetalleData {
         </div>
 
         @if (d.servicios.length > 0) {
-          <table mat-table [dataSource]="d.servicios">
-            <ng-container matColumnDef="viaje">
-              <th mat-header-cell *matHeaderCellDef>Viaje</th>
-              <td mat-cell *matCellDef="let fila">
-                Nº {{ fila.viaje_numero }}
-                <span class="nota">{{ fila.viaje_fecha | date: 'dd/MM/yyyy' }}</span>
-              </td>
-            </ng-container>
+          <!-- En el celular cada flete es una ficha (ver los estilos de abajo y _transporte-movil.scss):
+               la descripción y el estado arriba, el saldo grande, el viaje y el cobro, una cifra por
+               renglón y al pie los botones. En escritorio las clases no hacen nada. -->
+          <div class="pagina-transporte">
+            <div class="table-card fichas">
+              <table mat-table [dataSource]="d.servicios">
+                <ng-container matColumnDef="viaje">
+                  <th mat-header-cell *matHeaderCellDef>Viaje</th>
+                  <td mat-cell *matCellDef="let fila" class="flete-mitad" [attr.data-label]="'Viaje'">
+                    Nº {{ fila.viaje_numero }}
+                    <span class="nota">{{ fila.viaje_fecha | date: 'dd/MM/yyyy' }}</span>
+                  </td>
+                </ng-container>
 
-            <ng-container matColumnDef="descripcion">
-              <th mat-header-cell *matHeaderCellDef>Descripción</th>
-              <td mat-cell *matCellDef="let fila">
-                {{ fila.descripcion }}
-                <span class="nota">{{ fila.sentido === 'ida' ? 'Ida' : 'Regreso' }}</span>
-              </td>
-            </ng-container>
+                <ng-container matColumnDef="descripcion">
+                  <th mat-header-cell *matHeaderCellDef>Descripción</th>
+                  <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Descripción'">
+                    {{ fila.descripcion }}
+                    <span class="nota">{{ fila.sentido === 'ida' ? 'Ida' : 'Regreso' }}</span>
+                  </td>
+                </ng-container>
 
-            <ng-container matColumnDef="cobro">
-              <th mat-header-cell *matHeaderCellDef>Cobro</th>
-              <td mat-cell *matCellDef="let fila">
-                @if (fila.tipo_cobro === 'por_kilo') {
-                  {{ fila.kilos | cantidad: 'kg' }} × {{ fila.tarifa_kilo | money }}
-                } @else {
-                  Precio fijo
-                }
-              </td>
-            </ng-container>
-
-            <ng-container matColumnDef="valor">
-              <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-              <td mat-cell *matCellDef="let fila" class="num">{{ fila.valor_total | money }}</td>
-            </ng-container>
-
-            <ng-container matColumnDef="abonado">
-              <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
-              <td mat-cell *matCellDef="let fila" class="num">{{ fila.abonado | money }}</td>
-            </ng-container>
-
-            <ng-container matColumnDef="saldo">
-              <th mat-header-cell *matHeaderCellDef class="num">Saldo</th>
-              <td mat-cell *matCellDef="let fila" class="num">{{ fila.saldo | money }}</td>
-            </ng-container>
-
-            <ng-container matColumnDef="estado">
-              <th mat-header-cell *matHeaderCellDef>Estado</th>
-              <td mat-cell *matCellDef="let fila"><app-estado-chip [estado]="fila.estado" /></td>
-            </ng-container>
-
-            <ng-container matColumnDef="acciones">
-              <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
-              <td mat-cell *matCellDef="let fila" class="col-acciones">
-                @if (puedeAbonar(fila)) {
-                  <button
-                    mat-icon-button
-                    *hasPermission="'transporte:crear'"
-                    matTooltip="Registrar abono"
-                    (click)="abonar(fila)"
+                <ng-container matColumnDef="cobro">
+                  <th mat-header-cell *matHeaderCellDef>Cobro</th>
+                  <td
+                    mat-cell
+                    *matCellDef="let fila"
+                    class="flete-mitad"
+                    [class.f-completa]="fila.tipo_cobro !== 'por_kilo' && !!fila.lineas?.length"
+                    [attr.data-label]="fila.tipo_cobro !== 'por_kilo' && fila.lineas?.length ? 'Productos' : 'Cobro'"
                   >
-                    <mat-icon>payments</mat-icon>
-                  </button>
-                }
-                <button mat-icon-button matTooltip="Ver abonos" (click)="verAbonos(fila)">
-                  <mat-icon>receipt_long</mat-icon>
-                </button>
-                <button mat-icon-button matTooltip="Abrir el viaje" (click)="irAlViaje(fila)">
-                  <mat-icon>open_in_new</mat-icon>
-                </button>
-              </td>
-            </ng-container>
+                    @if (fila.tipo_cobro === 'por_kilo') {
+                      {{ fila.kilos | cantidad: 'kg' }} × {{ fila.tarifa_kilo | money }}
+                    } @else if (fila.lineas?.length) {
+                      <app-productos-flete [lineas]="fila.lineas" />
+                    } @else {
+                      Precio fijo
+                    }
+                  </td>
+                </ng-container>
 
-            <tr mat-header-row *matHeaderRowDef="columnas"></tr>
-            <tr mat-row *matRowDef="let fila; columns: columnas"></tr>
-          </table>
+                <ng-container matColumnDef="valor">
+                  <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
+                  <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Valor'">{{ fila.valor_total | money }}</td>
+                </ng-container>
+
+                <ng-container matColumnDef="abonado">
+                  <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
+                  <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Abonado'">{{ fila.abonado | money }}</td>
+                </ng-container>
+
+                <ng-container matColumnDef="saldo">
+                  <th mat-header-cell *matHeaderCellDef class="num">Saldo</th>
+                  <td mat-cell *matCellDef="let fila" class="num f-grande flete-saldo" [attr.data-label]="'Saldo'">{{ fila.saldo | money }}</td>
+                </ng-container>
+
+                <ng-container matColumnDef="estado">
+                  <th mat-header-cell *matHeaderCellDef>Estado</th>
+                  <td mat-cell *matCellDef="let fila" class="f-estado" [attr.data-label]="'Estado'"><app-estado-chip [estado]="fila.estado" /></td>
+                </ng-container>
+
+                <ng-container matColumnDef="acciones">
+                  <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
+                  <td mat-cell *matCellDef="let fila" class="col-acciones">
+                    @if (puedeAbonar(fila)) {
+                      <button
+                        mat-icon-button
+                        *hasPermission="'transporte:crear'"
+                        matTooltip="Registrar abono"
+                        aria-label="Registrar un abono"
+                        (click)="abonar(fila)"
+                      >
+                        <mat-icon>payments</mat-icon>
+                        <span class="texto-celular">Abonar</span>
+                      </button>
+                    }
+                    <button mat-icon-button matTooltip="Ver abonos" aria-label="Ver los abonos" (click)="verAbonos(fila)">
+                      <mat-icon>receipt_long</mat-icon>
+                      <span class="texto-celular">Ver abonos</span>
+                    </button>
+                    <button mat-icon-button matTooltip="Abrir el viaje" aria-label="Abrir el viaje" (click)="irAlViaje(fila)">
+                      <mat-icon>open_in_new</mat-icon>
+                      <span class="texto-celular">Abrir viaje</span>
+                    </button>
+                  </td>
+                </ng-container>
+
+                <tr mat-header-row *matHeaderRowDef="columnas"></tr>
+                <tr mat-row *matRowDef="let fila; columns: columnas"></tr>
+              </table>
+            </div>
+          </div>
         } @else if (!cargando()) {
           <div class="empty-state">
             <mat-icon>account_balance_wallet</mat-icon>
@@ -197,6 +219,53 @@ export interface CarteraClienteDetalleData {
 
     .val.con-saldo { color: #c62828; }
     :host-context(html.dark) .val.con-saldo { color: #e57373; }
+
+    /* El nombre de cada botón solo se escribe en el celular (en escritorio basta el icono y su tip). */
+    .texto-celular { display: none; }
+
+    @media (max-width: 700px) {
+      /* Las tres cifras: facturado y abonado de a dos, y el saldo pendiente (lo que se cobra)
+         grande, a lo ancho. */
+      .cifras { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+      .cifra { padding: 10px 12px; }
+      .cifra .val { font-size: 1.05rem; overflow-wrap: anywhere; }
+      .cifra:last-child { grid-column: 1 / -1; }
+      .cifra:last-child .val { font-size: 1.4rem; }
+
+      /* Fichas: dentro del diálogo la superficie ya es la de las tarjetas, así que cada ficha sube
+         un tono para distinguirse. El saldo va grande justo bajo la descripción y el estado. */
+      :host .table-card.fichas tr.mat-mdc-row { background: var(--mat-sys-surface-container); }
+      :host .table-card td.mat-mdc-cell.flete-saldo { order: -1; }
+      :host .table-card td.mat-mdc-cell.f-titulo { font-size: 1.02rem; }
+      :host .table-card .nota { font-size: 0.78rem; font-weight: 400; }
+
+      /* Los tres botones del pie, repartidos a lo ancho, con el icono sobre su nombre: un icono
+         suelto («¿qué es este?») no se entiende sin el tip que en el celular no existe. */
+      :host .table-card td.mat-mdc-cell.col-acciones {
+        flex-wrap: nowrap;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      :host .table-card td.mat-mdc-cell.col-acciones .mat-mdc-icon-button.mat-mdc-button-base {
+        flex: 1 1 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        width: auto;
+        min-width: 0;
+        height: 54px;
+        padding: 6px 4px;
+        border-radius: 12px;
+        font-size: 0.75rem;
+        font-weight: 500;
+        line-height: 1.1;
+        white-space: nowrap;
+        color: var(--mat-sys-primary);
+      }
+      :host .table-card .texto-celular { display: block; }
+    }
   `,
 })
 export class CarteraClienteDetalleDialog {

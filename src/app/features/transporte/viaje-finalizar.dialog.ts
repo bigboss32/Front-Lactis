@@ -27,6 +27,8 @@ import { ViajesService } from './viajes.service';
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
     MatDatepickerModule, MatButtonModule, SpinnerBoton,
   ],
+  // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>Finalizar viaje Nº {{ data.viaje.numero }}</h2>
     <mat-dialog-content>

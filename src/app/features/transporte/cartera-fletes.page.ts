@@ -24,16 +24,17 @@ import { ViajesService } from './viajes.service';
     MatProgressBarModule, MatTooltipModule, PageHeader, MoneyPipe,
   ],
   template: `
-    <div class="page">
+    <div class="page pagina-transporte">
       <app-page-header
         titulo="Cartera de fletes"
         subtitulo="Saldos pendientes de cobro por cliente, ordenados por saldo"
       />
 
-      <!-- Las tres cifras de la cartera de un vistazo; el detalle por cliente va abajo. -->
+      <!-- Las tres cifras de la cartera de un vistazo; el detalle por cliente va abajo. En el celular
+           «Por cobrar» (la plata) toma el ancho completo y las otras dos van de a dos. -->
       @if (!errorCarga() && filas().length > 0) {
         <div class="kpi-grid">
-          <mat-card class="total-card tono-cobrar">
+          <mat-card class="total-card tono-cobrar kpi-ancho">
             <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
             <p class="titulo">Por cobrar</p>
             <p class="valor">{{ totalSaldo() | money }}</p>
@@ -54,7 +55,11 @@ import { ViajesService } from './viajes.service';
         </div>
       }
 
-      <mat-card class="table-card tarjetas alto-limitado">
+      <!-- Las clases f-* y cartera-* acomodan cada cliente como ficha en el celular (ver los estilos
+           de abajo y _transporte-movil.scss): el nombre arriba, el saldo grande debajo y luego una
+           cifra por renglón. La ficha entera abre el detalle, y la flechita del borde lo dice. En
+           escritorio no hacen nada. -->
+      <mat-card class="table-card fichas alto-limitado">
         @if (cargando()) {
           <mat-progress-bar mode="indeterminate" />
         }
@@ -69,7 +74,7 @@ import { ViajesService } from './viajes.service';
             <table mat-table [dataSource]="filas()">
               <ng-container matColumnDef="cliente">
                 <th mat-header-cell *matHeaderCellDef>Cliente</th>
-                <td mat-cell *matCellDef="let fila" [attr.data-label]="'Cliente'">
+                <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Cliente'">
                   <span class="cliente-directorio">
                     @if (fila.cliente_id) {
                       <mat-icon matTooltip="Cliente del directorio">group</mat-icon>
@@ -82,25 +87,25 @@ import { ViajesService } from './viajes.service';
 
               <ng-container matColumnDef="servicios_pendientes">
                 <th mat-header-cell *matHeaderCellDef class="num">Fletes pendientes</th>
-                <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Fletes pendientes'">{{ fila.servicios_pendientes }}</td>
+                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Fletes pendientes'">{{ fila.servicios_pendientes }}</td>
                 <td mat-footer-cell *matFooterCellDef></td>
               </ng-container>
 
               <ng-container matColumnDef="total_facturado">
                 <th mat-header-cell *matHeaderCellDef class="num">Facturado</th>
-                <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Facturado'">{{ fila.total_facturado | money }}</td>
+                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Facturado'">{{ fila.total_facturado | money }}</td>
                 <td mat-footer-cell *matFooterCellDef></td>
               </ng-container>
 
               <ng-container matColumnDef="total_abonado">
                 <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
-                <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Abonado'">{{ fila.total_abonado | money }}</td>
+                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Abonado'">{{ fila.total_abonado | money }}</td>
                 <td mat-footer-cell *matFooterCellDef></td>
               </ng-container>
 
               <ng-container matColumnDef="saldo">
                 <th mat-header-cell *matHeaderCellDef class="num">Saldo</th>
-                <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Saldo'">{{ fila.saldo | money }}</td>
+                <td mat-cell *matCellDef="let fila" class="num f-grande" [attr.data-label]="'Saldo'">{{ fila.saldo | money }}</td>
                 <td mat-footer-cell *matFooterCellDef class="num">{{ totalSaldo() | money }}</td>
               </ng-container>
 
@@ -118,7 +123,7 @@ import { ViajesService } from './viajes.service';
                    así que el "Total" no se pintaba jamás y el dueño tenía que
                    sumar de cabeza. Cuando no hay filas se oculta con [hidden]
                    (CSS), que no toca el registro de la definición. -->
-              <tr mat-footer-row *matFooterRowDef="columnas; sticky: true" [hidden]="filas().length === 0"></tr>
+              <tr mat-footer-row class="pie-linea" *matFooterRowDef="columnas; sticky: true" [hidden]="filas().length === 0"></tr>
             </table>
           </div>
         }
@@ -148,7 +153,10 @@ import { ViajesService } from './viajes.service';
     .mat-mdc-footer-cell { font-weight: 600; }
 
     .fila-click { cursor: pointer; }
-    .fila-click:hover td { background: color-mix(in srgb, currentColor 5%, transparent); }
+    /* Solo donde hay cursor: en pantalla táctil el «hover» se queda pegado tras tocar una ficha. */
+    @media (hover: hover) {
+      .fila-click:hover td { background: color-mix(in srgb, currentColor 5%, transparent); }
+    }
 
     .cliente-directorio {
       display: inline-flex;
@@ -162,6 +170,24 @@ import { ViajesService } from './viajes.service';
     // cualquier regla de Material sobre la fila gana por especificidad. Se
     // reafirma aquí para que ocultar el pie sin filas funcione siempre.
     tr[hidden] { display: none; }
+
+    @media (max-width: 700px) {
+      /* El nombre deja libre la última columna para la flechita que dice «toque para abrir». */
+      :host .table-card td.mat-mdc-cell.f-titulo { grid-column: span 5; }
+      :host .table-card tr.mat-mdc-row::after {
+        content: '';
+        grid-column: 6;
+        grid-row: 1;
+        align-self: center;
+        justify-self: end;
+        width: 24px;
+        height: 24px;
+        background-color: var(--mat-sys-on-surface-variant);
+        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z'/%3E%3C/svg%3E") center / contain no-repeat;
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z'/%3E%3C/svg%3E") center / contain no-repeat;
+      }
+      :host .table-card td.mat-mdc-cell.f-titulo { font-size: 1.1rem; }
+    }
   `],
 })
 export class CarteraFletesPage implements OnInit {

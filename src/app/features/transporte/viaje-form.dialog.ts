@@ -37,6 +37,8 @@ export interface ViajeFormData {
     MatButtonModule, MatDatepickerModule, MilesInputDirective, SelectBuscable,
     SpinnerBoton,
   ],
+  // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>{{ data?.item ? 'Editar viaje' : 'Nuevo viaje' }}</h2>
     <mat-dialog-content>

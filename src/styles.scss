@@ -1,4 +1,8 @@
 @use '@angular/material' as mat;
+// El módulo de transporte en el celular (todo cuelga de `.pagina-transporte`).
+@use './styles/transporte-movil';
+// Los diálogos de formulario del transporte como «hoja inferior» (clase de host `dlg-transporte`).
+@use './styles/transporte-dialogos';
 
 html {
   // color-scheme controla claro/oscuro: ThemeService lo alterna en <html>

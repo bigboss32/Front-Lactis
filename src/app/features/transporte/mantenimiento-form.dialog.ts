@@ -42,19 +42,21 @@ export interface MantenimientoFormData {
     MatSelectModule, MatButtonModule, MatIconModule, MatDatepickerModule,
     MilesInputDirective, SelectBuscable, SpinnerBoton, PagadorCampos,
   ],
+  // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>{{ data.item ? 'Editar mantenimiento' : 'Nuevo mantenimiento' }}</h2>
     <mat-dialog-content>
       @if (!mantenimientoGuardado()) {
         <form [formGroup]="form" class="form-grid" id="form-mantenimiento" (ngSubmit)="guardar()">
           <app-select-buscable formControlName="vehiculo_id" [opciones]="opcionesVehiculos()" label="Vehículo" />
-          <mat-form-field>
+          <mat-form-field class="mitad">
             <mat-label>Fecha</mat-label>
             <input matInput [matDatepicker]="pFecha" (click)="pFecha.open()" formControlName="fecha" required />
             <mat-datepicker-toggle matSuffix [for]="pFecha" />
             <mat-datepicker #pFecha />
           </mat-form-field>
-          <mat-form-field>
+          <mat-form-field class="mitad">
             <mat-label>Tipo</mat-label>
             <mat-select formControlName="tipo" required>
               <mat-option value="preventivo">{{ etiquetasTipo['preventivo'] }}</mat-option>

@@ -28,6 +28,8 @@ export interface AbonosFleteDialogData {
  */
 @Component({
   selector: 'app-abonos-flete-list',
+  // La clase le da al diálogo el aspecto de «hoja inferior» en el celular (_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   imports: [
     DatePipe, MatDialogModule, MatButtonModule, MatIconModule, MatTableModule,
     MatTooltipModule, MoneyPipe, HasPermissionDirective,
@@ -36,45 +38,53 @@ export interface AbonosFleteDialogData {
     <h2 mat-dialog-title>{{ data.titulo }}</h2>
     <mat-dialog-content>
       @if (abonos().length > 0) {
-        <table mat-table [dataSource]="abonos()">
-          <ng-container matColumnDef="fecha">
-            <th mat-header-cell *matHeaderCellDef>Fecha</th>
-            <td mat-cell *matCellDef="let abono">{{ abono.fecha | date: 'dd/MM/yyyy' }}</td>
-          </ng-container>
+        <!-- En el celular cada abono es una ficha (ver los estilos de abajo y _transporte-movil.scss):
+             el valor arriba con el botón de eliminar al lado, y debajo la fecha, el método y las
+             observaciones. En escritorio las clases no hacen nada. -->
+        <div class="pagina-transporte">
+          <div class="table-card fichas">
+            <table mat-table [dataSource]="abonos()">
+              <ng-container matColumnDef="fecha">
+                <th mat-header-cell *matHeaderCellDef>Fecha</th>
+                <td mat-cell *matCellDef="let abono" [attr.data-label]="'Fecha'">{{ abono.fecha | date: 'dd/MM/yyyy' }}</td>
+              </ng-container>
 
-          <ng-container matColumnDef="valor">
-            <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-            <td mat-cell *matCellDef="let abono" class="num">{{ abono.valor | money }}</td>
-          </ng-container>
+              <ng-container matColumnDef="valor">
+                <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
+                <td mat-cell *matCellDef="let abono" class="num f-titulo abono-valor" [attr.data-label]="'Valor'">{{ abono.valor | money }}</td>
+              </ng-container>
 
-          <ng-container matColumnDef="metodo">
-            <th mat-header-cell *matHeaderCellDef>Método</th>
-            <td mat-cell *matCellDef="let abono">{{ nombreMetodo(abono.metodo) }}</td>
-          </ng-container>
+              <ng-container matColumnDef="metodo">
+                <th mat-header-cell *matHeaderCellDef>Método</th>
+                <td mat-cell *matCellDef="let abono" [attr.data-label]="'Método'">{{ nombreMetodo(abono.metodo) }}</td>
+              </ng-container>
 
-          <ng-container matColumnDef="observaciones">
-            <th mat-header-cell *matHeaderCellDef>Observaciones</th>
-            <td mat-cell *matCellDef="let abono">{{ abono.observaciones || '—' }}</td>
-          </ng-container>
+              <ng-container matColumnDef="observaciones">
+                <th mat-header-cell *matHeaderCellDef>Observaciones</th>
+                <td mat-cell *matCellDef="let abono" class="f-completa" [class.f-vacia]="!abono.observaciones" [attr.data-label]="'Observaciones'">{{ abono.observaciones || '—' }}</td>
+              </ng-container>
 
-          <ng-container matColumnDef="acciones">
-            <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
-            <td mat-cell *matCellDef="let abono" class="col-acciones">
-              <button
-                mat-icon-button
-                *hasPermission="'transporte:crear'"
-                matTooltip="Eliminar este abono (registrado por error)"
-                [disabled]="eliminando()"
-                (click)="eliminarAbono(abono)"
-              >
-                <mat-icon>delete</mat-icon>
-              </button>
-            </td>
-          </ng-container>
+              <ng-container matColumnDef="acciones">
+                <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
+                <td mat-cell *matCellDef="let abono" class="col-acciones abono-eliminar">
+                  <button
+                    mat-icon-button
+                    *hasPermission="'transporte:crear'"
+                    matTooltip="Eliminar este abono (registrado por error)"
+                    aria-label="Eliminar este abono"
+                    [disabled]="eliminando()"
+                    (click)="eliminarAbono(abono)"
+                  >
+                    <mat-icon>delete</mat-icon>
+                  </button>
+                </td>
+              </ng-container>
 
-          <tr mat-header-row *matHeaderRowDef="columnas"></tr>
-          <tr mat-row *matRowDef="let abono; columns: columnas"></tr>
-        </table>
+              <tr mat-header-row *matHeaderRowDef="columnas"></tr>
+              <tr mat-row *matRowDef="let abono; columns: columnas"></tr>
+            </table>
+          </div>
+        </div>
       } @else {
         <div class="empty-state">
           <mat-icon>payments</mat-icon>
@@ -90,6 +100,29 @@ export interface AbonosFleteDialogData {
     table { width: 100%; }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
     .col-acciones { width: 48px; text-align: right; }
+
+    @media (max-width: 700px) {
+      /* Fichas: dentro del diálogo la superficie ya es la de las tarjetas, así que cada ficha sube
+         un tono para distinguirse. El valor va grande arriba y el botón de eliminar en su misma
+         fila, a la derecha (el valor deja libre la última columna). */
+      :host .table-card.fichas tr.mat-mdc-row { background: var(--mat-sys-surface-container); }
+      :host .table-card td.mat-mdc-cell.abono-valor {
+        grid-column: span 5;
+        font-size: 1.25rem;
+        font-weight: 700;
+        text-align: left;
+      }
+      :host .table-card td.mat-mdc-cell.col-acciones.abono-eliminar {
+        grid-column: 6;
+        grid-row: 1;
+        order: -3;
+        align-self: center;
+        justify-self: end;
+        margin: -8px -10px -8px 0;
+        padding: 0;
+        border-top: 0;
+      }
+    }
   `,
 })
 export class AbonosFleteListDialog {

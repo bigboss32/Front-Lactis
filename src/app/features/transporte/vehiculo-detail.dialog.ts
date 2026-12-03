@@ -33,6 +33,7 @@ import { ViajeFormDialog } from './viaje-form.dialog';
  */
 @Component({
   selector: 'app-vehiculo-detail',
+  host: { class: 'dlg-transporte' },
   imports: [
     DatePipe, MatDialogModule, MatButtonModule, MatIconModule, MatTableModule,
     MatProgressBarModule, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective,
@@ -46,98 +47,113 @@ import { ViajeFormDialog } from './viaje-form.dialog';
         <mat-progress-bar mode="indeterminate" />
       }
 
-      <div class="info-grid">
-        <div>
-          <span class="etq">Marca / línea</span>
-          <span>{{ data.vehiculo.marca ?? '—' }}{{ data.vehiculo.linea ? ' ' + data.vehiculo.linea : '' }}</span>
+      <!-- .pagina-transporte da a las tablas de abajo (.table-card.fichas) su forma de fichas en el
+           celular (ver _transporte-movil.scss); en escritorio no cambia nada. -->
+      <div class="pagina-transporte">
+        <div class="info-grid">
+          <div>
+            <span class="etq">Marca / línea</span>
+            <span>{{ data.vehiculo.marca ?? '—' }}{{ data.vehiculo.linea ? ' ' + data.vehiculo.linea : '' }}</span>
+          </div>
+          <div>
+            <span class="etq">Año</span>
+            <span>{{ data.vehiculo.anio ?? '—' }}</span>
+          </div>
+          <div>
+            <span class="etq">Capacidad</span>
+            <span>{{ data.vehiculo.capacidad_kg !== null ? (data.vehiculo.capacidad_kg | cantidad: 'kg') : '—' }}</span>
+          </div>
+          <div>
+            <span class="etq">Tarifa por kilo</span>
+            <span>{{ data.vehiculo.tarifa_kilo | money }}</span>
+          </div>
+          <div>
+            <span class="etq">Odómetro actual</span>
+            <span>{{ data.vehiculo.odometro_actual | cantidad: 'km' }}</span>
+          </div>
+          <div>
+            <span class="etq">Estado</span>
+            <app-estado-chip [estado]="data.vehiculo.estado" />
+          </div>
         </div>
-        <div>
-          <span class="etq">Año</span>
-          <span>{{ data.vehiculo.anio ?? '—' }}</span>
+        @if (data.vehiculo.observaciones) {
+          <p class="observaciones">{{ data.vehiculo.observaciones }}</p>
+        }
+
+        <div class="arranque">
+          <button mat-stroked-button *hasPermission="'transporte:crear'" (click)="nuevoViaje()">
+            <mat-icon>local_shipping</mat-icon> Nuevo viaje
+          </button>
+          <button mat-stroked-button *hasPermission="'transporte:crear'" (click)="nuevoGasto()">
+            <mat-icon>receipt_long</mat-icon> Gasto general
+          </button>
         </div>
-        <div>
-          <span class="etq">Capacidad</span>
-          <span>{{ data.vehiculo.capacidad_kg !== null ? (data.vehiculo.capacidad_kg | cantidad: 'kg') : '—' }}</span>
-        </div>
-        <div>
-          <span class="etq">Tarifa por kilo</span>
-          <span>{{ data.vehiculo.tarifa_kilo | money }}</span>
-        </div>
-        <div>
-          <span class="etq">Odómetro actual</span>
-          <span>{{ data.vehiculo.odometro_actual | cantidad: 'km' }}</span>
-        </div>
-        <div>
-          <span class="etq">Estado</span>
-          <app-estado-chip [estado]="data.vehiculo.estado" />
-        </div>
+
+        <p class="seccion">Documentos legales</p>
+        @if (documentos().length > 0) {
+          <div class="table-card fichas">
+            <table mat-table [dataSource]="documentos()">
+              <ng-container matColumnDef="tipo">
+                <th mat-header-cell *matHeaderCellDef>Tipo</th>
+                <td mat-cell *matCellDef="let doc" class="f-titulo" [attr.data-label]="'Tipo'">
+                  {{ etiquetaDocumento(doc.tipo) }}{{ doc.numero ? ' · ' + doc.numero : '' }}
+                </td>
+              </ng-container>
+              <ng-container matColumnDef="vencimiento">
+                <th mat-header-cell *matHeaderCellDef>Vence</th>
+                <td
+                  mat-cell
+                  *matCellDef="let doc"
+                  class="f-fuerte"
+                  [class.vence-vencido]="vigenciaDe(doc) === 'vencido'"
+                  [class.vence-pronto]="vigenciaDe(doc) === 'por vencer'"
+                  [attr.data-label]="'Vence'"
+                >{{ doc.fecha_vencimiento | date: 'dd/MM/yyyy' }}</td>
+              </ng-container>
+              <ng-container matColumnDef="vigencia">
+                <th mat-header-cell *matHeaderCellDef>Vigencia</th>
+                <td mat-cell *matCellDef="let doc" class="f-estado" [attr.data-label]="'Vigencia'"><app-estado-chip [estado]="vigenciaDe(doc)" /></td>
+              </ng-container>
+              <ng-container matColumnDef="valor">
+                <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
+                <td mat-cell *matCellDef="let doc" class="num" [attr.data-label]="'Valor'">{{ doc.valor | money }}</td>
+              </ng-container>
+              <tr mat-header-row *matHeaderRowDef="columnasDocumentos"></tr>
+              <tr mat-row *matRowDef="let doc; columns: columnasDocumentos"></tr>
+            </table>
+          </div>
+        } @else if (!cargando()) {
+          <p class="sin-datos">Sin documentos registrados (se cargan en la pantalla de Mantenimiento)</p>
+        }
+
+        <p class="seccion">Últimos mantenimientos</p>
+        @if (mantenimientos().length > 0) {
+          <div class="table-card fichas">
+            <table mat-table [dataSource]="mantenimientos()">
+              <ng-container matColumnDef="fecha">
+                <th mat-header-cell *matHeaderCellDef>Fecha</th>
+                <td mat-cell *matCellDef="let mant" [attr.data-label]="'Fecha'">{{ mant.fecha | date: 'dd/MM/yyyy' }}</td>
+              </ng-container>
+              <ng-container matColumnDef="tipo">
+                <th mat-header-cell *matHeaderCellDef>Tipo</th>
+                <td mat-cell *matCellDef="let mant" [attr.data-label]="'Tipo'">{{ mant.tipo === 'preventivo' ? 'Preventivo' : 'Correctivo' }}</td>
+              </ng-container>
+              <ng-container matColumnDef="descripcion">
+                <th mat-header-cell *matHeaderCellDef>Descripción</th>
+                <td mat-cell *matCellDef="let mant" class="f-titulo" [attr.data-label]="'Descripción'">{{ mant.descripcion }}</td>
+              </ng-container>
+              <ng-container matColumnDef="valor">
+                <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
+                <td mat-cell *matCellDef="let mant" class="num f-estado cifra-ficha" [attr.data-label]="'Valor'">{{ mant.valor | money }}</td>
+              </ng-container>
+              <tr mat-header-row *matHeaderRowDef="columnasMantenimientos"></tr>
+              <tr mat-row *matRowDef="let mant; columns: columnasMantenimientos"></tr>
+            </table>
+          </div>
+        } @else if (!cargando()) {
+          <p class="sin-datos">Sin mantenimientos registrados</p>
+        }
       </div>
-      @if (data.vehiculo.observaciones) {
-        <p class="observaciones">{{ data.vehiculo.observaciones }}</p>
-      }
-
-      <div class="arranque">
-        <button mat-stroked-button *hasPermission="'transporte:crear'" (click)="nuevoViaje()">
-          <mat-icon>local_shipping</mat-icon> Nuevo viaje
-        </button>
-        <button mat-stroked-button *hasPermission="'transporte:crear'" (click)="nuevoGasto()">
-          <mat-icon>receipt_long</mat-icon> Gasto general
-        </button>
-      </div>
-
-      <p class="seccion">Documentos legales</p>
-      @if (documentos().length > 0) {
-        <table mat-table [dataSource]="documentos()">
-          <ng-container matColumnDef="tipo">
-            <th mat-header-cell *matHeaderCellDef>Tipo</th>
-            <td mat-cell *matCellDef="let doc">
-              {{ etiquetaDocumento(doc.tipo) }}{{ doc.numero ? ' · ' + doc.numero : '' }}
-            </td>
-          </ng-container>
-          <ng-container matColumnDef="vencimiento">
-            <th mat-header-cell *matHeaderCellDef>Vence</th>
-            <td mat-cell *matCellDef="let doc">{{ doc.fecha_vencimiento | date: 'dd/MM/yyyy' }}</td>
-          </ng-container>
-          <ng-container matColumnDef="vigencia">
-            <th mat-header-cell *matHeaderCellDef>Vigencia</th>
-            <td mat-cell *matCellDef="let doc"><app-estado-chip [estado]="vigenciaDe(doc)" /></td>
-          </ng-container>
-          <ng-container matColumnDef="valor">
-            <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-            <td mat-cell *matCellDef="let doc" class="num">{{ doc.valor | money }}</td>
-          </ng-container>
-          <tr mat-header-row *matHeaderRowDef="columnasDocumentos"></tr>
-          <tr mat-row *matRowDef="let doc; columns: columnasDocumentos"></tr>
-        </table>
-      } @else if (!cargando()) {
-        <p class="sin-datos">Sin documentos registrados (se cargan en la pantalla de Mantenimiento)</p>
-      }
-
-      <p class="seccion">Últimos mantenimientos</p>
-      @if (mantenimientos().length > 0) {
-        <table mat-table [dataSource]="mantenimientos()">
-          <ng-container matColumnDef="fecha">
-            <th mat-header-cell *matHeaderCellDef>Fecha</th>
-            <td mat-cell *matCellDef="let mant">{{ mant.fecha | date: 'dd/MM/yyyy' }}</td>
-          </ng-container>
-          <ng-container matColumnDef="tipo">
-            <th mat-header-cell *matHeaderCellDef>Tipo</th>
-            <td mat-cell *matCellDef="let mant">{{ mant.tipo === 'preventivo' ? 'Preventivo' : 'Correctivo' }}</td>
-          </ng-container>
-          <ng-container matColumnDef="descripcion">
-            <th mat-header-cell *matHeaderCellDef>Descripción</th>
-            <td mat-cell *matCellDef="let mant">{{ mant.descripcion }}</td>
-          </ng-container>
-          <ng-container matColumnDef="valor">
-            <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-            <td mat-cell *matCellDef="let mant" class="num">{{ mant.valor | money }}</td>
-          </ng-container>
-          <tr mat-header-row *matHeaderRowDef="columnasMantenimientos"></tr>
-          <tr mat-row *matRowDef="let mant; columns: columnasMantenimientos"></tr>
-        </table>
-      } @else if (!cargando()) {
-        <p class="sin-datos">Sin mantenimientos registrados</p>
-      }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button (click)="cerrar()">Cerrar</button>
@@ -169,6 +185,30 @@ import { ViajeFormDialog } from './viaje-form.dialog';
     table { width: 100%; }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
     .sin-datos { color: var(--mat-sys-on-surface-variant); font-size: 0.9rem; }
+
+    // En el celular: los datos de la ficha de a dos por fila (con 160 px mínimos solo cabía uno), los
+    // dos botones de arranque del ancho cómodo del dedo y las tablas como fichas (las reglas de
+    // .fichas viven en _transporte-movil.scss; aquí solo lo propio de este diálogo).
+    @media (max-width: 700px) {
+      .info-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 14px;
+        div { min-width: 0; overflow-wrap: anywhere; }
+        .etq { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      }
+      .arranque button { flex: 1 1 140px; min-height: 44px; }
+      .seccion { margin-top: 20px; }
+
+      // El valor del mantenimiento: arriba a la derecha de la ficha y sin partirse.
+      .table-card.fichas td.cifra-ficha.mat-mdc-cell { white-space: nowrap; font-size: 1rem; font-weight: 700; }
+      // El vencimiento del documento, con el color de su aviso (igual que el chip de vigencia).
+      .table-card.fichas td.mat-mdc-cell.vence-vencido { color: #c62828; }
+      .table-card.fichas td.mat-mdc-cell.vence-pronto { color: #b26a00; }
+      :host-context(html.dark) {
+        .table-card.fichas td.mat-mdc-cell.vence-vencido { color: #e57373; }
+        .table-card.fichas td.mat-mdc-cell.vence-pronto { color: #ffb74d; }
+      }
+    }
   `,
 })
 export class VehiculoDetailDialog {

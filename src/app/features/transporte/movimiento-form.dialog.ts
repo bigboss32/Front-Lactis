@@ -79,6 +79,8 @@ const METODOS = [
     MatRadioModule, MatButtonModule, MatIconModule, MatDatepickerModule,
     MilesInputDirective, MoneyPipe, SpinnerBoton,
   ],
+  // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>{{ titulo() }}</h2>
     <mat-dialog-content>
@@ -256,6 +258,26 @@ const METODOS = [
     div.aviso { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
     .pagar-todo { display: flex; align-items: center; }
+
+    /* Celular (hoja inferior): las opciones de «¿Qué pasó con la plata?» son fichas que se tocan
+       enteras, y los botones sueltos del formulario miden lo que un dedo. */
+    @media (max-width: 700px) {
+      .tipos { gap: 8px; }
+      .opcion-tipo {
+        box-sizing: border-box;
+        border: 1px solid var(--mat-sys-outline-variant);
+        border-radius: 14px;
+        padding: 2px 12px 2px 2px;
+      }
+      .opcion-tipo.mat-mdc-radio-checked {
+        border-color: var(--mat-sys-primary);
+        background: color-mix(in srgb, var(--mat-sys-primary) 10%, transparent);
+      }
+      /* El «Reintentar» baja debajo del mensaje, a ancho completo. */
+      div.aviso { flex-direction: column; align-items: stretch; }
+      div.aviso button { min-height: 48px; }
+      .pagar-todo button { width: 100%; min-height: 48px; }
+    }
   `,
 })
 export class MovimientoFormDialog {

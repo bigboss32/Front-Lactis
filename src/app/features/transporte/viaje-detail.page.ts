@@ -22,10 +22,11 @@ import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { AbonoFleteFormDialog } from './abono-flete-form.dialog';
 import { AbonosFleteListDialog } from './abonos-flete-list.dialog';
-import { aNumero, choferQuePusoMas, deudaCon, hayPagoAjeno } from './caja-calculos';
+import { aNumero, choferQuePusoMas, deudaCon, etiquetaPagador, hayPagoAjeno } from './caja-calculos';
 import { CajaTurboService } from './caja.service';
 import { MovimientoFormDialog } from './movimiento-form.dialog';
 import { PagoChip } from './pago-chip';
+import { ProductosFlete } from './productos-flete';
 import { ETIQUETAS_CATEGORIA_GASTO, TransporteGastosService } from './transporte-gastos.service';
 import { VehiculoGastoFormDialog } from './vehiculo-gasto-form.dialog';
 import { ViajeFinalizarDialog } from './viaje-finalizar.dialog';
@@ -44,7 +45,7 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
     DatePipe, RouterLink,
     MatCardModule, MatTableModule, MatButtonModule, MatIconModule,
     MatProgressBarModule, MatTooltipModule,
-    PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, PagoChip,
+    PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, PagoChip, ProductosFlete,
   ],
   templateUrl: './viaje-detail.page.html',
   styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, `
@@ -82,6 +83,15 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
 
       div { display: flex; flex-direction: column; gap: 2px; }
       .etq { font-size: 0.75rem; color: var(--mat-sys-on-surface-variant); }
+    }
+    /* En el celular la ficha del viaje va en dos columnas y más compacta. */
+    @media (max-width: 700px) {
+      .ficha { padding: 14px; margin-bottom: 12px; border-radius: 14px; }
+      .info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+      .info-grid .etq { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; }
+      .plata-card { border-radius: 14px; }
+      table.plata th, table.plata td { padding: 6px 0; }
+      table.plata th { padding-right: 10px; }
     }
     .observaciones {
       margin: 12px 0 0;
@@ -240,6 +250,11 @@ export class ViajeDetailPage implements OnInit {
 
   negativo(valor: Monto): boolean {
     return Number(valor) < 0;
+  }
+
+  /** ¿Pagó alguien distinto de la caja de la turbo? Si no, la casilla «Pagó» no dice nada (y en el celular se oculta). */
+  pagoAjeno(gasto: { pagado_por?: string | null; pagado_por_nombre?: string | null }): boolean {
+    return etiquetaPagador(gasto.pagado_por, gasto.pagado_por_nombre) !== null;
   }
 
   etiquetaCategoria(categoria: string): string {

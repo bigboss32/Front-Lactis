@@ -12,7 +12,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
-import { ChartData, ChartOptions } from 'chart.js';
+import { ChartData, ChartOptions, Scale } from 'chart.js';
 import { firstValueFrom } from 'rxjs';
 
 import {
@@ -72,12 +72,15 @@ function primerDiaDelMes(): Date {
     PageHeader, AppChart, MoneyPipe, CantidadPipe, RangoFechasRapido,
   ],
   template: `
-    <div class="page">
+    <div class="page pagina-transporte">
       <app-page-header
         titulo="Resumen de transporte"
         subtitulo="Rentabilidad de los viajes de la turbo en el período"
       />
 
+      <!-- En el celular: Vehículo a ancho completo, Desde/Hasta de a dos y los rangos rápidos en una
+           fila que se desliza (ver _transporte-movil.scss). Cada fecha abre su calendario al tocar el
+           campo (el icono del calendario se oculta allí, por eso el (click) del input es obligatorio). -->
       <div class="page-toolbar">
         <mat-form-field subscriptSizing="dynamic">
           <mat-label>Vehículo</mat-label>
@@ -120,8 +123,11 @@ function primerDiaDelMes(): Date {
       }
 
       @if (resumen(); as r) {
+        <!-- Cifras del período. En el celular se reordenan sin tocar el escritorio: primero la utilidad
+             neta (a ancho completo), luego ingresos y queso propio, los gastos con su desglose, y al
+             final por cobrar y viajes (kpi-primero / kpi-al-final, ver los estilos de abajo). -->
         <div class="kpi-grid">
-          <mat-card class="total-card tono-dato">
+          <mat-card class="total-card tono-dato kpi-al-final">
             <mat-icon class="icono" aria-hidden="true">local_shipping</mat-icon>
             <p class="titulo">Viajes realizados</p>
             <p class="valor">{{ r.viajes_realizados }}</p>
@@ -145,7 +151,7 @@ function primerDiaDelMes(): Date {
             <p class="sub">Valorado a tarifa por kilo; no genera cartera</p>
           </mat-card>
 
-          <mat-card class="total-card tono-gasto">
+          <mat-card class="total-card tono-gasto kpi-ancho">
             <mat-icon class="icono" aria-hidden="true">receipt_long</mat-icon>
             <p class="titulo">Gastos del período</p>
             <p class="valor">{{ totalEgresos(r) | money }}</p>
@@ -157,7 +163,7 @@ function primerDiaDelMes(): Date {
             </p>
           </mat-card>
 
-          <mat-card class="total-card tono-caja">
+          <mat-card class="total-card tono-caja kpi-primero kpi-ancho">
             <mat-icon class="icono" aria-hidden="true">savings</mat-icon>
             <p class="titulo">Utilidad neta</p>
             <p class="valor" [class.negativa]="negativo(r.utilidad_neta)">
@@ -168,7 +174,7 @@ function primerDiaDelMes(): Date {
             </p>
           </mat-card>
 
-          <a class="kpi-enlace" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
+          <a class="kpi-enlace kpi-al-final" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
             <mat-card class="total-card tono-cobrar">
               <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
               <p class="titulo">Por cobrar hoy</p>
@@ -182,7 +188,7 @@ function primerDiaDelMes(): Date {
         <h2 class="titulo-seccion">La caja de la turbo</h2>
         @if (caja(); as c) {
           <div class="kpi-grid">
-            <mat-card class="total-card tono-caja">
+            <mat-card class="total-card tono-caja kpi-ancho">
               <mat-icon class="icono" aria-hidden="true">account_balance_wallet</mat-icon>
               <p class="titulo">Caja de la turbo</p>
               <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
@@ -202,7 +208,7 @@ function primerDiaDelMes(): Date {
               </p>
               <p class="sub">Caja + por cobrar − lo que debe la turbo</p>
             </mat-card>
-            <a class="kpi-enlace" routerLink="/transporte/caja" matTooltip="Abrir caja y deudas">
+            <a class="kpi-enlace kpi-ancho" routerLink="/transporte/caja" matTooltip="Abrir caja y deudas">
               <mat-card class="total-card tono-dato">
                 <mat-icon class="icono" aria-hidden="true">swap_horiz</mat-icon>
                 <p class="titulo">Caja y deudas</p>
@@ -225,7 +231,7 @@ function primerDiaDelMes(): Date {
         @if (indicadores(); as ind) {
           <h2 class="titulo-seccion">Indicadores del período</h2>
           <div class="kpi-grid">
-            <mat-card class="total-card tono-neto">
+            <mat-card class="total-card tono-neto kpi-primero">
               <mat-icon class="icono" aria-hidden="true">percent</mat-icon>
               <p class="titulo">Margen</p>
               <p class="valor" [class.negativa]="ind.margenPct !== null && ind.margenPct < 0">{{ porcentaje(ind.margenPct) }}</p>
@@ -247,15 +253,15 @@ function primerDiaDelMes(): Date {
               <mat-icon class="icono" aria-hidden="true">scale</mat-icon>
               <p class="titulo">Ingreso por kilo</p>
               <p class="valor">{{ ind.ingresoPorKilo | money: true }}</p>
-              <p class="sub">Ingresos ÷ kilos transportados{{ ind.ingresoPorKilo === null ? ' · sin kilos en el período' : '' }}</p>
+              <p class="sub">Ingresos ÷ kilos transportados{{ ind.porKiloNoAplica ? ' · no se calcula: hay fletes en cajas u otras unidades' : (ind.ingresoPorKilo === null ? ' · sin kilos en el período' : '') }}</p>
             </mat-card>
             <mat-card class="total-card tono-gasto">
               <mat-icon class="icono" aria-hidden="true">scale</mat-icon>
               <p class="titulo">Costo por kilo</p>
               <p class="valor">{{ ind.costoPorKilo | money: true }}</p>
-              <p class="sub">Gastos de todo tipo ÷ kilos transportados{{ ind.costoPorKilo === null ? ' · sin kilos en el período' : '' }}</p>
+              <p class="sub">Gastos de todo tipo ÷ kilos transportados{{ ind.porKiloNoAplica ? ' · no se calcula: hay fletes en cajas u otras unidades' : (ind.costoPorKilo === null ? ' · sin kilos en el período' : '') }}</p>
             </mat-card>
-            <mat-card class="total-card tono-caja">
+            <mat-card class="total-card tono-caja kpi-segundo">
               <mat-icon class="icono" aria-hidden="true">functions</mat-icon>
               <p class="titulo">Utilidad promedio por viaje</p>
               <p class="valor" [class.negativa]="ind.utilidadPorViaje !== null && ind.utilidadPorViaje < 0">{{ ind.utilidadPorViaje | money }}</p>
@@ -286,7 +292,7 @@ function primerDiaDelMes(): Date {
             <h3>Gastos del vehículo por categoría</h3>
             <p class="chart-sub">No incluye conductores, mantenimientos ni documentos</p>
             @if (categoriasConGasto().length > 0) {
-              <app-chart type="doughnut" [data]="gastosChart()" [options]="opcionesDona" />
+              <app-chart type="doughnut" [data]="gastosChart()" [options]="opcionesDona" [style.--alto-grafica]="altoDona()" />
             } @else {
               <p class="sin-datos">Sin gastos del vehículo en el período</p>
             }
@@ -352,7 +358,7 @@ function primerDiaDelMes(): Date {
                 <h3>Utilidad por ruta</h3>
                 <p class="chart-sub">Suma de la utilidad de los viajes de cada origen → destino</p>
                 <div role="img" aria-label="Barras horizontales con la utilidad de cada ruta">
-                  <app-chart type="bar" [data]="rutasChart()" [options]="opcionesRutas" />
+                  <app-chart type="bar" [data]="rutasChart()" [options]="opcionesRutas" [style.--alto-grafica]="altoRutas()" />
                 </div>
               </mat-card>
             } @else {
@@ -367,20 +373,24 @@ function primerDiaDelMes(): Date {
                 <h3>Lo que debe y lo que ya pagó cada cliente</h3>
                 <p class="chart-sub">Fletes del período; la barra completa es lo facturado</p>
                 <div role="img" aria-label="Barras horizontales con lo que cada cliente ya pagó y lo que aún debe">
-                  <app-chart type="bar" [data]="clientesChart()" [options]="opcionesClientes" />
+                  <app-chart type="bar" [data]="clientesChart()" [options]="opcionesClientes" [style.--alto-grafica]="altoClientes()" />
                 </div>
               </mat-card>
             }
           </div>
 
           @if (a.clientes.length > 0) {
-            <mat-card class="table-card tarjetas clientes-card">
+            <!-- Tabla de clientes: en el celular cada cliente es una ficha (nombre y nº de fletes arriba,
+                 kilos y facturado, y lo que ya pagó / lo que aún debe); el queso propio no muestra los
+                 «—» de pagó/debe. El total queda como franja resumen. En escritorio las clases f-* no
+                 hacen nada. -->
+            <mat-card class="table-card fichas clientes-card">
               <h3>Clientes del período</h3>
               <p class="chart-sub">El queso propio no se cobra: su valor es solo una referencia para medir la rentabilidad</p>
               <table mat-table [dataSource]="a.clientes">
                 <ng-container matColumnDef="cliente">
                   <th mat-header-cell *matHeaderCellDef>Cliente</th>
-                  <td mat-cell *matCellDef="let fila" [attr.data-label]="'Cliente'">
+                  <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Cliente'">
                     @if (fila.es_interno) {
                       <em>{{ nombreCliente(fila) }}</em>
                     } @else {
@@ -396,32 +406,32 @@ function primerDiaDelMes(): Date {
                 </ng-container>
                 <ng-container matColumnDef="servicios">
                   <th mat-header-cell *matHeaderCellDef class="num">Fletes</th>
-                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Fletes'">{{ fila.servicios }}</td>
-                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().servicios }}</td>
+                  <td mat-cell *matCellDef="let fila" class="num f-meta" [attr.data-label]="'Fletes'">{{ fila.servicios }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Fletes'">{{ totalesClientes().servicios }}</td>
                 </ng-container>
                 <ng-container matColumnDef="kilos">
                   <th mat-header-cell *matHeaderCellDef class="num">Kilos</th>
                   <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Kilos'">{{ fila.kilos | cantidad: 'kg' }}</td>
-                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().kilos | cantidad: 'kg' }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Kilos'">{{ totalesClientes().kilos | cantidad: 'kg' }}</td>
                 </ng-container>
                 <ng-container matColumnDef="facturado">
                   <th mat-header-cell *matHeaderCellDef class="num">Facturado</th>
                   <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Facturado'">{{ fila.facturado | money: true }}</td>
-                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().facturado | money: true }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Facturado'">{{ totalesClientes().facturado | money: true }}</td>
                 </ng-container>
                 <ng-container matColumnDef="abonado">
                   <th mat-header-cell *matHeaderCellDef class="num">Ya pagó</th>
-                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Ya pagó'">
+                  <td mat-cell *matCellDef="let fila" class="num" [class.f-vacia]="fila.es_interno" [attr.data-label]="'Ya pagó'">
                     {{ fila.es_interno ? '—' : (fila.abonado | money: true) }}
                   </td>
-                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().abonado | money: true }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Ya pagó'">{{ totalesClientes().abonado | money: true }}</td>
                 </ng-container>
                 <ng-container matColumnDef="saldo">
                   <th mat-header-cell *matHeaderCellDef class="num">Aún debe</th>
-                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Aún debe'">
+                  <td mat-cell *matCellDef="let fila" class="num f-fuerte" [class.f-vacia]="fila.es_interno" [attr.data-label]="'Aún debe'">
                     {{ fila.es_interno ? '—' : (fila.saldo | money: true) }}
                   </td>
-                  <td mat-footer-cell *matFooterCellDef class="num">{{ totalesClientes().saldo | money: true }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Aún debe'">{{ totalesClientes().saldo | money: true }}</td>
                 </ng-container>
 
                 <tr mat-header-row *matHeaderRowDef="columnasClientes"></tr>
@@ -515,9 +525,86 @@ function primerDiaDelMes(): Date {
       color: var(--mat-sys-on-surface-variant);
     }
 
+    // ------------------------------------------------------------------- celular
+    // Lo común (cuadrícula de cifras, filtros, fichas) está en _transporte-movil.scss; aquí solo lo
+    // propio de este tablero. Escritorio y tablet no cambian: todo vive dentro de esta media query.
     @media (max-width: 700px) {
-      .clientes-card tr.mat-mdc-footer-row { display: block; padding: 8px 12px; }
-      .clientes-card td.mat-mdc-footer-cell { display: flex; justify-content: space-between; border: 0; padding: 2px 0; }
+      .barra-carga { margin-bottom: 12px; }
+
+      // La tarjeta de filtros trae relleno de escritorio (14 16 6): con la cuadrícula del celular el
+      // borde de abajo quedaba más corto que los demás.
+      .page-toolbar { padding: 12px; }
+
+      // Orden de las cifras en el celular (en escritorio siguen en el orden del HTML): lo más
+      // importante arriba. Se usa «order» en vez de mover el HTML para no alterar el escritorio.
+      .kpi-primero { order: -2; }
+      .kpi-segundo { order: -1; }
+      .kpi-al-final { order: 1; }
+
+      // Las cifras que ocupan el ancho completo se leen más grandes que las de media fila.
+      .kpi-grid .kpi-ancho .valor:not(.enlace-valor) { font-size: 1.5rem; }
+      // El texto de apoyo de cada cifra se lee completo (el desglose de los gastos, el «sin
+      // kilómetros registrados»…): ya no se corta a tres renglones.
+      .kpi-grid .total-card .titulo { font-size: 0.7rem; }
+      .kpi-grid .total-card .sub {
+        display: block;
+        overflow: visible;
+        -webkit-line-clamp: unset;
+        font-size: 0.75rem;
+      }
+      // Sin «hover» pegado en pantalla táctil: el toque se nota con :active.
+      @media (hover: none) {
+        .kpi-enlace:hover .total-card,
+        .kpi-enlace:focus-visible .total-card { transform: none; box-shadow: none; }
+        .kpi-enlace:active .total-card { transform: scale(0.985); }
+      }
+
+      .titulo-seccion { margin: 20px 0 10px; font-size: 1.05rem; }
+
+      .aviso-seccion {
+        margin-bottom: 16px;
+        padding: 12px;
+        gap: 8px 10px;
+
+        span { flex: 1 1 0; min-width: 0; }
+        button { flex: 1 1 100%; min-height: 44px; }
+      }
+      .aviso-indicadores { margin: -6px 0 16px; }
+
+      // Gráficas: una por fila y sin dejar que el lienzo ensanche la columna (con «1fr» el mínimo es
+      // el ancho del canvas y la tarjeta se salía de la pantalla).
+      .chart-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 8px; }
+      .chart-card {
+        min-width: 0;
+        padding: 12px;
+
+        .chart-sub { margin-bottom: 8px; font-size: 0.8rem; }
+        .sin-datos { padding: 32px 0; }
+      }
+
+      // Clientes: las fichas son las tarjetas, así que la tarjeta contenedora no lleva relleno.
+      .clientes-card.clientes-card {
+        padding: 0;
+        margin: 20px 0 16px;
+
+        h3 { margin: 0 2px; font-size: 1.05rem; }
+        .chart-sub { margin: 2px 2px 12px; font-size: 0.8rem; }
+
+        // El nº de fletes, pegado al borde derecho de la ficha, frente al nombre.
+        td.mat-mdc-cell.f-meta { align-items: flex-end; justify-self: end; text-align: right; }
+
+        // Franja del total: «Total» y nº de fletes arriba; luego kilos / facturado y ya pagó / aún debe,
+        // en el mismo reparto de las fichas.
+        tr.mat-mdc-footer-row {
+          display: grid;
+          grid-template-columns: repeat(6, minmax(0, 1fr));
+          gap: 8px 10px;
+
+          td.mat-mdc-footer-cell:nth-child(1) { grid-column: span 4; &::before { display: none; } }
+          td.mat-mdc-footer-cell:nth-child(2) { grid-column: span 2; align-items: flex-end; justify-self: end; }
+          td.mat-mdc-footer-cell:nth-child(n + 3) { grid-column: span 3; }
+        }
+      }
     }
   `],
 })
@@ -855,13 +942,64 @@ export class TransporteResumenPage implements OnInit {
   readonly opcionesLinea = opcionesDePesos();
   readonly opcionesBarras = opcionesDePesos();
   readonly opcionesApiladas = opcionesDePesos({ apilado: true });
-  readonly opcionesClientes = opcionesDePesos({ apilado: true, horizontal: true });
+  readonly opcionesClientes = renglonesEnCelular(opcionesDePesos({ apilado: true, horizontal: true }));
   // Una sola serie: la leyenda sobra (los colores se explican en el subtítulo de la gráfica).
   readonly opcionesUtilidad = sinLeyenda(opcionesDePesos());
-  readonly opcionesRutas = sinLeyenda(opcionesDePesos({ horizontal: true }));
+  readonly opcionesRutas = renglonesEnCelular(sinLeyenda(opcionesDePesos({ horizontal: true })));
+
+  // En el celular las barras horizontales (rutas y clientes) piden más alto: unos 44 px por barra
+  // más el eje (y la leyenda), para que no se amontonen ni se salten nombres. Solo lo lee
+  // `.pagina-transporte app-chart .lienzo` dentro de la media query del celular.
+  readonly altoRutas = computed(() => altoDeBarras(this.rutasChart().labels?.length ?? 0, false));
+  readonly altoClientes = computed(() => altoDeBarras(this.clientesChart().labels?.length ?? 0, true));
+  // La dona deja sitio a la leyenda (de a dos o tres por renglón): con muchas categorías, más alto.
+  readonly altoDona = computed(
+    () => `${Math.min(420, Math.max(280, 220 + Math.ceil(this.categoriasConGasto().length / 2) * 26))}px`,
+  );
 }
 
 /** Las mismas opciones sin leyenda. */
 function sinLeyenda(base: ChartOptions): ChartOptions {
   return { ...base, plugins: { ...base.plugins, legend: { display: false } } };
+}
+
+/** Alto en px de una gráfica de barras horizontales con `n` barras (nunca menos de lo normal). */
+function altoDeBarras(n: number, conLeyenda: boolean): string {
+  const alto = n * 44 + (conLeyenda ? 110 : 80);
+  return `${Math.min(900, Math.max(260, alto))}px`;
+}
+
+/** Parte un nombre largo en renglones de a lo sumo `max` letras (por palabras). */
+function partirEnRenglones(texto: string, max: number): string | string[] {
+  const renglones: string[] = [];
+  for (const palabra of texto.split(' ')) {
+    const i = renglones.length - 1;
+    if (i >= 0 && `${renglones[i]} ${palabra}`.length <= max) renglones[i] += ` ${palabra}`;
+    else renglones.push(palabra);
+  }
+  return renglones.length > 1 ? renglones : texto;
+}
+
+/**
+ * En el celular los nombres del eje de las barras horizontales (clientes, rutas) se parten en dos
+ * renglones: así ocupan menos ancho y dejan sitio a las barras. En pantallas grandes quedan como siempre.
+ */
+function renglonesEnCelular(base: ChartOptions): ChartOptions {
+  const ejeY = base.scales?.['y'] as { ticks?: object } | undefined;
+  return {
+    ...base,
+    scales: {
+      ...base.scales,
+      y: {
+        ...ejeY,
+        ticks: {
+          ...ejeY?.ticks,
+          callback(this: Scale, valor: string | number) {
+            const nombre = this.getLabelForValue(Number(valor));
+            return window.matchMedia('(max-width: 700px)').matches ? partirEnRenglones(nombre, 16) : nombre;
+          },
+        },
+      },
+    },
+  } as ChartOptions;
 }

@@ -1,9 +1,9 @@
-<div class="page">
+<div class="page pagina-transporte">
   <app-page-header
     [titulo]="viaje() ? 'Viaje Nº ' + viaje()!.numero : 'Viaje'"
     [subtitulo]="viaje() ? viaje()!.origen + ' → ' + viaje()!.destino : ''"
   >
-    <a mat-stroked-button routerLink="/transporte/viajes">
+    <a mat-stroked-button class="accion-volver" routerLink="/transporte/viajes" aria-label="Volver a viajes">
       <mat-icon>arrow_back</mat-icon> Volver a viajes
     </a>
     @if (viaje(); as v) {
@@ -21,7 +21,7 @@
         </button>
       }
       @if (v.estado !== 'anulado') {
-        <button mat-stroked-button *hasPermission="'transporte:administrar'" (click)="anular()">
+        <button mat-stroked-button class="accion-icono" aria-label="Anular el viaje" *hasPermission="'transporte:administrar'" (click)="anular()">
           <mat-icon>block</mat-icon> Anular
         </button>
       }
@@ -168,7 +168,10 @@
         </button>
       }
     </div>
-    <mat-card class="table-card tarjetas tabla-seccion">
+    <!-- Las clases f-* acomodan cada fila como ficha en el celular (ver _transporte-movil.scss):
+         cliente y estado arriba, la descripción debajo, sentido y cobro, luego valor / abonado /
+         saldo en tercios y, al pie, los botones. En escritorio no hacen nada. -->
+    <mat-card class="table-card fichas tabla-seccion">
       <div class="zona-tabla">
         <table mat-table [dataSource]="v.servicios">
           <ng-container matColumnDef="sentido">
@@ -181,7 +184,7 @@
 
           <ng-container matColumnDef="cliente">
             <th mat-header-cell *matHeaderCellDef>Cliente</th>
-            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Cliente'">
+            <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Cliente'">
               @if (fila.es_interno) {
                 <em>Queso propio</em>
               } @else {
@@ -198,15 +201,22 @@
 
           <ng-container matColumnDef="descripcion">
             <th mat-header-cell *matHeaderCellDef>Descripción</th>
-            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Descripción'">{{ fila.descripcion }}</td>
+            <td mat-cell *matCellDef="let fila" class="f-sub" [attr.data-label]="'Descripción'">{{ fila.descripcion }}</td>
             <td mat-footer-cell *matFooterCellDef></td>
           </ng-container>
 
           <ng-container matColumnDef="cobro">
             <th mat-header-cell *matHeaderCellDef>Cobro</th>
-            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Cobro'">
+            <td
+              mat-cell
+              *matCellDef="let fila"
+              [class.f-completa]="fila.tipo_cobro !== 'por_kilo' && !!fila.lineas?.length"
+              [attr.data-label]="fila.tipo_cobro !== 'por_kilo' && fila.lineas?.length ? 'Productos' : 'Cobro'"
+            >
               @if (fila.tipo_cobro === 'por_kilo') {
                 {{ fila.kilos | cantidad: 'kg' }} × {{ fila.tarifa_kilo | money }}
+              } @else if (fila.lineas?.length) {
+                <app-productos-flete [lineas]="fila.lineas" />
               } @else {
                 Precio fijo
               }
@@ -216,29 +226,29 @@
 
           <ng-container matColumnDef="valor">
             <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-            <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Valor'">{{ fila.valor_total | money }}</td>
-            <td mat-footer-cell *matFooterCellDef class="num">{{ v.total_ingresos | money }}</td>
+            <td mat-cell *matCellDef="let fila" class="num f-tercio f-fuerte" [attr.data-label]="'Valor'">{{ fila.valor_total | money }}</td>
+            <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Valor'">{{ v.total_ingresos | money }}</td>
           </ng-container>
 
           <ng-container matColumnDef="abonado">
             <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
-            <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Abonado'">
+            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Abonado'">
               {{ fila.es_interno ? '—' : (fila.abonado | money) }}
             </td>
-            <td mat-footer-cell *matFooterCellDef class="num">{{ totalAbonado() | money }}</td>
+            <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Abonado'">{{ totalAbonado() | money }}</td>
           </ng-container>
 
           <ng-container matColumnDef="saldo">
             <th mat-header-cell *matHeaderCellDef class="num">Saldo</th>
-            <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Saldo'">
+            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Saldo'">
               {{ fila.es_interno ? '—' : (fila.saldo | money) }}
             </td>
-            <td mat-footer-cell *matFooterCellDef class="num">{{ v.saldo_cartera | money }}</td>
+            <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Saldo'">{{ v.saldo_cartera | money }}</td>
           </ng-container>
 
           <ng-container matColumnDef="estado">
             <th mat-header-cell *matHeaderCellDef>Estado</th>
-            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Estado'"><app-estado-chip [estado]="fila.estado" /></td>
+            <td mat-cell *matCellDef="let fila" class="f-estado" [attr.data-label]="'Estado'"><app-estado-chip [estado]="fila.estado" /></td>
             <td mat-footer-cell *matFooterCellDef></td>
           </ng-container>
 
@@ -304,6 +314,11 @@
         <div class="empty-state">
           <mat-icon>package_2</mat-icon>
           <p>Sin servicios: agregue los fletes de la ida y del regreso</p>
+          @if (v.estado === 'en_curso') {
+            <button mat-flat-button type="button" *hasPermission="'transporte:crear'" (click)="agregarServicio()">
+              <mat-icon>add</mat-icon> Agregar el primer servicio
+            </button>
+          }
         </div>
       }
     </mat-card>
@@ -318,48 +333,51 @@
         </button>
       }
     </div>
-    <mat-card class="table-card tarjetas tabla-seccion">
+    <!-- Ficha de gasto en el celular: categoría y valor arriba, el concepto debajo (si lo hay) y,
+         si aplica, quién pagó, el odómetro y el adjunto. «f-vacia» oculta en el celular lo que
+         solo diría «—». -->
+    <mat-card class="table-card fichas tabla-seccion">
       <div class="zona-tabla">
         <table mat-table [dataSource]="v.gastos">
           <ng-container matColumnDef="fecha">
             <th mat-header-cell *matHeaderCellDef>Fecha</th>
-            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Fecha'">{{ fila.fecha | date: 'dd/MM/yyyy' }}</td>
+            <td mat-cell *matCellDef="let fila" class="f-tercio" [attr.data-label]="'Fecha'">{{ fila.fecha | date: 'dd/MM/yyyy' }}</td>
           </ng-container>
 
           <ng-container matColumnDef="categoria">
             <th mat-header-cell *matHeaderCellDef>Categoría</th>
-            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Categoría'">
+            <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Categoría'">
               {{ etiquetaCategoria(fila.categoria) }}
             </td>
           </ng-container>
 
           <ng-container matColumnDef="concepto">
             <th mat-header-cell *matHeaderCellDef>Concepto</th>
-            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Concepto'">{{ fila.concepto ?? '—' }}</td>
+            <td mat-cell *matCellDef="let fila" class="f-sub" [class.f-vacia]="!fila.concepto" [attr.data-label]="'Concepto'">{{ fila.concepto ?? '—' }}</td>
           </ng-container>
 
           <ng-container matColumnDef="valor">
             <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-            <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Valor'">{{ fila.valor | money }}</td>
+            <td mat-cell *matCellDef="let fila" class="num f-estado f-fuerte" [attr.data-label]="'Valor'">{{ fila.valor | money }}</td>
           </ng-container>
 
           <ng-container matColumnDef="pago">
             <th mat-header-cell *matHeaderCellDef>Pagó</th>
-            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Pagó'">
+            <td mat-cell *matCellDef="let fila" class="f-doble" [class.f-vacia]="!pagoAjeno(fila)" [attr.data-label]="'Pagó'">
               <app-pago-chip [pagadoPor]="fila.pagado_por" [nombre]="fila.pagado_por_nombre" />
             </td>
           </ng-container>
 
           <ng-container matColumnDef="odometro">
             <th mat-header-cell *matHeaderCellDef class="num">Odómetro</th>
-            <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Odómetro'">
+            <td mat-cell *matCellDef="let fila" class="num f-tercio" [class.f-vacia]="fila.odometro === null" [attr.data-label]="'Odómetro'">
               {{ fila.odometro !== null ? (fila.odometro | cantidad: 'km') : '—' }}
             </td>
           </ng-container>
 
           <ng-container matColumnDef="adjunto">
             <th mat-header-cell *matHeaderCellDef>Adjunto</th>
-            <td mat-cell *matCellDef="let fila" [attr.data-label]="'Adjunto'">
+            <td mat-cell *matCellDef="let fila" class="f-tercio" [class.f-vacia]="!fila.adjunto_url" [attr.data-label]="'Adjunto'">
               @if (fila.adjunto_url) {
                 <a
                   mat-icon-button
@@ -423,8 +441,8 @@
 
           <tr mat-header-row *matHeaderRowDef="columnasGastos()"></tr>
           <tr mat-row *matRowDef="let fila; columns: columnasGastos()"></tr>
-          <tr mat-footer-row *matFooterRowDef="['pieConductorEtq', 'pieConductorValor', 'pieConductorRelleno']"></tr>
-          <tr mat-footer-row *matFooterRowDef="['pieTotalEtq', 'pieTotalValor', 'pieTotalRelleno']"></tr>
+          <tr mat-footer-row class="pie-linea" *matFooterRowDef="['pieConductorEtq', 'pieConductorValor', 'pieConductorRelleno']"></tr>
+          <tr mat-footer-row class="pie-linea" *matFooterRowDef="['pieTotalEtq', 'pieTotalValor', 'pieTotalRelleno']"></tr>
         </table>
       </div>
 
@@ -432,6 +450,11 @@
         <div class="empty-state">
           <mat-icon>receipt_long</mat-icon>
           <p>Sin gastos registrados en este viaje</p>
+          @if (v.estado === 'en_curso') {
+            <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="agregarGasto()">
+              <mat-icon>add</mat-icon> Agregar un gasto
+            </button>
+          }
         </div>
       }
     </mat-card>

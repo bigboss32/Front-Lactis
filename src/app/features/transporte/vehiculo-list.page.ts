@@ -63,6 +63,14 @@ interface ConteoDocumentos {
       .badge.rojo  { color: #e57373; }
       .badge.ambar { color: #ffb74d; }
     }
+
+    // En la ficha del celular los avisos de documentos van uno al lado del otro y, si no caben,
+    // el segundo baja sin quedar sangrado; algo más grandes para leerse de un vistazo.
+    @media (max-width: 700px) {
+      .avisos { display: flex; flex-wrap: wrap; gap: 6px; }
+      .badge { padding: 3px 10px; font-size: 0.8rem; }
+      .badge + .badge { margin-left: 0; }
+    }
   `],
 })
 export class VehiculoListPage implements OnInit {
@@ -98,6 +106,11 @@ export class VehiculoListPage implements OnInit {
   readonly buscar = new FormControl('', { nonNullable: true });
   readonly estado = new FormControl<string | null>(null);
 
+  /** En el celular el filtro de estado va plegado hasta que se toca «Filtros». */
+  readonly filtrosAbiertos = signal(false);
+  /** Mientras se limpian los filtros no se recarga por cada uno: se recarga una sola vez al final. */
+  private limpiando = false;
+
   constructor() {
     this.buscar.valueChanges
       .pipe(debounceTime(300), takeUntilDestroyed())
@@ -116,8 +129,33 @@ export class VehiculoListPage implements OnInit {
   }
 
   recargar(): void {
+    if (this.limpiando) return;
     this.page.set(1);
     this.cargar();
+  }
+
+  /** Cuántos de los filtros plegables (el estado) están puestos: va en el botón «Filtros». */
+  contarFiltros(): number {
+    return [this.estado.value].filter((valor) => valor !== null && valor !== '').length;
+  }
+
+  /** Vuelve a la lista completa: sin búsqueda ni estado. */
+  limpiarFiltros(): void {
+    this.limpiando = true;
+    try {
+      // El buscador se limpia sin avisar: su aviso llega 300 ms tarde y recargaría por segunda vez.
+      this.buscar.setValue('', { emitEvent: false });
+      this.estado.setValue(null);
+    } finally {
+      this.limpiando = false;
+    }
+    this.recargar();
+  }
+
+  /** El vehículo no tiene documentos vencidos ni por vencer (en la ficha del celular no se pinta el «—»). */
+  sinAvisosDeDocumentos(id: string): boolean {
+    const docs = this.documentosDe()(id);
+    return docs.vencidos === 0 && docs.porVencer === 0;
   }
 
   async cargar(): Promise<void> {

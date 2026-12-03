@@ -110,6 +110,32 @@ export const ESTILOS_CIFRAS = `
     .total-card, .franja-item { transition: none; }
     .kpi-enlace:hover .total-card, .kpi-enlace:focus-visible .total-card { transform: none; }
   }
+
+  /* En el celular las cifras van de a dos por fila (ver _transporte-movil.scss): la tarjeta se
+     compacta para que quepan dos sin apretarse, y la cifra no se parte a media mitad. */
+  @media (max-width: 700px) {
+    .total-card { padding: 11px 10px 10px 16px; border-radius: 14px; }
+    .total-card::before, .franja-item::before { width: 3px; }
+    .total-card .icono, .franja-item .icono {
+      top: 8px;
+      right: 8px;
+      width: 28px;
+      height: 28px;
+      font-size: 16px;
+      border-radius: 8px;
+    }
+    .total-card .titulo { padding-right: 32px; font-size: 0.64rem; letter-spacing: 0.04em; line-height: 1.25; }
+    .total-card .valor { margin: 4px 0 2px; font-size: 1.18rem; overflow-wrap: anywhere; }
+    .total-card .sub {
+      font-size: 0.7rem;
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .total-card .enlace-valor { font-size: 0.95rem; }
+  }
 `;
 
 /**
@@ -129,9 +155,12 @@ export const ESTILOS_TABLAS = `
     text-transform: uppercase;
     color: var(--mat-sys-on-surface-variant);
   }
-  .table-card tr.mat-mdc-row:hover td.mat-mdc-cell,
-  .table-card tr.fila-click:hover td.mat-mdc-cell {
-    background: color-mix(in srgb, var(--mat-sys-primary) 7%, transparent);
+  /* Solo donde hay cursor: en pantalla táctil el «hover» se queda pegado tras tocar una fila. */
+  @media (hover: hover) {
+    .table-card tr.mat-mdc-row:hover td.mat-mdc-cell,
+    .table-card tr.fila-click:hover td.mat-mdc-cell {
+      background: color-mix(in srgb, var(--mat-sys-primary) 7%, transparent);
+    }
   }
   .table-card td.mat-mdc-cell { font-variant-numeric: tabular-nums; }
 `;

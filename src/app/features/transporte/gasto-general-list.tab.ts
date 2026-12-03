@@ -26,7 +26,7 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
-import { hayPagoAjeno } from './caja-calculos';
+import { etiquetaPagador, hayPagoAjeno } from './caja-calculos';
 import { PagoChip } from './pago-chip';
 import {
   CATEGORIAS_GASTO_VEHICULO,
@@ -52,6 +52,12 @@ import { VehiculosService } from './vehiculos.service';
   templateUrl: './gasto-general-list.tab.html',
   styles: `
     :host { display: block; padding-top: 8px; }
+
+    @media (max-width: 700px) {
+      :host { padding-top: 2px; }
+      // El valor es la cifra que se busca al recorrer la lista: arriba a la derecha, sin partirse.
+      .table-card.fichas td.cifra-ficha.mat-mdc-cell { white-space: nowrap; font-size: 1rem; font-weight: 700; }
+    }
   `,
 })
 export class GastoGeneralListTab implements OnInit {
@@ -84,6 +90,11 @@ export class GastoGeneralListTab implements OnInit {
   readonly desde = new FormControl<Date | null>(null);
   readonly hasta = new FormControl<Date | null>(null);
 
+  /** En el celular los filtros (menos el buscador) van plegados hasta que se toca «Filtros». */
+  readonly filtrosAbiertos = signal(false);
+  /** Mientras se limpian los filtros no se recarga por cada uno: se recarga una sola vez al final. */
+  private limpiando = false;
+
   constructor() {
     this.buscar.valueChanges
       .pipe(debounceTime(300), takeUntilDestroyed())
@@ -114,8 +125,37 @@ export class GastoGeneralListTab implements OnInit {
   }
 
   recargar(): void {
+    if (this.limpiando) return;
     this.page.set(1);
     this.cargar();
+  }
+
+  /** Cuántos de los filtros plegables (vehículo, categoría, fechas) están puestos: va en el botón «Filtros». */
+  contarFiltros(): number {
+    return [this.vehiculoId.value, this.categoria.value, this.desde.value, this.hasta.value].filter(
+      (valor) => valor !== null && valor !== '',
+    ).length;
+  }
+
+  /** Vuelve a la lista completa: sin búsqueda, vehículo, categoría ni fechas. */
+  limpiarFiltros(): void {
+    this.limpiando = true;
+    try {
+      // El buscador se limpia sin avisar: su aviso llega 300 ms tarde y recargaría por segunda vez.
+      this.buscar.setValue('', { emitEvent: false });
+      this.vehiculoId.setValue(null);
+      this.categoria.setValue(null);
+      this.desde.setValue(null);
+      this.hasta.setValue(null);
+    } finally {
+      this.limpiando = false;
+    }
+    this.recargar();
+  }
+
+  /** Quién puso la plata cuando NO fue la caja de la turbo (vacío si la pagó la caja). */
+  textoPago(gasto: VehiculoGasto): string | null {
+    return etiquetaPagador(gasto.pagado_por, gasto.pagado_por_nombre);
   }
 
   async cargar(): Promise<void> {

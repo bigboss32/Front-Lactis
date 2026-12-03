@@ -27,7 +27,7 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
-import { hayPagoAjeno } from './caja-calculos';
+import { etiquetaPagador, hayPagoAjeno } from './caja-calculos';
 import { MantenimientoFormDialog } from './mantenimiento-form.dialog';
 import { ETIQUETAS_TIPO_MANTENIMIENTO, MantenimientosService } from './mantenimientos.service';
 import { PagoChip } from './pago-chip';
@@ -53,6 +53,14 @@ import { VehiculosService } from './vehiculos.service';
       align-items: flex-start;
       gap: 2px;
       font-variant-numeric: tabular-nums;
+    }
+
+    @media (max-width: 700px) {
+      :host { padding-top: 2px; }
+      // En la ficha el «próximo» cabe en un renglón: la fecha/odómetro y, al lado, su aviso.
+      .proximo { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+      // El valor es la cifra que se busca al recorrer la lista: arriba a la derecha, sin partirse.
+      .table-card.fichas td.cifra-ficha.mat-mdc-cell { white-space: nowrap; font-size: 1rem; font-weight: 700; }
     }
   `,
 })
@@ -85,6 +93,11 @@ export class MantenimientoListTab implements OnInit {
   readonly desde = new FormControl<Date | null>(null);
   readonly hasta = new FormControl<Date | null>(null);
 
+  /** En el celular los filtros (menos el buscador) van plegados hasta que se toca «Filtros». */
+  readonly filtrosAbiertos = signal(false);
+  /** Mientras se limpian los filtros no se recarga por cada uno: se recarga una sola vez al final. */
+  private limpiando = false;
+
   constructor() {
     this.buscar.valueChanges
       .pipe(debounceTime(300), takeUntilDestroyed())
@@ -115,8 +128,37 @@ export class MantenimientoListTab implements OnInit {
   }
 
   recargar(): void {
+    if (this.limpiando) return;
     this.page.set(1);
     this.cargar();
+  }
+
+  /** Cuántos de los filtros plegables (vehículo, tipo, fechas) están puestos: va en el botón «Filtros». */
+  contarFiltros(): number {
+    return [this.vehiculoId.value, this.tipo.value, this.desde.value, this.hasta.value].filter(
+      (valor) => valor !== null && valor !== '',
+    ).length;
+  }
+
+  /** Vuelve a la lista completa: sin búsqueda, vehículo, tipo ni fechas. */
+  limpiarFiltros(): void {
+    this.limpiando = true;
+    try {
+      // El buscador se limpia sin avisar: su aviso llega 300 ms tarde y recargaría por segunda vez.
+      this.buscar.setValue('', { emitEvent: false });
+      this.vehiculoId.setValue(null);
+      this.tipo.setValue(null);
+      this.desde.setValue(null);
+      this.hasta.setValue(null);
+    } finally {
+      this.limpiando = false;
+    }
+    this.recargar();
+  }
+
+  /** Quién puso la plata cuando NO fue la caja de la turbo (vacío si la pagó la caja). */
+  textoPago(mantenimiento: VehiculoMantenimiento): string | null {
+    return etiquetaPagador(mantenimiento.pagado_por, mantenimiento.pagado_por_nombre);
   }
 
   async cargar(): Promise<void> {

@@ -14,23 +14,33 @@ import { MantenimientoListTab } from './mantenimiento-list.tab';
   selector: 'app-mantenimiento-page',
   imports: [MatTabsModule, PageHeader, MantenimientoListTab, DocumentoListTab, GastoGeneralListTab],
   template: `
-    <div class="page">
+    <div class="page pagina-transporte">
       <app-page-header
         titulo="Mantenimiento"
         subtitulo="Mantenimientos, documentos legales y gastos generales de los vehículos"
       />
+      <!-- En el celular las tres pestañas tienen que caber sin flechas: la última pierde «generales»
+           (el botón y el aviso de cada pestaña siguen diciendo «gasto general»). -->
       <mat-tab-group>
-        <mat-tab label="Mantenimientos">
+        <mat-tab>
+          <ng-template mat-tab-label>Mantenimientos</ng-template>
           <app-mantenimiento-list-tab />
         </mat-tab>
-        <mat-tab label="Documentos">
+        <mat-tab>
+          <ng-template mat-tab-label>Documentos</ng-template>
           <app-documento-list-tab />
         </mat-tab>
-        <mat-tab label="Gastos generales">
+        <mat-tab>
+          <ng-template mat-tab-label><span>Gastos <span class="solo-escritorio">generales</span></span></ng-template>
           <app-gasto-general-list-tab />
         </mat-tab>
       </mat-tab-group>
     </div>
+  `,
+  styles: `
+    @media (max-width: 700px) {
+      .solo-escritorio { display: none; }
+    }
   `,
 })
 export class MantenimientoPage {}

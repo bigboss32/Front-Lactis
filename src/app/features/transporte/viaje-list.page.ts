@@ -86,8 +86,51 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
     }
     .franja-enlace { align-self: center; }
 
-    /* La ruta no se parte en dos renglones: «Nápoles → Cali» se lee de un golpe. */
-    td[data-label='Ruta'] { white-space: nowrap; }
+    /* La ruta no se parte en dos renglones: «Nápoles → Cali» se lee de un golpe. En el celular
+       sí puede partirse: la ficha es angosta y un nombre largo no debe salirse de ella. */
+    @media (min-width: 701px) {
+      td[data-label='Ruta'] { white-space: nowrap; }
+    }
+
+    /* Filtros plegables: en escritorio todo a la vista (el contenedor no genera caja) y sin el
+       botón «Filtros»; en el celular lo gobierna _transporte-movil.scss. */
+    .filtros-extra { display: contents; }
+    .btn-filtros { display: none; }
+    .btn-filtros .contador-filtros {
+      display: inline-grid;
+      place-items: center;
+      min-width: 20px;
+      height: 20px;
+      margin-left: 6px;
+      padding: 0 6px;
+      border-radius: 10px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      background: var(--mat-sys-primary);
+      color: var(--mat-sys-on-primary);
+    }
+
+    /* En el celular la franja de la caja va en dos columnas (la cuarta casilla es el enlace). */
+    @media (max-width: 700px) {
+      .franja-caja {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+      .franja-item { padding: 10px 10px 9px 16px; }
+      .franja-item .titulo { padding-right: 30px; font-size: 0.64rem; letter-spacing: 0.04em; }
+      .franja-item .valor { font-size: 1.12rem; overflow-wrap: anywhere; }
+      .franja-enlace {
+        align-self: stretch;
+        justify-content: center;
+        min-height: 56px;
+        border-radius: 14px;
+        border: 1px dashed var(--mat-sys-outline-variant);
+      }
+      .franja-aviso { flex-wrap: wrap; }
+      .chip-puso { margin: 3px 0 0; white-space: normal; }
+    }
 
     /* El botón de eliminar no grita: gris hasta que se le acerca el cursor. */
     .table-card th.col-acciones,
@@ -179,6 +222,11 @@ export class ViajeListPage implements OnInit {
   readonly desde = new FormControl<Date | null>(null);
   readonly hasta = new FormControl<Date | null>(null);
 
+  /** En el celular los filtros (menos el buscador) van plegados hasta que se toca «Filtros». */
+  readonly filtrosAbiertos = signal(false);
+  /** Mientras se limpian los filtros no se recarga por cada uno: se recarga una sola vez al final. */
+  private limpiando = false;
+
   constructor() {
     this.buscar.valueChanges
       .pipe(debounceTime(300), takeUntilDestroyed())
@@ -254,8 +302,32 @@ export class ViajeListPage implements OnInit {
   }
 
   recargar(): void {
+    if (this.limpiando) return;
     this.page.set(1);
     this.cargar();
+  }
+
+  /** Cuántos de los filtros plegables (estado, vehículo, fechas) están puestos: va en el botón «Filtros». */
+  contarFiltros(): number {
+    return [this.estado.value, this.vehiculoId.value, this.desde.value, this.hasta.value].filter(
+      (valor) => valor !== null && valor !== '',
+    ).length;
+  }
+
+  /** Vuelve a la lista completa: sin búsqueda, estado, vehículo ni fechas. */
+  limpiarFiltros(): void {
+    this.limpiando = true;
+    try {
+      // El buscador se limpia sin avisar: su aviso llega 300 ms tarde y recargaría por segunda vez.
+      this.buscar.setValue('', { emitEvent: false });
+      this.estado.setValue(null);
+      this.vehiculoId.setValue(null);
+      this.desde.setValue(null);
+      this.hasta.setValue(null);
+    } finally {
+      this.limpiando = false;
+    }
+    this.recargar();
   }
 
   async cargar(): Promise<void> {

@@ -47,6 +47,8 @@ export interface VehiculoGastoFormData {
     MatSelectModule, MatButtonModule, MatIconModule, MatDatepickerModule,
     MilesInputDirective, SpinnerBoton, PagadorCampos,
   ],
+  // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>{{ data.item ? 'Editar gasto' : 'Nuevo gasto del vehículo' }}</h2>
     <mat-dialog-content>

@@ -1409,6 +1409,21 @@ export interface AbonoFlete {
   observaciones: string | null;
 }
 
+/** En qué se mide un producto del flete: kilos, cajas, bultos, unidades o un valor fijo acordado. */
+export type UnidadLinea = 'kg' | 'caja' | 'bulto' | 'unidad' | 'fijo';
+
+/** Un producto dentro de un flete (p. ej. «200 cajas de tomate a $5.000»). */
+export interface LineaServicio {
+  id: string;
+  orden: number;
+  descripcion: string;
+  unidad: UnidadLinea | string;
+  cantidad: Monto;
+  precio_unitario: Monto;
+  /** cantidad × precio, ya redondeado a centavos por el servidor. */
+  valor: Monto;
+}
+
 /** Un flete dentro de un viaje: carga de terceros o queso propio (interno). */
 export interface ViajeServicio extends TenantFields {
   viaje_id: string;
@@ -1426,6 +1441,8 @@ export interface ViajeServicio extends TenantFields {
   saldo: Monto;
   observaciones: string | null;
   abonos: AbonoFlete[];
+  /** Los productos del flete. Vacía en los fletes de antes (un solo renglón por kilo o precio fijo). */
+  lineas?: LineaServicio[];
 }
 
 /**
@@ -1544,6 +1561,8 @@ export interface CarteraFleteServicio {
   saldo: Monto;
   estado: string;
   abonos: AbonoFlete[];
+  /** Los productos del flete (vacía en los fletes de antes). */
+  lineas?: LineaServicio[];
 }
 
 export interface CarteraFleteDetalle {
@@ -1573,6 +1592,8 @@ export interface ResumenTransporte {
   kilometros: Monto;
   ingresos_terceros: Monto;
   ingresos_internos: Monto;
+  /** Plata de fletes con productos que no se miden en kilos (cajas, bultos…): no entra en lo «por kilo». */
+  ingresos_sin_kilos?: Monto;
   total_ingresos: Monto;
   total_pago_conductores: Monto;
   gastos_por_categoria: Record<string, Monto>;

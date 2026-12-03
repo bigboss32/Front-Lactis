@@ -1,0 +1,341 @@
+// ============================================================================
+//  DIÁLOGOS DEL TRANSPORTE EN EL CELULAR: «hoja inferior» (bottom sheet)
+//
+//  Aplica SOLO a los diálogos cuyo componente lleva la clase de host `dlg-transporte`
+//  (`host: { class: 'dlg-transporte' }` en el @Component) y SOLO en pantallas de hasta 700 px, el
+//  mismo corte que `_transporte-movil.scss`. Escritorio y tablet siguen exactamente igual.
+//
+//  Qué se logra, en el orden en que se nota con el dedo:
+//   1. El recuadro sube desde el pie de la pantalla, a ancho completo, con las esquinas de arriba
+//      redondeadas y una barrita de agarre (decorativa) arriba.
+//   2. Alto máximo 92 dvh: el título y los botones quedan fijos y SOLO el contenido se desplaza.
+//      `dvh` (junto con `interactive-widget=resizes-content` de index.html) descuenta la barra del
+//      navegador y el teclado, así que el campo que se está escribiendo no queda tapado.
+//   3. Título compacto, campos a ancho completo y sin el hueco muerto que Material reserva debajo
+//      de cada campo para las pistas (las pistas pasan a ocupar su propio renglón, sin solaparse).
+//   4. Grupos de botones de opción (`mat-button-toggle`) que reparten el ancho, casillas (checkbox)
+//      con toda la fila como área táctil y el selector de archivo con un botón del tamaño del dedo.
+//   5. Barra de acciones pegada abajo, con relleno para la zona segura del teléfono: Cancelar y el
+//      botón principal lado a lado, de 48 px de alto (o uno solo a ancho completo).
+//
+//  Por qué cada regla lleva `:has(.dlg-transporte)` y no solo `:has(form)` (la regla global de
+//  styles.scss): los diálogos con «adjuntar soporte» quitan el <form> al guardar y, sin la clase,
+//  la hoja se encogería a mitad del flujo. Y los anchos de `open({ width, maxWidth })` son estilos
+//  en línea: solo `!important` los vence.
+//
+//  Opt-in de 2 columnas: en ≤ 480 px todos los campos van a ancho completo (una cifra o un nombre
+//  nunca se aprieta); un campo que lleve la clase `mitad` ocupa media fila (úsese solo en parejas de
+//  campos cortos y sin pista: año + capacidad, fecha + tipo…).
+// ============================================================================
+
+$celular: 700px;
+$estrecho: 480px;
+
+// Todo cuelga del panel del diálogo. Se repite en cada regla porque los estilos de Material y los
+// del componente (encapsulados) son de especificidad parecida: así los vencemos sin !important.
+$hoja: '.cdk-overlay-pane.mat-mdc-dialog-panel:has(.dlg-transporte)';
+
+@keyframes dlg-transporte-sube {
+  from { transform: translateY(100%); }
+  to   { transform: none; }
+}
+
+@media (max-width: $celular) {
+  // ------------------------------------------------------------------ la hoja
+  // La hoja se alinea al pie de la pantalla (CDK deja `align-items: center` en línea).
+  .cdk-global-overlay-wrapper:has(.dlg-transporte) {
+    align-items: flex-end !important;
+    justify-content: center !important;
+    // La hoja entra desplazada hacia abajo: sin esto el CDK (overflow: auto) la haría «desplazable»
+    // y el foco automático del primer campo movería el contenedor en plena animación. `clip` (a
+    // diferencia de `hidden`) no se puede desplazar ni por código.
+    overflow: hidden;
+    overflow: clip;
+  }
+
+  #{$hoja} {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    max-height: 92dvh;
+    // Tokens de Material que acotan el contenedor (560 px, o 100vw - 32px en celular) y su forma.
+    --mat-dialog-container-max-width: 100vw;
+    --mat-dialog-container-small-max-width: 100vw;
+    --mat-dialog-container-min-width: 0;
+    --mat-dialog-container-shape: 24px 24px 0 0;
+    // Un tono por encima de la página para que la hoja se distinga también en tema oscuro.
+    --mat-dialog-container-color: var(--mat-sys-surface-container-low);
+
+    // Duración del fundido de entrada de Material (el de escritorio dura 150 ms).
+    --mat-dialog-transition-duration: 260ms;
+
+    .mat-mdc-dialog-container,
+    .mat-mdc-dialog-inner-container {
+      max-width: 100vw;
+      min-width: 0;
+      width: 100%;
+    }
+
+    // Entrada: sube desde el pie en lugar del «zoom» de escritorio (Material parte de scale(0.8) y
+    // lo lleva a `none` con una TRANSICIÓN al ponerse la clase `mdc-dialog--open`). Se apaga esa
+    // transición y se usa una animación: la superficie ya existe (con el scale) antes de que el
+    // componente, y con él la clase `dlg-transporte`, entre al DOM, así que una transición propia
+    // partiría de ese scale; y las transiciones ganan a las animaciones mientras corren.
+    // Al cerrar solo se desvanece, como en Material (la salida dura 75 ms: no da para deslizar).
+    .mat-mdc-dialog-surface {
+      transition: none;
+      animation: dlg-transporte-sube 260ms cubic-bezier(0.2, 0, 0, 1);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .mat-mdc-dialog-surface { animation: none; }
+    }
+
+    .mat-mdc-dialog-surface {
+      border-radius: 24px 24px 0 0;
+      // Material recorta con overflow-y: auto; aquí el único que se desplaza es el contenido.
+      overflow: hidden;
+      box-shadow: var(--mat-sys-level4, 0 -6px 24px rgba(0, 0, 0, 0.28));
+
+      // Barrita de agarre: la superficie es una columna flex y `order: -1` la sube al primer sitio.
+      // (Es ::after y no ::before porque el ::before de MDC ya es un marco absoluto, para el modo
+      // de alto contraste.)
+      &::after {
+        content: '';
+        order: -1;
+        flex: none;
+        align-self: center;
+        width: 40px;
+        height: 4px;
+        margin-top: 10px;
+        border-radius: 2px;
+        background: color-mix(in srgb, var(--mat-sys-on-surface-variant) 40%, transparent);
+      }
+    }
+
+    // ---------------------------------------------------------------- título
+    .mat-mdc-dialog-title {
+      flex: none;
+      margin: 0;
+      padding: 0 20px 8px;
+      font-size: 1.2rem;
+      font-weight: 500;
+      line-height: 1.3;
+      overflow-wrap: anywhere;
+
+      // Material pinta aquí un hueco de 40 px por encima del texto: con la barrita basta con poco.
+      &::before { height: 16px; }
+    }
+
+    // -------------------------------------------------------------- contenido
+    .mat-mdc-dialog-content {
+      flex: 1 1 auto;
+      min-height: 0;
+      max-height: none;
+      padding: 4px 20px 20px;
+      // Sin overflow-x: hidden a propósito: los diálogos con tablas (que también llevan la clase)
+      // se desplazan en horizontal DENTRO del contenido; los formularios no desbordan.
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
+      // Que el campo enfocado no quede pegado al borde (ni debajo de los botones) al hacer scroll.
+      scroll-padding: 16px 0;
+
+      // Pasos que son solo texto («Gasto guardado. Si lo desea, adjunte…»).
+      > p {
+        margin: 4px 0 16px;
+        font-size: 1rem;
+        line-height: 1.5;
+        color: var(--mat-sys-on-surface);
+      }
+    }
+
+    // ----------------------------------------------------------------- campos
+    .form-grid {
+      row-gap: 18px;
+      padding-top: 8px;
+
+      // Nada se sale de su celda (un grid item no encoge por debajo de su contenido sin esto).
+      > * { min-width: 0; }
+    }
+
+    // Pistas: Material reserva debajo de CADA campo una línea (16 px) y deja la pista en posición
+    // absoluta, así que los campos sin pista dejaban un hueco muerto y una pista de dos renglones
+    // se metía debajo del campo siguiente. Aquí la pista ocupa su propio sitio y se parte en los
+    // renglones que haga falta; el campo sin pista no reserva nada.
+    .mat-mdc-form-field-subscript-wrapper {
+      &::before { display: none; }
+      &:not(:has(.mat-mdc-form-field-hint-wrapper, .mat-mdc-form-field-error-wrapper)) {
+        display: none;
+      }
+    }
+    .mat-mdc-form-field-hint-wrapper,
+    .mat-mdc-form-field-error-wrapper {
+      position: static;
+      padding: 4px 4px 0;
+      font-size: 0.78rem;
+      line-height: 1.35;
+    }
+
+    // ------------------------------------------- grupos de botones de opción
+    // Cada opción reparte el ancho de la fila y mide lo que un dedo. (Solo dentro del formulario:
+    // los botones de opción, casillas y radios de una tabla o de una barra de filtros no se tocan.)
+    .form-grid .mat-button-toggle-group {
+      display: flex;
+      width: 100%;
+      --mat-button-toggle-height: 48px;
+    }
+    .form-grid .mat-button-toggle {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    .form-grid .mat-button-toggle-button { height: 48px; }
+    .form-grid .mat-button-toggle-label-content {
+      padding: 0 8px;
+      line-height: 48px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    // -------------------------------------------------------------- casillas
+    // Toda la fila (no solo el cuadradito) es el área táctil: 48 px de alto.
+    .form-grid .mat-mdc-checkbox {
+      display: block;
+      width: 100%;
+
+      // -11px: el cuadrito de Material trae 11 px de aire a su izquierda; así queda alineado con el
+      // borde de los campos y la fila táctil sigue siendo de ancho completo.
+      .mdc-form-field {
+        display: flex;
+        align-items: center;
+        width: calc(100% + 11px);
+        min-height: 48px;
+        margin-left: -11px;
+      }
+      label {
+        flex: 1 1 auto;
+        padding: 12px 0;
+        line-height: 1.35;
+        cursor: pointer;
+      }
+    }
+
+    // ---------------------------------------------------- botones de radio
+    // Igual que las casillas: la fila entera es táctil (el componente decide si la pinta como ficha).
+    .form-grid .mat-mdc-radio-button {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+
+      .mdc-form-field {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        min-height: 48px;
+      }
+      label {
+        flex: 1 1 auto;
+        padding: 8px 0;
+        line-height: 1.3;
+        cursor: pointer;
+      }
+    }
+
+    // ------------------------------------------------------ adjuntar soporte
+    // El selector de archivo del navegador es una línea diminuta: su botón pasa a ser táctil.
+    .mat-mdc-dialog-content > input[type='file'] {
+      width: 100%;
+      font: inherit;
+      // Letra pequeña: el texto «Sin archivo seleccionado» no se puede partir en renglones y tiene
+      // que caber al lado del botón en 360 px.
+      font-size: 0.8rem;
+      color: var(--mat-sys-on-surface-variant);
+
+      &::file-selector-button {
+        min-height: 48px;
+        margin-right: 8px;
+        padding: 0 14px;
+        border: 1px solid var(--mat-sys-outline);
+        border-radius: 24px;
+        background: transparent;
+        color: var(--mat-sys-primary);
+        font: inherit;
+        font-size: 0.9rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+    }
+
+    // --------------------------------------------------- barra de acciones
+    // Pegada al pie, con la zona segura del teléfono. Dos botones de ancho parecido (el principal,
+    // a la derecha, un poco más ancho) o uno solo a todo el ancho.
+    .mat-mdc-dialog-actions {
+      flex: none;
+      box-sizing: border-box;
+      display: flex;
+      flex-wrap: nowrap;
+      justify-content: stretch;
+      align-items: stretch;
+      gap: 12px;
+      min-height: 0;
+      padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+      background: var(--mat-dialog-container-color, var(--mat-sys-surface));
+      border-top: 1px solid var(--mat-sys-outline-variant);
+
+      .mat-mdc-button-base {
+        flex: 1 1 0;
+        min-width: 0;
+        height: 48px;
+        margin: 0;
+        padding: 0 12px;
+        border-radius: 24px;
+        --mat-button-filled-container-shape: 24px;
+        --mat-button-text-container-shape: 24px;
+        --mdc-filled-button-container-shape: 24px;
+        --mdc-text-button-container-shape: 24px;
+        font-size: 0.95rem;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+      // El principal ocupa más: su texto es más largo («Registrar abono», «Registrando abono…» con el
+      // círculo de espera, «Subir adjunto») y así no se parte en dos renglones.
+      .mat-mdc-unelevated-button,
+      .mat-mdc-raised-button { flex-grow: 1.8; }
+      // El secundario se ve como botón (con borde), no como texto suelto.
+      .mat-mdc-button:not(.mat-mdc-unelevated-button) {
+        border: 1px solid var(--mat-sys-outline-variant);
+      }
+      .mdc-button__label {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        text-align: center;
+        line-height: 1.15;
+      }
+    }
+  }
+}
+
+// En pantallas angostas una sola columna: ningún monto ni nombre se aprieta. Solo los campos que
+// llevan `mitad` (parejas de campos cortos y sin pista) se ponen de a dos, y solo desde 360 px de
+// ancho: por debajo, una fecha de 10 caracteres con su calendario ya no cabe en media fila.
+@media (max-width: $estrecho) {
+  #{$hoja} .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+
+    > * { grid-column: 1 / -1; }
+  }
+}
+@media (min-width: 360px) and (max-width: $estrecho) {
+  #{$hoja} .form-grid > .mitad { grid-column: auto; }
+}
+
+// Celular de lado (poca altura): la barrita y el aire de arriba sobran, el contenido necesita sitio.
+@media (max-width: $celular) and (max-height: 500px) {
+  #{$hoja} {
+    .mat-mdc-dialog-surface::after { display: none; }
+    .mat-mdc-dialog-title::before { height: 8px; }
+    .mat-mdc-dialog-actions { padding-top: 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  }
+}

@@ -602,7 +602,24 @@ describe('caja-calculos', () => {
         ingresoPorKilo: null,
         costoPorKilo: null,
         utilidadPorViaje: null,
+        porKiloNoAplica: false,
       });
+    });
+
+    it('con fletes en cajas u otras unidades lo por kilo no se calcula (saldría inflado), lo demás sí', () => {
+      const i = indicadoresDeTransporte(resumen({ ingresos_sin_kilos: '1000000' }));
+      expect(i.porKiloNoAplica).toBeTrue();
+      expect(i.ingresoPorKilo).toBeNull();
+      expect(i.costoPorKilo).toBeNull();
+      // Lo que no depende del peso se calcula igual.
+      expect(i.ingresoPorKm).toBe(1500);
+      expect(i.margenPct).not.toBeNull();
+    });
+
+    it('con ingresos_sin_kilos en cero, o sin el campo, lo por kilo se calcula como siempre', () => {
+      expect(indicadoresDeTransporte(resumen({ ingresos_sin_kilos: '0' })).ingresoPorKilo).toBe(300);
+      expect(indicadoresDeTransporte(resumen({ ingresos_sin_kilos: '0.00' })).porKiloNoAplica).toBeFalse();
+      expect(indicadoresDeTransporte(resumen()).porKiloNoAplica).toBeFalse();
     });
 
     it('si falta solo el odómetro, lo por kilómetro es null pero lo demás se calcula', () => {

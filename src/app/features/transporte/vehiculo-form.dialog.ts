@@ -20,6 +20,8 @@ import { VehiculosService } from './vehiculos.service';
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
     MatButtonModule, MilesInputDirective, SpinnerBoton,
   ],
+  // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
+  host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>{{ data?.item ? 'Editar vehículo' : 'Nuevo vehículo' }}</h2>
     <mat-dialog-content>
@@ -34,19 +36,19 @@ import { VehiculosService } from './vehiculos.service';
           <input matInput formControlName="nombre" maxlength="100" />
           <mat-hint>Alias con que lo conocen ("la turbo")</mat-hint>
         </mat-form-field>
-        <mat-form-field>
+        <mat-form-field class="mitad">
           <mat-label>Marca</mat-label>
           <input matInput formControlName="marca" maxlength="60" />
         </mat-form-field>
-        <mat-form-field>
+        <mat-form-field class="mitad">
           <mat-label>Línea</mat-label>
           <input matInput formControlName="linea" maxlength="60" />
         </mat-form-field>
-        <mat-form-field>
+        <mat-form-field class="mitad">
           <mat-label>Año</mat-label>
           <input matInput type="number" min="1950" max="2100" step="1" formControlName="anio" />
         </mat-form-field>
-        <mat-form-field>
+        <mat-form-field class="mitad">
           <mat-label>Capacidad</mat-label>
           <input matInput type="number" min="0" step="10" formControlName="capacidad_kg" />
           <span matTextSuffix>kg</span>

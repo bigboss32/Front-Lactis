@@ -509,6 +509,11 @@ export interface IndicadoresTransporte {
   ingresoPorKilo: number | null;
   costoPorKilo: number | null;
   utilidadPorViaje: number | null;
+  /**
+   * El período tiene fletes cobrados en cajas, bultos, unidades o valor fijo: su plata cuenta pero su
+   * peso no se sabe, así que lo «por kilo» no se puede calcular (saldría inflado) y se deja en null.
+   */
+  porKiloNoAplica: boolean;
 }
 
 /** Todo lo que gastó el vehículo en el período: gastos + conductores + mantenimientos + documentos. */
@@ -531,13 +536,17 @@ export function indicadoresDeTransporte(r: ResumenTransporte): IndicadoresTransp
   const kilometros = aNumero(r.kilometros);
   const kilos = aNumero(r.kilos_transportados);
   const margen = dividir(aNumero(r.utilidad_neta), ingresos);
+  // Fletes en cajas u otras unidades: los kilos del resumen no incluyen su carga, y los gastos del
+  // vehículo no se pueden repartir por flete; dividir daría cifras infladas.
+  const porKiloNoAplica = aNumero(r.ingresos_sin_kilos ?? 0) > 0;
   return {
     margenPct: margen === null ? null : margen * 100,
     ingresoPorKm: dividir(ingresos, kilometros),
     costoPorKm: dividir(egresos, kilometros),
-    ingresoPorKilo: dividir(ingresos, kilos),
-    costoPorKilo: dividir(egresos, kilos),
+    ingresoPorKilo: porKiloNoAplica ? null : dividir(ingresos, kilos),
+    costoPorKilo: porKiloNoAplica ? null : dividir(egresos, kilos),
     utilidadPorViaje: dividir(aNumero(r.utilidad_neta), r.viajes_realizados),
+    porKiloNoAplica,
   };
 }
 
