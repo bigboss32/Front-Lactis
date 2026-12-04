@@ -190,7 +190,7 @@ describe('VehiculoListPage', () => {
     const mensaje: string = config.data.mensaje;
     expect(mensaje).toContain('ABC123');
     for (const condicion of [
-      'viajes', 'movimientos de caja', 'préstamos', 'pagos', 'aportes', 'retiros', 'ajustes',
+      'viajes', 'movimientos de caja', 'préstamos', 'pagos', 'aportes', 'retiros', 'cuadres con el banco',
       'gastos', 'mantenimientos', 'documentos con valor',
     ]) {
       expect(mensaje).toContain(condicion);

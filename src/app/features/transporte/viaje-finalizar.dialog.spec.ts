@@ -18,7 +18,7 @@ describe('ViajeFinalizarDialog', () => {
   let dialogo: ViajeFinalizarDialog;
   let finalizar: jasmine.Spy;
 
-  const abrir = async (): Promise<void> => {
+  const abrir = async (extra: Partial<ViajeDetalle> = {}): Promise<void> => {
     finalizar = jasmine.createSpy('finalizar').and.returnValue(of({ id: 'v-1' }));
     await TestBed.configureTestingModule({
       imports: [ViajeFinalizarDialog, NoopAnimationsModule],
@@ -28,7 +28,15 @@ describe('ViajeFinalizarDialog', () => {
         {
           provide: MAT_DIALOG_DATA,
           useValue: {
-            viaje: { id: 'v-1', numero: 3, fecha_regreso: null, odometro_salida: '125300.00', odometro_regreso: null },
+            viaje: {
+              id: 'v-1',
+              numero: 3,
+              fecha_regreso: null,
+              odometro_salida: '125300.00',
+              odometro_regreso: null,
+              pago_conductor: '0.00',
+              ...extra,
+            },
           },
         },
         {
@@ -82,17 +90,46 @@ describe('ViajeFinalizarDialog', () => {
     expect(pista).toBe('Salió con 125.300 km');
   });
 
-  it('lo que pasa al finalizar va plegado (cerrado), pero el texto sigue en el diálogo', async () => {
+  it('lo que pasa al finalizar se lee a la vista, sin plegar, debajo de los campos', async () => {
     await abrir();
-    const plegado = raiz().querySelector('details.explicacion') as HTMLDetailsElement | null;
-    expect(plegado).not.toBeNull();
-    expect(plegado!.open).toBeFalse();
-    expect((plegado!.querySelector('summary')?.textContent ?? '').trim()).toBe('¿Qué pasa al finalizar?');
-    const texto = (plegado!.textContent ?? '').replace(/\s+/g, ' ');
-    expect(texto).toContain('Los fletes y los gastos del viaje quedan bloqueados');
-    expect(texto).toContain('se puede reabrir');
-    expect(texto).toContain('Los abonos de cartera se pueden seguir registrando');
-    // Ya no hay párrafo suelto encima de los campos.
-    expect(raiz().querySelector('mat-dialog-content > p')).toBeNull();
+    expect(raiz().querySelector('details')).toBeNull();
+    const avisos = Array.from(raiz().querySelectorAll('p.aviso-finalizar')).map((p) =>
+      (p.textContent ?? '').replace(/\s+/g, ' ').trim(),
+    );
+    expect(avisos[0]).toBe(
+      'Después de finalizar, los fletes y los gastos quedan bloqueados; para corregirlos hay que ' +
+        'reabrir el viaje. Los abonos se pueden seguir anotando.',
+    );
+    // Va después del formulario, no encima de los campos.
+    const form = raiz().querySelector('form#form-finalizar')!;
+    const primero = raiz().querySelector('p.aviso-finalizar')!;
+    expect(form.compareDocumentPosition(primero) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('sin pago al conductor (0) avisa que no está anotado, pero deja finalizar', async () => {
+    await abrir({ pago_conductor: '0.00' });
+    expect(dialogo.sinPagoConductor).toBeTrue();
+    const texto = (raiz().textContent ?? '').replace(/\s+/g, ' ');
+    expect(texto).toContain('Este viaje no tiene pago al conductor anotado.');
+    const avisos = raiz().querySelectorAll('p.aviso-finalizar');
+    expect(avisos.length).toBe(2);
+    // Dice el siguiente paso: «Editar» y «Finalizar viaje» piden el mismo permiso (transporte:editar).
+    expect((avisos[1].textContent ?? '').replace(/\s+/g, ' ').trim()).toBe(
+      'Este viaje no tiene pago al conductor anotado. Si se le pagó, cancele y anótelo con «Editar».',
+    );
+
+    // Es solo un aviso: el botón sigue habilitado y finalizar llama al servidor.
+    const boton = raiz().querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(boton.disabled).toBeFalse();
+    await dialogo.finalizar();
+    expect(finalizar).toHaveBeenCalled();
+  });
+
+  it('con pago al conductor mayor que 0 no sale el aviso del pago', async () => {
+    await abrir({ pago_conductor: '150000.00' });
+    expect(dialogo.sinPagoConductor).toBeFalse();
+    const texto = (raiz().textContent ?? '').replace(/\s+/g, ' ');
+    expect(texto).not.toContain('no tiene pago al conductor');
+    expect(raiz().querySelectorAll('p.aviso-finalizar').length).toBe(1);
   });
 });

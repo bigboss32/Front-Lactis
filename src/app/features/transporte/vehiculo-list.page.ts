@@ -302,7 +302,7 @@ export class VehiculoListPage implements OnInit {
           // borra, porque esa plata seguiría contando en la caja sin vehículo que la explique.
           mensaje:
             `¿Eliminar el vehículo "${item.placa}"? Solo es posible si no tiene viajes, ` +
-            'movimientos de caja (préstamos, pagos, aportes, retiros o ajustes) ni gastos, ' +
+            'movimientos de caja (préstamos, pagos, aportes, retiros o cuadres con el banco) ni gastos, ' +
             'mantenimientos o documentos con valor; si los tiene, primero hay que eliminarlos. ' +
             'El registro quedará inactivo.',
         },

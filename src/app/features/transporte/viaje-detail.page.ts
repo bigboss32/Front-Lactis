@@ -69,7 +69,7 @@ interface RenglonPlata {
   /** Vacío en el renglón con que arranca la cuenta; «+» o «−» en los demás. */
   signo: '' | '+' | '−';
   valor: Monto;
-  /** Lo que puso el chofer: debajo va «Reintegrar al chofer». */
+  /** Lo que puso el chofer: debajo va «Reintegrar al conductor». */
   chofer?: boolean;
 }
 
@@ -347,9 +347,9 @@ function hayTexto(valor: string | null | undefined): boolean {
     /* Mismo fondo que la tabla: la línea «Sin gastos registrados» no queda en otra caja. El pie es
        un poco más bajo que una fila de gasto: son tres renglones de cuenta, no tres gastos más. */
     .gastos { background: var(--mat-sys-surface); --mat-table-footer-container-height: 44px; }
-    /* «Pagó» no es un estado: texto pequeño atenuado, sin fondo de color (los chips de color quedan
+    /* «Quién puso la plata» no es un estado: texto pequeño atenuado, sin fondo de color (los chips de color quedan
        para los estados), igual que en las listas de gastos del vehículo. */
-    .pago { font-size: 0.82rem; color: var(--mat-sys-on-surface-variant); }
+    .pago, .pago-caja { font-size: 0.82rem; color: var(--mat-sys-on-surface-variant); }
     /* En el pie, lo que se suma va en letra normal y el total en negrita, con su raya encima:
        así se lee como una cuenta (parte + parte = total) y no como tres totales. */
     :host .gastos tr.pie-linea td.mat-mdc-footer-cell { font-weight: 400; }
@@ -473,8 +473,8 @@ export class ViajeDetailPage implements OnInit {
 
   // -------------------------------------------------------------------- gastos
   /**
-   * Las columnas opcionales (Concepto, Pagó, Odómetro, Adjunto) solo salen si algún gasto del
-   * viaje tiene algo que decir en ellas: una columna entera de «—» es ruido. «Pagó» sale cuando
+   * Las columnas opcionales (Concepto, Quién puso la plata, Odómetro, Adjunto) solo salen si algún gasto del
+   * viaje tiene algo que decir en ellas: una columna entera de «—» es ruido. «Quién puso la plata» sale cuando
    * algún gasto no lo pagó la caja de la turbo. Fecha, categoría, valor y acciones van siempre.
    * «Valor» va al final, junto a las cifras del pie; la etiqueta del pie ocupa todo lo de antes.
    */
@@ -514,10 +514,10 @@ export class ViajeDetailPage implements OnInit {
     const partes: Omit<RenglonPlata, 'signo'>[] = [
       { rotulo: 'Pago al conductor', valor: v.pago_conductor },
       { rotulo: 'Gastos pagados con la caja', valor: v.gastos_pagados_caja ?? 0 },
-      { rotulo: 'Puestos por el chofer, de su bolsillo', valor: v.puesto_por_conductor ?? 0, chofer: true },
+      { rotulo: 'Puestos por el conductor, de su bolsillo', valor: v.puesto_por_conductor ?? 0, chofer: true },
       { rotulo: 'Puestos por la quesera', valor: v.puesto_por_quesera ?? 0 },
       // Un servidor de antes de lo fiado no manda puesto_por_proveedor: vale 0 (el cuadre también lo toma así).
-      { rotulo: 'Quedó debiendo (fiado)', valor: v.puesto_por_proveedor ?? 0 },
+      { rotulo: 'Quedó fiado', valor: v.puesto_por_proveedor ?? 0 },
     ];
     return partes
       .filter((p) => cts(p.valor) !== 0)
@@ -525,7 +525,7 @@ export class ViajeDetailPage implements OnInit {
   });
 
   /**
-   * «¿Cuánto efectivo le dejó el viaje a la caja?» sin los renglones en $ 0. Cada uno conserva su
+   * «¿Cuánta plata le dejó el viaje a la caja?» sin los renglones en $ 0. Cada uno conserva su
    * signo: si no hubo cobros quedan dos restas, y la cuenta da lo mismo.
    */
   readonly cuentaCaja = computed<RenglonPlata[]>(() => {
@@ -681,7 +681,7 @@ export class ViajeDetailPage implements OnInit {
   }
 
   nombreCliente(f: ViajeServicio): string {
-    return f.es_interno ? 'Queso propio' : (f.cliente_nombre ?? f.descripcion);
+    return f.es_interno ? 'Queso de la quesera' : (f.cliente_nombre ?? f.descripcion);
   }
 
   nombreSentido(s: Sentido): string {
@@ -743,13 +743,13 @@ export class ViajeDetailPage implements OnInit {
 
   /**
    * Quién puso la plata cuando NO fue la caja de la turbo («Chofer: Yojan», «Fiado: Bomba…»).
-   * Null si la pagó la caja: la casilla «Pagó» no dice nada (y en el celular se oculta).
+   * Null si la pagó la caja: la casilla dice «Caja de la turbo» en el PC y en el celular se oculta.
    */
   textoPago(gasto: Pick<VehiculoGasto, 'pagado_por' | 'pagado_por_nombre'>): string | null {
     return etiquetaPagador(gasto.pagado_por, gasto.pagado_por_nombre);
   }
 
-  /** Lo que dice «Pagó» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
+  /** Lo que dice «Quién puso la plata» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
   explicacionPago(gasto: Pick<VehiculoGasto, 'pagado_por' | 'pagado_por_nombre'>): string | null {
     return explicacionPagador(gasto.pagado_por, gasto.pagado_por_nombre);
   }
@@ -921,11 +921,13 @@ export class ViajeDetailPage implements OnInit {
     // La misma guardia del servidor: un flete con abonos no se anula.
     if (cts(servicioFlete.abonado) > 0) return;
     const sentido = this.nombreSentido(sentidoDe(servicioFlete));
+    // El queso de la quesera nunca estuvo en la cartera: decir que «deja de contar» ahí sería falso.
+    const dondeDejaDeContar = servicioFlete.es_interno ? 'en el total de los fletes' : 'en el total de los fletes y en la cartera';
     this.dialog
       .open(ConfirmDialog, {
         data: {
           titulo: 'Anular flete',
-          mensaje: `¿Anular el flete de ${this.nombreCliente(servicioFlete)} (${sentido}, ${pesosExactos(servicioFlete.valor_total)})? Queda tachado en la lista y deja de contar en los ingresos y en la cartera.`,
+          mensaje: `¿Anular el flete de ${this.nombreCliente(servicioFlete)} (${sentido}, ${pesosExactos(servicioFlete.valor_total)})? Queda tachado en la lista y deja de contar ${dondeDejaDeContar}.`,
           accion: 'Anular',
         },
       })

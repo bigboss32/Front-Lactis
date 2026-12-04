@@ -17,7 +17,7 @@ import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { CarteraClienteDetalleDialog } from './cartera-cliente-detalle.dialog';
 import { ViajesService } from './viajes.service';
 
-/** Saldos de fletes pendientes de cobro por cliente (clon de la cartera de ventas). */
+/** Lo que cada cliente debe de fletes: la cartera de fletes por cobrar (clon de la cartera de ventas). */
 @Component({
   selector: 'app-cartera-fletes',
   imports: [
@@ -26,8 +26,13 @@ import { ViajesService } from './viajes.service';
   ],
   template: `
     <div class="page pagina-transporte">
-      <!-- Sin subtítulo: el título ya dice qué es, y que la lista va de mayor a menor saldo se ve. -->
-      <app-page-header titulo="Cartera de fletes" />
+      <!-- El subtítulo dice el siguiente paso (abrir un cliente): en el celular la flechita de la ficha
+           sola no lo dice, y el tooltip de la fila no se ve. Solo cuando hay clientes que abrir: sobre
+           «Ningún cliente debe fletes» (o un error) no habría a cuál. -->
+      <app-page-header
+        titulo="Cartera de fletes"
+        [subtitulo]="filas().length > 0 ? 'Abra un cliente para ver sus fletes por cobrar' : undefined"
+      />
 
       <!-- Las tres cifras de la cartera de un vistazo; el detalle por cliente va abajo. Solo la
            etiqueta y la cifra: la línea que llevaban debajo repetía la etiqueta con otras palabras.
@@ -39,11 +44,11 @@ import { ViajesService } from './viajes.service';
             <p class="valor">{{ totalSaldo() | money: true }}</p>
           </mat-card>
           <mat-card class="total-card">
-            <p class="titulo">Clientes con saldo</p>
+            <p class="titulo">Clientes que deben</p>
             <p class="valor">{{ filas().length }}</p>
           </mat-card>
           <mat-card class="total-card">
-            <p class="titulo">Fletes pendientes</p>
+            <p class="titulo">Fletes por cobrar</p>
             <p class="valor">{{ fletesPendientes() }}</p>
           </mat-card>
         </div>
@@ -54,7 +59,8 @@ import { ViajesService } from './viajes.service';
            Total.
            Las clases f-* y cartera-* acomodan cada cliente como ficha en el celular (ver los estilos
            de abajo y _transporte-movil.scss): el nombre arriba, el saldo grande debajo y luego una
-           cifra por renglón. La ficha entera abre el detalle, y la flechita del borde lo dice. En
+           cifra por renglón. La ficha entera abre el detalle (también con Enter desde el teclado), y la
+           flechita del borde lo dice. En
            escritorio no hacen nada. -->
       <mat-card class="table-card fichas alto-limitado">
         @if (cargando()) {
@@ -69,7 +75,7 @@ import { ViajesService } from './viajes.service';
                un antecesor con scroll al que pegarse. -->
           <div class="zona-tabla">
             <table mat-table [dataSource]="filas()">
-              <!-- Casi todos los clientes con saldo son del directorio (el ocasional paga de contado),
+              <!-- Casi todos los clientes que deben son del directorio (el ocasional paga de contado),
                    así que se marca la excepción —el ocasional, agrupado por el nombre escrito— en vez
                    de poner un icono en cada renglón. Es la misma palabra del formulario del flete. -->
               <ng-container matColumnDef="cliente">
@@ -84,28 +90,28 @@ import { ViajesService } from './viajes.service';
               </ng-container>
 
               <ng-container matColumnDef="servicios_pendientes">
-                <th mat-header-cell *matHeaderCellDef class="num">Fletes pendientes</th>
-                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Fletes pendientes'">{{ fila.servicios_pendientes }}</td>
+                <th mat-header-cell *matHeaderCellDef class="num">Fletes por cobrar</th>
+                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Fletes por cobrar'">{{ fila.servicios_pendientes }}</td>
                 <td mat-footer-cell *matFooterCellDef></td>
               </ng-container>
 
               <ng-container matColumnDef="total_facturado">
-                <th mat-header-cell *matHeaderCellDef class="num">Facturado</th>
-                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Facturado'">{{ fila.total_facturado | money: true }}</td>
+                <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
+                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Valor'">{{ fila.total_facturado | money: true }}</td>
                 <td mat-footer-cell *matFooterCellDef></td>
               </ng-container>
 
               <ng-container matColumnDef="total_abonado">
-                <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
-                <!-- En la ficha del celular «Abonado $ 0» no dice nada (el saldo ya es todo lo
-                     facturado) y no se pinta; en la tabla la columna de plata se queda. -->
-                <td mat-cell *matCellDef="let fila" class="num f-linea" [class.f-vacia]="esCero(fila.total_abonado)" [attr.data-label]="'Abonado'">{{ fila.total_abonado | money: true }}</td>
+                <th mat-header-cell *matHeaderCellDef class="num">Cobrado</th>
+                <!-- En la ficha del celular «Cobrado $ 0» no dice nada (lo por cobrar ya es todo el
+                     valor) y no se pinta; en la tabla la columna de plata se queda. -->
+                <td mat-cell *matCellDef="let fila" class="num f-linea" [class.f-vacia]="esCero(fila.total_abonado)" [attr.data-label]="'Cobrado'">{{ fila.total_abonado | money: true }}</td>
                 <td mat-footer-cell *matFooterCellDef></td>
               </ng-container>
 
               <ng-container matColumnDef="saldo">
-                <th mat-header-cell *matHeaderCellDef class="num">Saldo</th>
-                <td mat-cell *matCellDef="let fila" class="num f-grande" [attr.data-label]="'Saldo'">{{ fila.saldo | money: true }}</td>
+                <th mat-header-cell *matHeaderCellDef class="num">Por cobrar</th>
+                <td mat-cell *matCellDef="let fila" class="num f-grande" [attr.data-label]="'Por cobrar'">{{ fila.saldo | money: true }}</td>
                 <td mat-footer-cell *matFooterCellDef class="num">{{ totalSaldo() | money: true }}</td>
               </ng-container>
 
@@ -114,8 +120,11 @@ import { ViajesService } from './viajes.service';
                 mat-row
                 *matRowDef="let fila; columns: columnas"
                 class="fila-click"
-                matTooltip="Ver los fletes pendientes y abonar"
+                tabindex="0"
+                matTooltip="Ver los fletes por cobrar"
+                [attr.aria-label]="'Ver los fletes por cobrar de ' + fila.cliente_nombre"
                 (click)="abrirDetalle(fila)"
+                (keydown.enter)="abrirDetalle(fila)"
               ></tr>
               <!-- El pie va SIEMPRE presente, nunca dentro de un @if: MatTable
                    registra las definiciones de fila en el primer render y no
@@ -143,7 +152,7 @@ import { ViajesService } from './viajes.service';
         @if (!cargando() && !errorCarga() && filas().length === 0) {
           <div class="empty-state">
             <mat-icon>account_balance_wallet</mat-icon>
-            <p>No hay fletes pendientes de cobro</p>
+            <p>Ningún cliente debe fletes</p>
           </div>
         }
       </mat-card>
@@ -153,6 +162,8 @@ import { ViajesService } from './viajes.service';
     .mat-mdc-footer-cell { font-weight: 600; }
 
     .fila-click { cursor: pointer; }
+    /* Con el teclado (Tab) se ve en qué cliente se está antes de pulsar Enter. */
+    .fila-click:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: -2px; }
     /* Solo donde hay cursor: en pantalla táctil el «hover» se queda pegado tras tocar una ficha. */
     @media (hover: hover) {
       .fila-click:hover td { background: color-mix(in srgb, currentColor 5%, transparent); }
@@ -199,12 +210,12 @@ export class CarteraFletesPage implements OnInit {
   readonly cargando = signal(false);
   /**
    * Mensaje de la consulta fallida. Mientras esté puesto NO se muestra el estado
-   * vacío: "No hay fletes pendientes de cobro" sobre un fallo de red es una
+   * vacío: "Ningún cliente debe fletes" sobre un fallo de red es una
    * mentira sobre la plata que le deben, y el usuario decide cobros con eso.
    */
   readonly errorCarga = signal<string | null>(null);
 
-  /** Suma exacta en centavos: el Total y «Por cobrar» tienen que ser la suma de los saldos que se ven. */
+  /** Suma exacta en centavos: el Total y la tarjeta «Por cobrar» son la suma de la columna «Por cobrar». */
   readonly totalSaldo = computed(() => sumarMontos(this.filas().map((fila) => fila.saldo)));
 
   readonly fletesPendientes = computed(() =>
@@ -234,7 +245,7 @@ export class CarteraFletesPage implements OnInit {
       this.errorCarga.set(
         detalleDeError(
           err,
-          'No se pudieron cargar los saldos de la cartera. Revise la conexión e intente de nuevo.',
+          'No se pudo cargar la cartera de fletes. Revise la conexión e intente de nuevo.',
         ),
       );
     } finally {

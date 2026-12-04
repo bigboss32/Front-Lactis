@@ -48,10 +48,12 @@ describe('AbonoFleteFormDialog: saldo con centavos y fecha', () => {
   const normal = (t: string | null | undefined): string => (t ?? '').replace(/\s+/g, ' ').trim();
   const campoValor = (): HTMLInputElement => raiz().querySelector<HTMLInputElement>('input[formcontrolname="valor"]')!;
 
-  it('el campo y la pista muestran el saldo exacto, con sus centavos', async () => {
+  it('el campo y la pista muestran lo que falta por cobrar exacto, con sus centavos', async () => {
     await abrir('185185.50');
     expect(campoValor().value).toBe('185.185,50');
-    expect(normal(raiz().querySelector('mat-hint')?.textContent)).toBe('Saldo pendiente: $ 185.185,50');
+    expect(normal(raiz().querySelector('mat-hint')?.textContent)).toBe(
+      'Falta por cobrar $ 185.185,50. Si abonó menos, cambie el valor.',
+    );
     expect(dialogo.form.controls.valor.value).toBe(185185.5);
     expect(dialogo.form.valid).toBeTrue();
   });
@@ -67,6 +69,13 @@ describe('AbonoFleteFormDialog: saldo con centavos y fecha', () => {
     campoValor().dispatchEvent(new Event('input'));
     expect(dialogo.form.controls.valor.value).toBe(185186);
     expect(dialogo.form.controls.valor.hasError('max')).toBeTrue();
+
+    // El aviso habla de lo que falta por cobrar, con la cifra exacta.
+    dialogo.form.controls.valor.markAsTouched();
+    fixture.detectChanges();
+    expect(normal(raiz().querySelector('mat-error')?.textContent)).toBe(
+      'No puede pasar de lo que falta por cobrar ($ 185.185,50)',
+    );
   });
 
   it('un saldo de centavos (0,50) se puede pagar escribiéndolo', async () => {
@@ -95,10 +104,10 @@ describe('AbonoFleteFormDialog: saldo con centavos y fecha', () => {
     expect(raiz().querySelector('textarea')?.getAttribute('maxlength')).toBe('300');
   });
 
-  it('la única pista es la del saldo (evita pagar de más); lo opcional lo dice el nombre del campo', async () => {
+  it('la única pista es la de lo que falta por cobrar (evita pagar de más); lo opcional lo dice el nombre del campo', async () => {
     await abrir('100000');
     const pistas = Array.from(raiz().querySelectorAll('mat-hint')).map((p) => normal(p.textContent));
-    expect(pistas).toEqual(['Saldo pendiente: $ 100.000']);
+    expect(pistas).toEqual(['Falta por cobrar $ 100.000. Si abonó menos, cambie el valor.']);
     const etiquetas = Array.from(raiz().querySelectorAll('mat-label')).map((e) => normal(e.textContent));
     expect(etiquetas).toContain('Referencia (opcional)');
     expect(etiquetas).toContain('Observaciones (opcional)');

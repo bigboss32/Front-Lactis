@@ -169,7 +169,7 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
     /* La utilidad, el resultado del viaje, un punto más marcada que las otras cifras. */
     .celda-utilidad { font-weight: 500; }
 
-    /* Nota pequeña bajo una cifra: «por cobrar $ X» bajo Ingresos, «chofer puso $ X» bajo Gastos.
+    /* Nota pequeña bajo una cifra: «por cobrar $ X» bajo Fletes, «conductor puso $ X» bajo Gastos.
        Es un dato, no un estado: sin fondo ni color, atenuada. Puede partirse (solo antes de la cifra,
        ver la plantilla): con fletes grandes o rutas largas la tabla sigue cabiendo en el ancho de la
        pantalla en vez de sacar una barra de desplazamiento que esconde el estado. */
@@ -292,7 +292,7 @@ export class ViajeListPage implements OnInit {
 
   /**
    * Las columnas que dicen algo en las filas a la vista. «Cobrado» ya no está: lo que se mira de un
-   * vistazo es lo que FALTA cobrar, y va como una línea pequeña bajo Ingresos, solo en el viaje que
+   * vistazo es lo que FALTA cobrar, y va como una línea pequeña bajo Fletes, solo en el viaje que
    * lo tiene. «Vehículo» sale con más de un vehículo (ver `mostrarVehiculo`) y «Conductor» si algún
    * viaje a la vista lo tiene anotado. Nº, salida, ruta, las cifras, el estado y las acciones se ven
    * siempre.
@@ -515,7 +515,7 @@ export class ViajeListPage implements OnInit {
   }
 
   /**
-   * Lo que explica cada nota de quién puso la plata («chofer puso», «quesera puso», «fiado»). La
+   * Lo que explica cada nota de quién puso la plata («conductor puso», «quesera puso», «fiado»). La
    * cifra de la nota es lo que se puso EN EL VIAJE, no lo que se debe hoy: pudo devolverse después
    * con «Pagar deuda». Por eso el texto no afirma una deuda vigente y manda a «Caja y deudas», que
    * es donde está. En un viaje anulado lo dice: ahí esos gastos ya no cuentan en las deudas de la
@@ -524,7 +524,7 @@ export class ViajeListPage implements OnInit {
   ayudaQuienPuso(viaje: Viaje, quien: 'chofer' | 'quesera' | 'fiado'): string {
     if (viaje.estado === 'anulado') {
       const que = {
-        chofer: 'lo que puso el chofer',
+        chofer: 'lo que puso el conductor',
         quesera: 'lo que puso la quesera',
         fiado: 'lo que quedó fiado',
       }[quien];
@@ -533,7 +533,7 @@ export class ViajeListPage implements OnInit {
     const dondeVer = 'Lo que la turbo todavía le deba se ve en «Caja y deudas»';
     switch (quien) {
       case 'chofer':
-        return `El chofer puso esta plata de su bolsillo: no salió de la caja. ${dondeVer}`;
+        return `El conductor puso esta plata de su bolsillo: no salió de la caja. ${dondeVer}`;
       case 'quesera':
         return `La quesera puso esta plata directamente: no salió de la caja. ${dondeVer}`;
       case 'fiado':
@@ -626,13 +626,13 @@ export class ViajeListPage implements OnInit {
     if (caja > 0) {
       return (
         `La caja de la turbo baja ${pesosExactos(caja / 100)}: lo cobrado menos lo que el viaje sacó ` +
-        `de la caja (pago del conductor y gastos pagados con ella). ${resto}`
+        `de la caja (pago al conductor y gastos pagados con ella). ${resto}`
       );
     }
     if (caja < 0) {
       return (
         `La caja de la turbo sube ${pesosExactos(-caja / 100)}: vuelve lo que el viaje sacó de la caja ` +
-        `(pago del conductor y gastos pagados con ella) menos lo cobrado. ${resto}`
+        `(pago al conductor y gastos pagados con ella) menos lo cobrado. ${resto}`
       );
     }
     if (centavos(aNumero(viaje.total_cobrado)) === 0) {

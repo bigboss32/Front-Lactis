@@ -72,9 +72,9 @@ export interface AbonoFleteDialogData {
             cdkFocusInitial
           />
           <span matTextPrefix>$&nbsp;</span>
-          <mat-hint>Saldo pendiente: {{ data.saldo | money: true }}</mat-hint>
+          <mat-hint>Falta por cobrar {{ data.saldo | money: true }}. Si abonó menos, cambie el valor.</mat-hint>
           @if (form.controls.valor.hasError('max')) {
-            <mat-error>No puede pasar del saldo pendiente ({{ data.saldo | money: true }})</mat-error>
+            <mat-error>No puede pasar de lo que falta por cobrar ({{ data.saldo | money: true }})</mat-error>
           }
         </mat-form-field>
         <mat-form-field>
@@ -114,8 +114,9 @@ export interface AbonoFleteDialogData {
     </mat-dialog-actions>
   `,
   styles: `
-    // Espacio extra entre filas: el aviso de un valor que pasa del saldo, o de una fecha futura, puede
-    // ocupar dos renglones en la media columna y se metería en el campo de abajo.
+    // Espacio extra entre filas: la pista del valor, el aviso de un valor que pasa de lo que falta por
+    // cobrar, o el de una fecha futura, pueden ocupar dos renglones en la media columna y se meterían
+    // en el campo de abajo.
     .form-grid { row-gap: 22px; }
   `,
 })

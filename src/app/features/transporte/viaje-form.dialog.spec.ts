@@ -166,9 +166,26 @@ describe('ViajeFormDialog', () => {
     expect(selectorVehiculo()).not.toBeNull();
   });
 
-  it('una sola pista: la del pago del conductor (evita anotarlo otra vez como gasto)', async () => {
+  it('dos pistas: el nombre del conductor siempre igual y el pago al conductor (no anotarlo otra vez como gasto)', async () => {
     await abrir();
     const pistas = Array.from(raiz().querySelectorAll('mat-hint')).map((h) => (h.textContent ?? '').trim());
-    expect(pistas).toEqual(['Por el viaje; cuenta como gasto']);
+    expect(pistas).toEqual([
+      'Escríbalo siempre igual: lo que se le debe se junta por el nombre.',
+      'Sale de la caja y cuenta como gasto del viaje.',
+    ]);
+  });
+
+  it('el campo del pago se llama «Pago al conductor» y la pista del nombre va en el campo Conductor', async () => {
+    await abrir();
+    const etiquetas = Array.from(raiz().querySelectorAll('mat-label')).map((l) => (l.textContent ?? '').trim());
+    expect(etiquetas).toContain('Pago al conductor');
+    expect(etiquetas).not.toContain('Pago del conductor');
+    const campoConductor = raiz()
+      .querySelector('input[formcontrolname="conductor_nombre"]')!
+      .closest('mat-form-field')!;
+    expect((campoConductor.querySelector('mat-label')?.textContent ?? '').trim()).toBe('Conductor');
+    expect((campoConductor.querySelector('mat-hint')?.textContent ?? '').trim()).toBe(
+      'Escríbalo siempre igual: lo que se le debe se junta por el nombre.',
+    );
   });
 });

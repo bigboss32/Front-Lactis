@@ -72,8 +72,8 @@ export interface ViajeServicioFormData {
 /**
  * Crea o edita un servicio de flete dentro de un viaje.
  *
- * - "Queso propio (interno)": se valora a tarifa por kilo para medir la
- *   rentabilidad real del viaje, sin cliente ni cartera.
+ * - "Es queso de la quesera (no se cobra)" (es_interno): se valora a tarifa por kilo para medir
+ *   la rentabilidad real del viaje, sin cliente ni cartera.
  * - Cliente híbrido: del directorio (crédito permitido) o texto libre para
  *   ocasionales; el crédito EXIGE cliente del directorio, así que un ocasional
  *   solo puede quedar pagado de contado.
@@ -107,8 +107,14 @@ export interface ViajeServicioFormData {
             <mat-button-toggle value="ida">Ida</mat-button-toggle>
             <mat-button-toggle value="regreso">Regreso</mat-button-toggle>
           </mat-button-toggle-group>
-          <mat-checkbox formControlName="es_interno">Queso propio (interno)</mat-checkbox>
+          <mat-checkbox formControlName="es_interno">Es queso de la quesera (no se cobra)</mat-checkbox>
         </div>
+        @if (esInterno()) {
+          <p class="full nota-queso">
+            No se le cobra a nadie: cuenta en los fletes y la utilidad del viaje, pero no entra a la
+            caja ni a la cartera.
+          </p>
+        }
 
         @if (!esInterno()) {
           <div class="full toggles">
@@ -337,7 +343,7 @@ export interface ViajeServicioFormData {
             <div class="aviso full">
               <p>
                 Un cliente ocasional no puede quedar a crédito: marque «Pagado de
-                contado» o regístrelo en el directorio de clientes.
+                contado». A crédito solo quedan los clientes del directorio.
               </p>
               <!-- El atajo: crea ese mismo nombre en el directorio y lo deja elegido, a crédito. -->
               <ng-container *hasPermission="'clientes:crear'">
@@ -385,6 +391,11 @@ export interface ViajeServicioFormData {
     .etq {
       color: var(--mat-sys-on-surface-variant);
       font-size: 0.85rem;
+    }
+    .nota-queso {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--mat-sys-on-surface-variant);
     }
     .aviso {
       font-size: 0.84rem;

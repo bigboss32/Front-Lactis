@@ -143,15 +143,15 @@ export interface FilaIndicador {
 
       @if (resumen(); as r) {
         <!-- ------------------------------------------------ rentabilidad del período -->
-        <!-- En el escritorio, en el orden de la cuenta: ingresos + queso propio − gastos = utilidad.
-             En el celular primero la utilidad neta (a ancho completo), luego ingresos y queso propio,
-             los gastos con su desglose y al final los viajes (kpi-primero / kpi-al-final, ver los
-             estilos de abajo). Las cifras van con sus centavos si los tienen (money: true): así las
+        <!-- En el escritorio, en el orden de la cuenta: fletes de clientes + queso de la quesera −
+             gastos = utilidad. En el celular primero la utilidad del período (a ancho completo), luego
+             los fletes de clientes y el queso de la quesera, los gastos con su desglose y al final los
+             viajes (kpi-primero / kpi-al-final, ver los estilos de abajo). Las cifras van con sus centavos si los tienen (money: true): así las
              cuatro de plata cuadran entre sí y el desglose de los gastos suma exacto su total. -->
-        <h2 class="titulo-seccion">Rentabilidad del período</h2>
+        <h2 class="titulo-seccion">Fletes, gastos y utilidad del período</h2>
         <div class="kpi-grid cifras">
           <mat-card class="total-card kpi-ancho kpi-al-final">
-            <p class="titulo">Viajes realizados</p>
+            <p class="titulo">Viajes del período</p>
             <p class="valor">{{ r.viajes_realizados }}</p>
             @if (cargaYRecorrido()) {
               <p class="sub">{{ cargaYRecorrido() }}</p>
@@ -159,32 +159,35 @@ export interface FilaIndicador {
           </mat-card>
 
           <mat-card class="total-card">
-            <p class="titulo">Ingresos de terceros</p>
+            <p class="titulo">Fletes de clientes</p>
             <p class="valor">{{ r.ingresos_terceros | money: true }}</p>
           </mat-card>
 
           <mat-card class="total-card">
-            <p class="titulo">Queso propio (interno)</p>
+            <p class="titulo">Queso de la quesera</p>
             <p class="valor">{{ r.ingresos_internos | money: true }}</p>
-            <p class="sub">Valor de referencia; no se cobra</p>
+            <p class="sub">No se cobra; cuenta en la utilidad</p>
           </mat-card>
 
           <!-- Solo los rubros con plata: un «Documentos $ 0» no dice nada. El total sale de esos
-               mismos rubros, así que lo que se lee abajo suma exacto la cifra grande. -->
+               mismos rubros, así que lo que se lee abajo suma exacto la cifra grande. Con nombres
+               largos («Gastos del vehículo», «Pago a conductores») el rubro puede partirse, pero su
+               cifra no, y el «·» va pegado a la cifra: nunca empieza un renglón ni se sale de la
+               tarjeta. -->
           <mat-card class="total-card kpi-ancho">
             <p class="titulo">Gastos del período</p>
             <p class="valor">{{ gastos().total | money: true }}</p>
             @if (gastos().rubros.length > 0) {
               <p class="sub desglose-gastos">
                 @for (rubro of gastos().rubros; track rubro.etiqueta; let ultimo = $last) {
-                  <span class="rubro">{{ rubro.etiqueta }} {{ rubro.valor | money: true }}</span>{{ ultimo ? '' : ' · ' }}
+                  <span class="rubro">{{ rubro.etiqueta }} <span class="cifra-rubro">{{ rubro.valor | money: true }}</span>{{ ultimo ? '' : ' ·' }}</span>{{ ultimo ? '' : ' ' }}
                 }
               </p>
             }
           </mat-card>
 
           <mat-card class="total-card kpi-primero kpi-ancho">
-            <p class="titulo">Utilidad neta</p>
+            <p class="titulo">Utilidad del período</p>
             <p class="valor" [class.negativa]="negativo(r.utilidad_neta)">
               {{ r.utilidad_neta | money: true }}
             </p>
@@ -193,23 +196,28 @@ export interface FilaIndicador {
         <details class="explicacion explicacion-cifras">
           <summary>¿Cómo se calcula?</summary>
           <p>
-            Utilidad neta = ingresos de terceros + queso propio − gastos del período. Los gastos suman
-            los del vehículo, el pago a los conductores, los mantenimientos y los documentos.
+            Utilidad del período = fletes de clientes + queso de la quesera − gastos del período. Los
+            gastos suman los del vehículo, el pago a los conductores, los mantenimientos y los
+            documentos.
           </p>
           <p>
-            El queso propio se valora a la tarifa por kilo para medir la rentabilidad, pero nadie lo
-            paga ni queda en la cartera.
+            El queso de la quesera se valora a la tarifa por kilo para medir lo que deja la turbo, pero
+            nadie lo paga ni queda en la cartera.
           </p>
           <p>
-            Antes de mantenimientos y documentos (utilidad operativa):
+            Sin contar mantenimientos ni documentos, la utilidad sería
             {{ r.utilidad_operativa | money: true }}.
+          </p>
+          <p>
+            «Viajes del período» cuenta los viajes que salen en esas fechas, también los que siguen en
+            curso; no cuenta los anulados.
           </p>
         </details>
 
         <!-- ------------------------------------------------ la caja de la turbo -->
-        <!-- Las cifras de la posición neta, TODAS al final del rango: caja + por cobrar − lo que
-             debe. El detalle (préstamos, pagos, la deuda con cada persona y las gráficas de cómo se
-             movió la caja) vive en Caja y deudas: aquí se enlaza, no se copia. -->
+        <!-- Las cifras de «Si cobra y paga todo, quedaría», TODAS al final del rango: caja + por
+             cobrar − lo que debe. El detalle (préstamos, pagos, la deuda con cada persona y las
+             gráficas de cómo se movió la caja) vive en Caja y deudas: aquí se enlaza, no se copia. -->
         <div class="seccion-header">
           <h2 class="titulo-seccion">
             La caja de la turbo
@@ -234,17 +242,18 @@ export interface FilaIndicador {
 
         <!-- «Por cobrar» sale de dos consultas que miden cosas distintas: la de la caja es la
              cartera AL CORTE (fletes de viajes que ya habían salido, menos lo abonado hasta esa
-             fecha: es la que suma la posición neta) y la del resumen es la cartera de HOY (toda,
-             también los fletes de viajes que salen después). Si dan lo mismo va UNA sola tarjeta,
-             que abre la cartera; si no, dos, cada título dice a qué fecha es y la posición neta
-             dice cuál de las dos suma. -->
+             fecha: es la que suma «Si cobra y paga todo, quedaría») y la del resumen es la cartera
+             de HOY (toda, también los fletes de viajes que salen después). Si dan lo mismo va UNA
+             sola tarjeta, que abre la cartera; si no, dos, cada título dice a qué fecha es y
+             «Si cobra y paga todo, quedaría» dice cuál de las dos suma. La tarjeta que abre la
+             cartera lo dice con texto («Ver la cartera →»): en el celular el tooltip no se ve. -->
         @if (caja() || porCobrarHoyAparte()) {
           <div class="kpi-grid cifras">
             @if (caja(); as c) {
               <mat-card class="total-card kpi-ancho">
                 <p class="titulo">Caja de la turbo</p>
                 <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
-                <p class="sub">Efectivo que debería haber</p>
+                <p class="sub">Lo que debería haber, sumando banco y efectivo</p>
               </mat-card>
 
               @if (porCobrarHoyAparte()) {
@@ -257,6 +266,7 @@ export interface FilaIndicador {
                   <mat-card class="total-card">
                     <p class="titulo">Por cobrar</p>
                     <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
+                    <p class="sub">Ver la cartera →</p>
                   </mat-card>
                 </a>
               }
@@ -267,7 +277,7 @@ export interface FilaIndicador {
               </mat-card>
 
               <mat-card class="total-card kpi-ancho">
-                <p class="titulo">Posición neta</p>
+                <p class="titulo">Si cobra y paga todo, quedaría</p>
                 <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
                   {{ c.estado.posicion_neta | money: true }}
                 </p>
@@ -287,6 +297,7 @@ export interface FilaIndicador {
                   <p class="titulo">Por cobrar hoy</p>
                   <p class="valor">{{ r.por_cobrar | money: true }}</p>
                   <p class="sub">{{ subPorCobrarHoy() }}</p>
+                  <p class="sub">Ver la cartera →</p>
                 </mat-card>
               </a>
             }
@@ -295,13 +306,13 @@ export interface FilaIndicador {
 
         <!-- ------------------------------------------------------- indicadores -->
         <!-- Una sola tarjeta con la lista «indicador …… valor». En el escritorio, tres columnas de a
-             dos (margen y utilidad por viaje · lo «por km» · lo «por kilo»); en la tableta, dos por
-             renglón; en el celular, uno. Cuando un valor es «—» se dice por qué, debajo. -->
+             dos (utilidad sobre los fletes y utilidad por viaje · lo «por km» · lo «por kilo»); en la
+             tableta, dos por renglón; en el celular, uno. Cuando un valor es «—» se dice por qué, debajo. -->
         @if (indicadores()) {
           <h2 class="titulo-seccion">Indicadores del período</h2>
           <mat-card class="indicadores-card">
             @if (indicadoresVacios()) {
-              <p class="sin-indicadores">Sin viajes ni ingresos en el período: no hay indicadores que calcular.</p>
+              <p class="sin-indicadores">Sin viajes ni fletes en el período: no hay indicadores que calcular.</p>
             } @else {
               <dl class="lista-indicadores">
                 @for (fila of filasIndicadores(); track fila.nombre) {
@@ -327,20 +338,23 @@ export interface FilaIndicador {
               <details class="explicacion">
                 <summary>¿Cómo se calcula?</summary>
                 <ul>
-                  <li>Margen: utilidad neta ÷ ingresos.</li>
-                  <li>Utilidad promedio por viaje: utilidad neta ÷ viajes realizados.</li>
                   <li>
-                    Por km: ingresos o gastos ÷ kilómetros recorridos. Los kilómetros solo cuentan los
+                    Utilidad sobre los fletes: utilidad del período ÷ fletes. Por ejemplo, 20 % quiere
+                    decir que de cada $ 100 de fletes quedaron $ 20.
+                  </li>
+                  <li>Utilidad promedio por viaje: utilidad del período ÷ viajes del período.</li>
+                  <li>
+                    Por km: fletes o gastos ÷ kilómetros recorridos. Los kilómetros solo cuentan los
                     viajes con los dos odómetros; si a alguno le faltan, lo «por km» sale más alto de lo
-                    real, porque los ingresos y los gastos sí son de todos los viajes.
+                    real, porque los fletes y los gastos sí son de todos los viajes.
                   </li>
                   <li>
-                    Por kilo: ingresos o gastos ÷ kilos transportados. No se calcula si hay fletes que no
+                    Por kilo: fletes o gastos ÷ kilos transportados. No se calcula si hay fletes que no
                     se miden en kilos (cajas, bultos…): su plata cuenta, pero su peso no se sabe.
                   </li>
                   <li>
-                    Los ingresos incluyen el queso propio, y los gastos son de todo tipo: vehículo,
-                    conductores, mantenimientos y documentos.
+                    Los fletes incluyen el queso de la quesera, y los gastos son de todo tipo: vehículo,
+                    pago a conductores, mantenimientos y documentos.
                   </li>
                 </ul>
               </details>
@@ -350,24 +364,24 @@ export interface FilaIndicador {
 
         <!-- --------------------------------------------------- gráficas del período -->
         <!-- Una gráfica sin nada que dibujar dice que no hay datos en vez de pintar ejes vacíos de
-             $ 0 a $ 1. Sin ingresos ni gastos tampoco hay gastos del vehículo: queda una sola
+             $ 0 a $ 1. Sin fletes ni gastos tampoco hay gastos del vehículo: queda una sola
              tarjeta a lo ancho en vez de dos que dicen lo mismo. -->
         <div class="chart-grid">
           <mat-card class="chart-card" [class.ancho]="!mostrarDona()">
-            <h3>Ingresos, gastos y utilidad por mes</h3>
+            <h3>Fletes, gastos y utilidad por mes</h3>
             @if (serieConDatos()) {
-              <div role="img" aria-label="Barras de cada mes con los ingresos, los gastos y la utilidad">
+              <div role="img" aria-label="Barras de cada mes con los fletes, los gastos y la utilidad">
                 <app-chart type="bar" [data]="serieChart()" [options]="opcionesSerie" />
               </div>
             } @else {
-              <p class="sin-datos">Sin ingresos ni gastos en el período</p>
+              <p class="sin-datos">Sin fletes ni gastos en el período</p>
             }
           </mat-card>
 
           @if (mostrarDona()) {
             <mat-card class="chart-card">
               <h3>Gastos del vehículo por categoría</h3>
-              <p class="chart-sub">No incluye conductores, mantenimientos ni documentos</p>
+              <p class="chart-sub">No incluye pago a conductores, mantenimientos ni documentos</p>
               @if (categoriasConGasto().length > 0) {
                 <div role="img" aria-label="Dona con los gastos del vehículo repartidos por categoría">
                   <app-chart type="doughnut" [data]="gastosChart()" [options]="opcionesDona" [style.--alto-grafica]="altoDona()" />
@@ -398,7 +412,7 @@ export interface FilaIndicador {
                 </div>
               </mat-card>
 
-              <!-- Sin la gráfica de clientes (solo hubo queso propio) la de rutas no deja medio
+              <!-- Sin la gráfica de clientes (solo hubo queso de la quesera) la de rutas no deja medio
                    renglón vacío a su lado: toma el ancho. -->
               <mat-card class="chart-card" [class.ancho]="!hayGraficaClientes()">
                 <h3>Utilidad por ruta</h3>
@@ -416,9 +430,9 @@ export interface FilaIndicador {
 
             @if (hayGraficaClientes()) {
               <mat-card class="chart-card">
-                <h3>Lo que debe y lo que ya pagó cada cliente</h3>
-                <p class="chart-sub">Fletes del período; la barra completa es lo facturado</p>
-                <div role="img" aria-label="Barras horizontales con lo que cada cliente ya pagó y lo que aún debe">
+                <h3>Lo cobrado y lo por cobrar de cada cliente</h3>
+                <p class="chart-sub">Fletes del período; la barra completa es el valor de los fletes</p>
+                <div role="img" aria-label="Barras horizontales con lo cobrado y lo por cobrar de cada cliente">
                   <app-chart type="bar" [data]="clientesChart()" [options]="opcionesClientes" [style.--alto-grafica]="altoClientes()" />
                 </div>
               </mat-card>
@@ -429,10 +443,11 @@ export interface FilaIndicador {
             <!-- Los kilos van con sus DOS decimales (los que guarda la base): con uno solo cada renglón se
                  redondea por su lado y la columna deja de sumar el Total.
                  Tabla de clientes: en el celular cada cliente es una ficha (nombre y nº de fletes arriba,
-                 kilos y facturado, y lo que ya pagó / lo que aún debe); el queso propio no muestra los
-                 «—» de pagó/debe. El total queda como franja resumen. En escritorio las clases f-* no
-                 hacen nada. Que el queso propio no se cobra ya lo dicen su fila («valor de referencia»,
-                 sin pagó ni debe) y la nota del total: no hace falta repetirlo arriba de la tabla. -->
+                 kilos y valor de los fletes, y cobrado / por cobrar); el queso de la quesera no muestra
+                 los «—» de cobrado / por cobrar. El total queda como franja resumen. En escritorio las
+                 clases f-* no hacen nada. Que el queso de la quesera no se cobra ya lo dicen su fila
+                 (sin cobrado ni por cobrar) y la nota del total: no hace falta repetirlo arriba de la
+                 tabla. -->
             <mat-card class="table-card fichas clientes-card">
               <h3>Clientes del período</h3>
               <table mat-table [dataSource]="a.clientes">
@@ -448,14 +463,14 @@ export interface FilaIndicador {
                   <td mat-footer-cell *matFooterCellDef>
                     Total
                     @if (hayQuesoPropio()) {
-                      <span class="nota-total">incluye el queso propio, solo como referencia</span>
+                      <span class="nota-total">incluye el queso de la quesera, que no se cobra</span>
                     }
                   </td>
                 </ng-container>
                 <ng-container matColumnDef="servicios">
-                  <th mat-header-cell *matHeaderCellDef class="num">Fletes</th>
-                  <td mat-cell *matCellDef="let fila" class="num f-meta" [attr.data-label]="'Fletes'">{{ fila.servicios }}</td>
-                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Fletes'">{{ totalesClientes().servicios }}</td>
+                  <th mat-header-cell *matHeaderCellDef class="num">Nº de fletes</th>
+                  <td mat-cell *matCellDef="let fila" class="num f-meta" [attr.data-label]="'Nº de fletes'">{{ fila.servicios }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Nº de fletes'">{{ totalesClientes().servicios }}</td>
                 </ng-container>
                 <ng-container matColumnDef="kilos">
                   <th mat-header-cell *matHeaderCellDef class="num">Kilos</th>
@@ -463,23 +478,23 @@ export interface FilaIndicador {
                   <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Kilos'">{{ totalesClientes().kilos | cantidad: 'kg' : 2 }}</td>
                 </ng-container>
                 <ng-container matColumnDef="facturado">
-                  <th mat-header-cell *matHeaderCellDef class="num">Facturado</th>
-                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Facturado'">{{ fila.facturado | money: true }}</td>
-                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Facturado'">{{ totalesClientes().facturado | money: true }}</td>
+                  <th mat-header-cell *matHeaderCellDef class="num">Valor de los fletes</th>
+                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Valor de los fletes'">{{ fila.facturado | money: true }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Valor de los fletes'">{{ totalesClientes().facturado | money: true }}</td>
                 </ng-container>
                 <ng-container matColumnDef="abonado">
-                  <th mat-header-cell *matHeaderCellDef class="num">Ya pagó</th>
-                  <td mat-cell *matCellDef="let fila" class="num" [class.f-vacia]="fila.es_interno" [attr.data-label]="'Ya pagó'">
+                  <th mat-header-cell *matHeaderCellDef class="num">Cobrado</th>
+                  <td mat-cell *matCellDef="let fila" class="num" [class.f-vacia]="fila.es_interno" [attr.data-label]="'Cobrado'">
                     {{ fila.es_interno ? '—' : (fila.abonado | money: true) }}
                   </td>
-                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Ya pagó'">{{ totalesClientes().abonado | money: true }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Cobrado'">{{ totalesClientes().abonado | money: true }}</td>
                 </ng-container>
                 <ng-container matColumnDef="saldo">
-                  <th mat-header-cell *matHeaderCellDef class="num">Aún debe</th>
-                  <td mat-cell *matCellDef="let fila" class="num f-fuerte" [class.f-vacia]="fila.es_interno" [attr.data-label]="'Aún debe'">
+                  <th mat-header-cell *matHeaderCellDef class="num">Por cobrar</th>
+                  <td mat-cell *matCellDef="let fila" class="num f-fuerte" [class.f-vacia]="fila.es_interno" [attr.data-label]="'Por cobrar'">
                     {{ fila.es_interno ? '—' : (fila.saldo | money: true) }}
                   </td>
-                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Aún debe'">{{ totalesClientes().saldo | money: true }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Por cobrar'">{{ totalesClientes().saldo | money: true }}</td>
                 </ng-container>
 
                 <tr mat-header-row *matHeaderRowDef="columnasClientes"></tr>
@@ -525,8 +540,8 @@ export interface FilaIndicador {
     }
 
     // Cifras en pantallas anchas: cada grupo cabe en un renglón y se lee como la cuenta que es
-    // (ingresos + queso propio − gastos = utilidad; caja + por cobrar − lo que debe = posición
-    // neta). «grid-auto-flow: column» reparte el renglón entre las tarjetas que haya (cuatro o
+    // (fletes + queso de la quesera − gastos = utilidad; caja + por cobrar − lo que debe = «si cobra y
+    // paga todo, quedaría»). «grid-auto-flow: column» reparte el renglón entre las tarjetas que haya (cuatro o
     // cinco), sin dejar un hueco al final. En la tableta, de a tres o cuatro por renglón (la regla
     // global las pondría de a una, más largas que en el celular); en el celular mandan las reglas
     // de _transporte-movil.scss.
@@ -546,7 +561,7 @@ export interface FilaIndicador {
       .kpi-grid.cifras .total-card { container-type: inline-size; }
       .kpi-grid.cifras .total-card .valor { font-size: min(1.5rem, 13.5cqi); }
     }
-    .desglose-gastos .rubro { white-space: nowrap; }
+    .desglose-gastos .cifra-rubro { white-space: nowrap; }
 
     // La explicación plegada de las cifras, pegada a ellas (la cuadrícula deja 24 px debajo).
     .explicacion-cifras { margin: -16px 0 20px; }
@@ -579,7 +594,7 @@ export interface FilaIndicador {
     .indicadores-card { margin-bottom: 24px; }
 
     // Tres columnas de a dos renglones, llenadas de arriba abajo: cada columna junta su par
-    // (margen y utilidad por viaje · ingreso y costo por km · ingreso y costo por kilo).
+    // (utilidad sobre los fletes y utilidad por viaje · fletes y gastos por km · fletes y gastos por kilo).
     .lista-indicadores {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -726,7 +741,6 @@ export interface FilaIndicador {
         -webkit-line-clamp: unset;
         font-size: 0.75rem;
       }
-      .desglose-gastos .rubro { white-space: normal; }
       .explicacion-cifras { margin: -8px 0 16px; }
       // Sin «hover» pegado en pantalla táctil: el toque se nota con :active.
       @media (hover: none) {
@@ -774,7 +788,7 @@ export interface FilaIndicador {
         // El nº de fletes, pegado al borde derecho de la ficha, frente al nombre.
         td.mat-mdc-cell.f-meta { align-items: flex-end; justify-self: end; text-align: right; }
 
-        // Franja del total: «Total» y nº de fletes arriba; luego kilos / facturado y ya pagó / aún debe,
+        // Franja del total: «Total» y nº de fletes arriba; luego kilos / valor de los fletes y cobrado / por cobrar,
         // en el mismo reparto de las fichas.
         tr.mat-mdc-footer-row {
           display: grid;
@@ -1022,7 +1036,7 @@ export class TransporteResumenPage implements OnInit {
   });
 
   /**
-   * «Gastos del período» y su desglose: vehículo + conductores + mantenimientos + documentos. Solo
+   * «Gastos del período» y su desglose: gastos del vehículo + pago a conductores + mantenimientos + documentos. Solo
    * se nombran los rubros con plata, y el total se suma en centavos de esos mismos cuatro: ocultar
    * un rubro en $ 0 no cambia la suma, así que lo que se lee debajo suma EXACTO la cifra grande.
    */
@@ -1030,8 +1044,8 @@ export class TransporteResumenPage implements OnInit {
     const r = this.resumen();
     if (!r) return { total: 0, rubros: [] };
     const todos: RubroDeGasto[] = [
-      { etiqueta: 'Vehículo', valor: aNumero(r.total_gastos) },
-      { etiqueta: 'Conductores', valor: aNumero(r.total_pago_conductores) },
+      { etiqueta: 'Gastos del vehículo', valor: aNumero(r.total_gastos) },
+      { etiqueta: 'Pago a conductores', valor: aNumero(r.total_pago_conductores) },
       { etiqueta: 'Mantenimientos', valor: aNumero(r.total_mantenimientos) },
       { etiqueta: 'Documentos', valor: aNumero(r.total_documentos) },
     ];
@@ -1043,7 +1057,7 @@ export class TransporteResumenPage implements OnInit {
 
   /**
    * ¿La cartera de HOY (del resumen) es otra cifra que la del corte (de la caja, la que suma la
-   * posición neta)? No basta con que «hasta» sea hoy: la de hoy cuenta también los fletes de viajes
+   * cifra «Si cobra y paga todo, quedaría»)? No basta con que «hasta» sea hoy: la de hoy cuenta también los fletes de viajes
    * con salida posterior. Con la misma cifra queda una sola tarjeta. Si la caja no se pudo consultar
    * no hay con qué comparar, y la de hoy se muestra sola para no perderla.
    */
@@ -1060,7 +1074,7 @@ export class TransporteResumenPage implements OnInit {
    * dos tarjetas hablan del mismo día, y si la de hoy es MAYOR la diferencia solo puede venir de
    * fletes de viajes que salen después del corte (un abono no puede tener fecha futura: hasta el
    * corte ya están todos). Eso es lo que hay que decir, porque es lo que se pregunta quien ve dos
-   * cifras «de hoy». Con un corte anterior la diferencia también es lo cobrado o facturado después,
+   * cifras «de hoy». Con un corte anterior la diferencia también es lo cobrado o los fletes anotados después,
    * así que solo se dice qué es la cifra.
    */
   readonly subPorCobrarHoy = computed(() => {
@@ -1084,7 +1098,7 @@ export class TransporteResumenPage implements OnInit {
     return r ? indicadoresDeTransporte(r) : null;
   });
 
-  /** Sin ninguna cifra que calcular (no hubo viajes ni ingresos): una línea en vez de seis «—». */
+  /** Sin ninguna cifra que calcular (no hubo viajes ni fletes): una línea en vez de seis «—». */
   readonly indicadoresVacios = computed(() => {
     const i = this.indicadores();
     return (
@@ -1118,7 +1132,7 @@ export class TransporteResumenPage implements OnInit {
       motivo: valor === null ? motivo : null,
     });
     return [
-      fila('Margen', ind.margenPct, textoPorcentaje(ind.margenPct), 'sin ingresos en el período', true),
+      fila('Utilidad sobre los fletes', ind.margenPct, textoPorcentaje(ind.margenPct), 'sin fletes en el período', true),
       fila(
         'Utilidad promedio por viaje',
         ind.utilidadPorViaje,
@@ -1126,10 +1140,10 @@ export class TransporteResumenPage implements OnInit {
         'sin viajes en el período',
         true,
       ),
-      fila('Ingreso por km', ind.ingresoPorKm, this.pesos.transform(ind.ingresoPorKm, true), sinKm),
-      fila('Costo por km', ind.costoPorKm, this.pesos.transform(ind.costoPorKm, true), sinKm),
-      fila('Ingreso por kilo', ind.ingresoPorKilo, this.pesos.transform(ind.ingresoPorKilo, true), sinKilos),
-      fila('Costo por kilo', ind.costoPorKilo, this.pesos.transform(ind.costoPorKilo, true), sinKilos),
+      fila('Fletes por km', ind.ingresoPorKm, this.pesos.transform(ind.ingresoPorKm, true), sinKm),
+      fila('Gastos por km', ind.costoPorKm, this.pesos.transform(ind.costoPorKm, true), sinKm),
+      fila('Fletes por kilo', ind.ingresoPorKilo, this.pesos.transform(ind.ingresoPorKilo, true), sinKilos),
+      fila('Gastos por kilo', ind.costoPorKilo, this.pesos.transform(ind.costoPorKilo, true), sinKilos),
     ];
   });
 
@@ -1145,10 +1159,10 @@ export class TransporteResumenPage implements OnInit {
     () => this.sinOdometro() > 0 && (this.indicadores()?.ingresoPorKm ?? null) !== null,
   );
 
-  /** ¿Hay la fila del queso propio? Su valor de referencia cuenta en el total, pero no se cobra. */
+  /** ¿Hay la fila del queso de la quesera? Su valor cuenta en el total de los fletes, pero no se cobra. */
   readonly hayQuesoPropio = computed(() => (this.analisis()?.clientes ?? []).some((c) => c.es_interno));
 
-  /** Totales de la tabla de clientes, sumados exacto en centavos. El queso propio no se cobra. */
+  /** Totales de la tabla de clientes, sumados exacto en centavos. El queso de la quesera no se cobra. */
   readonly totalesClientes = computed(() => {
     const filas = this.analisis()?.clientes ?? [];
     const cobrables = filas.filter((c) => !c.es_interno);
@@ -1180,14 +1194,14 @@ export class TransporteResumenPage implements OnInit {
     ),
   );
 
-  /** Barras mensuales: la serie usa los mismos buckets de la utilidad neta. */
+  /** Barras mensuales: la serie usa los mismos buckets de la utilidad del período. */
   readonly serieChart = computed<ChartData<'bar'>>(() => {
     const serie = this.resumen()?.serie_mensual ?? [];
     return {
       labels: serie.map((punto) => this.etiquetaMes(punto.mes)),
       datasets: [
         {
-          label: 'Ingresos',
+          label: 'Fletes',
           data: serie.map((punto) => Number(punto.ingresos)),
           backgroundColor: CHART_COLORS[1],
         },
@@ -1213,8 +1227,8 @@ export class TransporteResumenPage implements OnInit {
   );
 
   /**
-   * La dona va al lado de la serie mensual. Si el período no tiene ni ingresos ni gastos, tampoco
-   * hay gastos del vehículo: se deja solo el «Sin ingresos ni gastos» a lo ancho.
+   * La dona va al lado de la serie mensual. Si el período no tiene ni fletes ni gastos, tampoco
+   * hay gastos del vehículo: se deja solo el «Sin fletes ni gastos» a lo ancho.
    */
   readonly mostrarDona = computed(() => this.serieConDatos() || this.categoriasConGasto().length > 0);
 
@@ -1237,7 +1251,7 @@ export class TransporteResumenPage implements OnInit {
     datosUtilidadPorRuta(utilidadPorRuta(this.analisis()?.viajes ?? [])),
   );
   readonly clientesChart = computed(() => datosClientes(this.analisis()?.clientes ?? []));
-  /** La gráfica de clientes solo tiene barras con clientes de verdad (el queso propio no se cobra). */
+  /** La gráfica de clientes solo tiene barras con clientes de verdad (el queso de la quesera no se cobra). */
   readonly hayGraficaClientes = computed(() => (this.clientesChart().labels?.length ?? 0) > 0);
 
   private readonly pesosCompactos = new Intl.NumberFormat('es-CO', {

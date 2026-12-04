@@ -211,18 +211,13 @@ $celular: 700px;
       min-width: 0;
     }
 
-    // Los rangos rápidos se deslizan en una sola fila en vez de partirse en dos o tres.
+    // Los cuatro rangos rápidos a la vista, de a dos por fila: deslizándolos, «Mes pasado» quedaba escondido.
     app-rango-fechas-rapido .rangos {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      padding: 2px 2px 6px;
-      margin: 0 -2px;
-      scrollbar-width: none;
-      -webkit-overflow-scrolling: touch;
-
-      &::-webkit-scrollbar { display: none; }
-      button { flex: none; }
-      .etiqueta { flex: none; }
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      button { width: 100%; }
+      .etiqueta { display: none; }
     }
 
     // Filtros que se pliegan: en el celular solo se ve el buscador y el botón «Filtros». Rejilla de

@@ -272,6 +272,11 @@ describe('ViajeServicioFormDialog: crear clientes desde el servicio', () => {
     const raiz = fixture.nativeElement as HTMLElement;
     const aviso = (): string => (raiz.querySelector('.aviso')?.textContent ?? '').replace(/\s+/g, ' ');
     expect(aviso()).toContain('Un cliente ocasional no puede quedar a crédito');
+    const parrafo = (raiz.querySelector('.aviso p')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    expect(parrafo).toBe(
+      'Un cliente ocasional no puede quedar a crédito: marque «Pagado de contado». A crédito solo ' +
+        'quedan los clientes del directorio.',
+    );
     // Antes lo mismo se decía también como pista bajo el nombre.
     expect(raiz.querySelectorAll('mat-hint').length).toBe(0);
     expect(raiz.textContent ?? '').not.toContain('Los fletes a crédito van al directorio');
@@ -281,5 +286,43 @@ describe('ViajeServicioFormDialog: crear clientes desde el servicio', () => {
     await estabilizar();
     expect(aviso()).toBe('');
     expect(raiz.querySelectorAll('mat-hint').length).toBe(0);
+  });
+
+  it('sin permiso para crear clientes el aviso de crédito sigue siendo cierto (no pide registrarlo) y no hay atajo', async () => {
+    await abrir([], false);
+    dialogo.form.patchValue({ modo_cliente: 'ocasional', cliente_nombre: 'Doña Rosa', pagado_de_contado: false });
+    await estabilizar();
+
+    const raiz = fixture.nativeElement as HTMLElement;
+    const parrafo = (raiz.querySelector('.aviso p')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    expect(parrafo).toContain('A crédito solo quedan los clientes del directorio.');
+    expect(parrafo).not.toContain('regístrelo');
+    expect(botonDe('en el directorio y dejarlo a crédito')).toBeNull();
+  });
+
+  it('la casilla dice «Es queso de la quesera (no se cobra)» y al marcarla sale la nota de qué significa', async () => {
+    await abrir();
+    const raiz = fixture.nativeElement as HTMLElement;
+    const casilla = (raiz.querySelector('mat-checkbox[formcontrolname="es_interno"]')?.textContent ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    expect(casilla).toBe('Es queso de la quesera (no se cobra)');
+    expect(raiz.textContent ?? '').not.toContain('Queso propio (interno)');
+    expect(raiz.querySelector('.nota-queso')).toBeNull();
+
+    dialogo.form.patchValue({ es_interno: true });
+    await estabilizar();
+    const nota = (raiz.querySelector('.nota-queso')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    expect(nota).toBe(
+      'No se le cobra a nadie: cuenta en los fletes y la utilidad del viaje, pero no entra a la caja ' +
+        'ni a la cartera.',
+    );
+    // Va justo después de la casilla, antes de lo demás del flete.
+    const toggles = raiz.querySelector('.toggles')!;
+    expect(toggles.nextElementSibling?.classList.contains('nota-queso')).toBeTrue();
+
+    dialogo.form.patchValue({ es_interno: false });
+    await estabilizar();
+    expect(raiz.querySelector('.nota-queso')).toBeNull();
   });
 });

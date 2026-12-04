@@ -278,7 +278,7 @@ describe('ViajeServicioFormDialog: productos del flete', () => {
     expect(dialogo.lineas.length).toBe(2);
   });
 
-  it('el queso propio (interno) sigue con el formulario de siempre y manda kilos y tarifa', async () => {
+  it('el queso de la quesera (es_interno) sigue con el formulario de siempre y manda kilos y tarifa', async () => {
     const viajes = viajesFalso();
     await abrir(viajes);
     dialogo.form.patchValue({ es_interno: true });

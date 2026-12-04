@@ -123,13 +123,16 @@
           <td mat-cell *matCellDef="let fila" class="num f-estado cifra-ficha" [attr.data-label]="'Valor'">{{ fila.valor | money }}</td>
         </ng-container>
 
-        <!-- Quién puso la plata si no fue la caja: un dato y no un estado, así que va como texto
-             atenuado (sin chip de color). Lo pagado por la caja, lo normal, queda en blanco. -->
+        <!-- Quién puso la plata: un dato y no un estado, así que va como texto atenuado (sin chip de
+             color). La columna solo sale si alguna fila no la pagó la caja; ahí lo pagado por la caja,
+             lo normal, dice «Caja de la turbo» (en la ficha del celular esa casilla no se pinta). -->
         <ng-container matColumnDef="pago">
-          <th mat-header-cell *matHeaderCellDef>Pagó</th>
-          <td mat-cell *matCellDef="let fila" class="f-tercio" [class.f-vacia]="!textoPago(fila)" [attr.data-label]="'Pagó'">
+          <th mat-header-cell *matHeaderCellDef>Quién puso la plata</th>
+          <td mat-cell *matCellDef="let fila" class="f-tercio" [class.f-vacia]="!textoPago(fila)" [attr.data-label]="'Quién puso la plata'">
             @if (textoPago(fila); as pago) {
               <span class="pago" [attr.title]="explicacionPago(fila)">{{ pago }}</span>
+            } @else {
+              <span class="pago-caja">Caja de la turbo</span>
             }
           </td>
         </ng-container>

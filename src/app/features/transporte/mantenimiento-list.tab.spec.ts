@@ -284,7 +284,7 @@ describe('MantenimientoListTab', () => {
       expect(celdas('Adjunto')[1]).toBe('—');
     });
 
-    it('«Pagó» sale solo si alguien distinto de la caja puso la plata, y como texto, no como chip', async () => {
+    it('«Quién puso la plata» sale solo si alguien distinto de la caja la puso, y como texto, no como chip', async () => {
       await armar((m) => {
         m.respuesta = of(
           pagina([
@@ -295,18 +295,39 @@ describe('MantenimientoListTab', () => {
         );
       });
       expect(componente.columnas()).toContain('pago');
-      expect(celdas('Pagó')).toEqual(['La quesera', 'Fiado: Bomba Texaco', '']);
-      const pagos = todos('td[data-label="Pagó"] .pago');
+      expect(encabezados()).toContain('Quién puso la plata');
+      expect(celdas('Quién puso la plata')).toEqual(['La quesera', 'Quedó fiado: Bomba Texaco', 'Caja de la turbo']);
+      // Lo de la caja también lo dice: una casilla en blanco no dice quién pagó. En la ficha del
+      // celular esa casilla sigue sin pintarse (f-vacia), como antes.
+      const celdaCaja = todos('tr.mat-mdc-row td[data-label="Quién puso la plata"]')[2];
+      expect(celdaCaja.querySelector('.pago-caja')?.textContent?.trim()).toBe('Caja de la turbo');
+      expect(celdaCaja.querySelector('.pago')).toBeNull();
+      expect(celdaCaja.classList).toContain('f-vacia');
+      expect(todos('td.f-vacia[data-label="Quién puso la plata"]').length).toBe(1);
+      const pagos = todos('td[data-label="Quién puso la plata"] .pago');
       // La explicación sigue al pasar el mouse: lo fiado no lo «puso» nadie.
       expect(pagos[0].getAttribute('title')).toBe('Esta plata la puso: La quesera');
       expect(pagos[1].getAttribute('title')).toContain('Quedó debiendo a Bomba Texaco (fiado)');
       expect(fixture.nativeElement.querySelector('app-pago-chip')).toBeNull();
     });
 
-    it('si todo lo pagó la caja, «Pagó» no sale', async () => {
+    it('un mantenimiento en $ 0 no dice «Caja de la turbo»: no salió plata de ningún lado', async () => {
+      await armar((m) => {
+        m.respuesta = of(
+          pagina([mantenimiento('m-1', { pagado_por: 'quesera' }), mantenimiento('m-2', { valor: '0' })]),
+        );
+      });
+      const celdaCero = todos('tr.mat-mdc-row td[data-label="Quién puso la plata"]')[1];
+      expect(celdaCero.querySelector('.pago-caja')).toBeNull();
+      expect(celdaCero.textContent?.trim()).toBe('');
+      expect(celdaCero.classList).toContain('f-vacia');
+    });
+
+    it('si todo lo pagó la caja, «Quién puso la plata» no sale', async () => {
       await armar();
       expect(componente.columnas()).not.toContain('pago');
-      expect(encabezados()).not.toContain('Pagó');
+      expect(encabezados()).not.toContain('Quién puso la plata');
+      expect(fixture.nativeElement.querySelector('.pago-caja')).toBeNull();
     });
   });
 

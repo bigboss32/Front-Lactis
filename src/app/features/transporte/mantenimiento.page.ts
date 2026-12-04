@@ -15,8 +15,9 @@ import { MantenimientoListTab } from './mantenimiento-list.tab';
   imports: [MatTabsModule, PageHeader, MantenimientoListTab, DocumentoListTab, GastoGeneralListTab],
   template: `
     <div class="page pagina-transporte">
-      <!-- Sin subtítulo: las pestañas de abajo ya dicen qué hay en la pantalla. -->
-      <app-page-header titulo="Mantenimiento" />
+      <!-- El subtítulo dice qué se anota aquí: «Mantenimiento» solo no deja ver que también están los
+           documentos y los gastos del vehículo que no son de un viaje. -->
+      <app-page-header titulo="Mantenimiento" subtitulo="Arreglos, documentos (SOAT, tecnomecánica…) y gastos del vehículo que no son de un viaje" />
       <!-- En el celular las tres pestañas tienen que caber sin flechas: la última pierde «generales»
            (el botón y el aviso de cada pestaña siguen diciendo «gasto general»). -->
       <mat-tab-group>

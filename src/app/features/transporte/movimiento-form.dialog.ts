@@ -64,7 +64,7 @@ const METODOS = [
 /**
  * La ayuda de cada opción, más corta que la de `FRASES_MOVIMIENTO` para que en el celular quepa en
  * un renglón. Dice lo mismo: «la caja» es la de la turbo, que es de lo único que trata este diálogo
- * (la propia frase del retiro ya dice «Saqué utilidades de la caja»).
+ * (la propia frase del retiro ya dice «Saqué plata de la caja»).
  */
 const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
   prestamo: 'Entra a la caja y la turbo queda debiéndola.',
@@ -78,7 +78,9 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
  *   · «Le presté plata a la turbo»  → entra a la caja y la turbo queda debiendo.
  *   · «La turbo paga lo que debe»   → sale de la caja y baja la deuda.
  *   · «Puse plata que no se devuelve» → aporte: entra a la caja, sin deuda.
- *   · «Saqué utilidades de la caja»   → retiro: sale de la caja, sin deuda.
+ *   · «Saqué plata de la caja»        → retiro: sale de la caja, sin deuda.
+ *
+ * Cada opción empieza con el nombre con que sale en la lista de movimientos («Aporte: Puse plata…»).
  *
  * En un PAGO solo se puede elegir a quien la turbo le debe de verdad (se consulta la deuda real,
  * sin corte de fecha: es la misma pregunta que se hace el servidor), el diálogo dice cuánto debe,
@@ -100,10 +102,11 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
     <h2 mat-dialog-title>{{ titulo() }}</h2>
     <mat-dialog-content>
       <form [formGroup]="form" class="form-grid" id="form-movimiento" (ngSubmit)="guardar()">
-        <mat-radio-group class="full tipos" formControlName="tipo" aria-label="¿Qué pasó con la plata?">
+        <p class="full pregunta-tipo" id="pregunta-tipo">¿Qué pasó con la plata?</p>
+        <mat-radio-group class="full tipos" formControlName="tipo" aria-labelledby="pregunta-tipo">
           @for (opcion of frases; track opcion.tipo) {
             <mat-radio-button [value]="opcion.tipo" class="opcion-tipo">
-              <span class="frase">{{ opcion.frase }}</span>
+              <span class="frase"><strong>{{ etiquetas[opcion.tipo] }}:</strong> {{ opcion.frase }}</span>
               <span class="ayuda-tipo">{{ opcion.ayuda }}</span>
             </mat-radio-button>
           }
@@ -140,14 +143,14 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
               La turbo no le debe nada a nadie en este vehículo: no hay nada que pagar.
             </p>
           } @else if (vehiculoActual()) {
-            <!-- Sin pista: lo que se debe ya se lee en la opción elegida («… — debe $X») y otra vez
+            <!-- Sin pista: lo que se debe ya se lee en la opción elegida («… — se le debe $X») y otra vez
                  debajo del valor, que es donde evita pagar de más. -->
             <mat-form-field class="full">
               <mat-label>¿A quién le paga la turbo?</mat-label>
               <mat-select formControlName="deuda" required>
                 @for (deuda of pendientes(); track llave(deuda)) {
                   <mat-option [value]="llave(deuda)">
-                    {{ nombreDe(deuda) }} — debe {{ deuda.saldo | money: true }}
+                    {{ nombreDe(deuda) }} — se le debe {{ deuda.saldo | money: true }}
                   </mat-option>
                 }
               </mat-select>
@@ -161,13 +164,13 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
             <mat-label>¿Quién presta?</mat-label>
             <mat-select formControlName="contraparte" required>
               <mat-option value="quesera">La quesera</mat-option>
-              <mat-option value="conductor">Un chofer</mat-option>
+              <mat-option value="conductor">Un conductor</mat-option>
               <mat-option value="admin">El administrador</mat-option>
             </mat-select>
           </mat-form-field>
           @if (contraparteActual() === 'conductor') {
             <mat-form-field>
-              <mat-label>Nombre del chofer</mat-label>
+              <mat-label>Nombre del conductor</mat-label>
               <input
                 matInput
                 formControlName="contraparte_nombre"
@@ -198,7 +201,7 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
           />
           <span matTextPrefix>$&nbsp;</span>
           @if (tipoActual() === 'pago' && deudaElegida()) {
-            <mat-hint>Debe {{ deudaActual() | money: true }}</mat-hint>
+            <mat-hint>La turbo le debe {{ deudaActual() | money: true }}</mat-hint>
           }
         </mat-form-field>
         @if (tipoActual() === 'pago' && deudaElegida() && deudaActual() > 0) {
@@ -249,8 +252,9 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
     </mat-dialog-actions>
   `,
   styles: `
-    // (Sin espacio extra entre las filas del formulario: la única pista, «Debe $X» debajo del valor,
-    // cabe en un renglón.)
+    // (Sin espacio extra entre las filas del formulario: la única pista, «La turbo le debe $X» debajo
+    // del valor, cabe en un renglón.)
+    .pregunta-tipo { margin: 0; font-weight: 500; }
     .tipos { display: grid; gap: 4px; }
     .opcion-tipo { display: block; }
     .frase { display: block; font-weight: 500; }
@@ -309,6 +313,8 @@ export class MovimientoFormDialog {
   readonly data = inject<MovimientoFormData>(MAT_DIALOG_DATA, { optional: true }) ?? {};
   readonly frases = FRASES_MOVIMIENTO.map((opcion) => ({ ...opcion, ayuda: AYUDA_CORTA[opcion.tipo] }));
   readonly metodos = METODOS;
+  /** El nombre de cada tipo en la lista de movimientos («Préstamo», «Aporte»…): encabeza su opción. */
+  readonly etiquetas = ETIQUETAS_MOVIMIENTO;
 
   readonly vehiculos = signal<Vehiculo[]>([]);
   /** Ya llegó la lista de vehículos (o falló): mientras tanto no se le pide a nadie que elija. */

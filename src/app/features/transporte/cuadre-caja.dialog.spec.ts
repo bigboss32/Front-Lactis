@@ -269,32 +269,39 @@ describe('CuadreCajaDialog', () => {
       // El rojo es solo para la cifra mala.
       expect(fixture.nativeElement.querySelector('.recuadro strong').classList).toContain('negativa');
       await ponerSaldo(0);
-      expect(texto()).toContain('Sobra $ 100.000 en el banco: se anotará un ajuste que mete $ 100.000 a la caja.');
+      expect(texto()).toContain(
+        'En el banco hay $ 100.000 más de lo que dice Lactis: se sumarán $ 100.000 a la caja para que quede igual al banco.',
+      );
       expect(dialogo.puedeGuardar()).toBeTrue();
     });
   });
 
   describe('la diferencia, en palabras', () => {
-    it('falta plata en el banco: el ajuste la saca de la caja, y la caja queda en lo del banco', async () => {
+    it('falta plata en el banco: el cuadre la saca de la caja, y la caja queda en lo del banco', async () => {
       await abrir({ vehiculoId: 'veh-1' });
       expect(fixture.nativeElement.querySelector('.recuadro strong').classList).not.toContain('negativa');
       await ponerSaldo(450000);
       const t = texto();
       // La cifra del banco se lee en su campo, justo debajo de lo que dice Lactis: no se repite.
       expect(campoBanco().value).toBe('450.000');
-      expect(t).not.toContain('En el banco hay');
-      expect(t).toContain('Falta $ 50.000 en el banco: se anotará un ajuste que saca $ 50.000 de la caja.');
+      expect(t).not.toContain('En el banco hay $ 450.000');
+      expect(t).toContain(
+        'En el banco hay $ 50.000 menos de lo que dice Lactis: se sacarán $ 50.000 de la caja para que quede igual al banco.',
+      );
       expect(t).toContain(
         `La caja quedará en $ 450.000 al ${comoFecha(HOY)}. No cambia la utilidad de los viajes ni las deudas.`,
       );
       expect(botonGuardar().disabled).toBeFalse();
+      expect(botonGuardar().textContent?.trim()).toBe('Guardar cuadre');
     });
 
-    it('sobra plata en el banco: el ajuste la mete a la caja', async () => {
+    it('sobra plata en el banco: el cuadre la mete a la caja', async () => {
       await abrir({ vehiculoId: 'veh-1' });
       await ponerSaldo(520000.5);
       const t = texto();
-      expect(t).toContain('Sobra $ 20.000,50 en el banco: se anotará un ajuste que mete $ 20.000,50 a la caja.');
+      expect(t).toContain(
+        'En el banco hay $ 20.000,50 más de lo que dice Lactis: se sumarán $ 20.000,50 a la caja para que quede igual al banco.',
+      );
       expect(t).toContain(`La caja quedará en $ 520.000,50 al ${comoFecha(HOY)}.`);
       expect(botonGuardar().disabled).toBeFalse();
     });
@@ -302,7 +309,7 @@ describe('CuadreCajaDialog', () => {
     it('si ya cuadra lo dice y no deja guardar (el servidor lo rechazaría)', async () => {
       await abrir({ vehiculoId: 'veh-1' });
       await ponerSaldo(500000);
-      expect(texto()).toContain('Ya cuadra: no hay nada que ajustar.');
+      expect(texto()).toContain('Ya cuadra: no hay nada que anotar.');
       // No se anota nada: «la caja quedará en…» sobraría.
       expect(texto()).not.toContain('La caja quedará en');
       expect(dialogo.puedeGuardar()).toBeFalse();
@@ -314,7 +321,9 @@ describe('CuadreCajaDialog', () => {
     it('la cuenta es al centavo: Lactis 1.000.000,10 y banco 999.999,95 → faltan 0,15', async () => {
       await abrir({ vehiculoId: 'veh-1' }, (c) => (c.respuestaEstado = of(estadoCon('1000000.10'))));
       await ponerSaldo(999999.95);
-      expect(texto()).toContain('Falta $ 0,15 en el banco: se anotará un ajuste que saca $ 0,15 de la caja.');
+      expect(texto()).toContain(
+        'En el banco hay $ 0,15 menos de lo que dice Lactis: se sacarán $ 0,15 de la caja para que quede igual al banco.',
+      );
       await dialogo.guardar();
       expect(enviado().saldo_real).toBe(999999.95);
       expect(enviado().caja_vista).toBe(1000000.1);
@@ -323,7 +332,7 @@ describe('CuadreCajaDialog', () => {
     it('un banco en cero es una cifra válida (no es «vacío»)', async () => {
       await abrir({ vehiculoId: 'veh-1' });
       await ponerSaldo(0);
-      expect(texto()).toContain('Falta $ 500.000 en el banco');
+      expect(texto()).toContain('En el banco hay $ 500.000 menos de lo que dice Lactis');
       expect(dialogo.puedeGuardar()).toBeTrue();
     });
 
@@ -334,11 +343,11 @@ describe('CuadreCajaDialog', () => {
       expect(dialogo.puedeGuardar()).toBeFalse();
     });
 
-    it('una diferencia que no cabe en un ajuste lo dice (como el servidor) y no promete anotarla', async () => {
+    it('una diferencia que no cabe en un cuadre lo dice (como el servidor) y no promete anotarla', async () => {
       await abrir({ vehiculoId: 'veh-1' }, (c) => (c.respuestaEstado = of(estadoCon('-1.00'))));
       await ponerSaldo(999_999_999_999.5);
-      expect(texto()).toContain('es demasiado grande para anotarla en un solo ajuste');
-      expect(texto()).not.toContain('se anotará un ajuste');
+      expect(texto()).toContain('es demasiado grande para anotarla en un solo cuadre');
+      expect(texto()).not.toContain('de lo que dice Lactis: se');
       expect(texto()).not.toContain('La caja quedará en');
       expect(dialogo.puedeGuardar()).toBeFalse();
     });
@@ -407,7 +416,7 @@ describe('CuadreCajaDialog', () => {
       expect(caja.estado.calls.count()).toBe(preguntas + 1);
       // La cuenta ya es la de ahora.
       expect(texto()).toContain('Lactis dice que debería haber $ 480.000');
-      expect(texto()).toContain('Falta $ 30.000 en el banco');
+      expect(texto()).toContain('En el banco hay $ 30.000 menos de lo que dice Lactis');
       expect(dialogo.guardando()).toBeFalse();
     });
   });
@@ -437,7 +446,7 @@ describe('CuadreCajaDialog', () => {
       caja.respuestaEstado = of(estadoCon('500000'));
       botonPorTexto('Reintentar')!.click();
       await estabilizar();
-      expect(texto()).toContain('Falta $ 50.000 en el banco');
+      expect(texto()).toContain('En el banco hay $ 50.000 menos de lo que dice Lactis');
       expect(dialogo.puedeGuardar()).toBeTrue();
     });
 
@@ -533,10 +542,10 @@ describe('CuadreCajaDialog', () => {
       });
       expect(texto()).toContain(
         `Ya hay un cuadre con el banco del ${comoFecha('2026-11-30')}. Si anota este, la caja de ese ` +
-          'día dejará de cuadrar. Elimine primero ese ajuste o cuadre con una fecha igual o posterior.',
+          'día dejará de cuadrar. Elimine primero ese cuadre o use una fecha igual o posterior.',
       );
-      // No se ofrece un ajuste que el servidor va a rechazar.
-      expect(texto()).not.toContain('Falta $ 50.000 en el banco');
+      // No se ofrece un cuadre que el servidor va a rechazar.
+      expect(texto()).not.toContain('En el banco hay $ 50.000 menos');
       expect(texto()).not.toContain('La caja quedará en');
       expect(dialogo.puedeGuardar()).toBeFalse();
       expect(botonGuardar().disabled).toBeTrue();
@@ -568,7 +577,7 @@ describe('CuadreCajaDialog', () => {
       await abrir({ vehiculoId: 'veh-1' });
       const raiz = fixture.nativeElement as HTMLElement;
       expect(leer(raiz.querySelector('.intro .explica')?.textContent ?? '').trim()).toBe(
-        'Anote cuánto hay en el banco; la diferencia queda como un ajuste de la caja.',
+        'Escriba cuánta plata hay en el banco; la diferencia se anota para que la caja quede igual.',
       );
       const plegado = raiz.querySelector('details.explicacion') as HTMLDetailsElement;
       expect(plegado).withContext('la explicación larga va plegada').not.toBeNull();
@@ -577,7 +586,25 @@ describe('CuadreCajaDialog', () => {
       // Plegada no es borrada: el texto sigue en la página.
       const explicacion = leer(plegado.textContent ?? '').replace(/\s+/g, ' ');
       expect(explicacion).toContain('es mejor registrarlo');
-      expect(explicacion).toContain('elimine el ajuste y registre lo que fue');
+      expect(explicacion).toContain('elimine el cuadre y registre lo que fue');
+    });
+
+    it('debajo de la cifra del banco recuerda sumar el efectivo: la caja cuenta el banco y el efectivo', async () => {
+      await abrir({ vehiculoId: 'veh-1' });
+      const campo = campoBanco().closest('mat-form-field') as HTMLElement;
+      const nota = campo.nextElementSibling as HTMLElement;
+      expect(nota.classList).toContain('nota');
+      expect(leer(nota.textContent ?? '').trim()).toBe(
+        'Si la turbo también guarda efectivo, súmelo: la caja cuenta el banco y el efectivo.',
+      );
+      // Es un texto a la vista, no una pista que se esconda con un error del campo.
+      expect(nota.tagName).toBe('P');
+    });
+
+    it('no usa la palabra «ajuste»: se dice «cuadre»', async () => {
+      await abrir({ vehiculoId: 'veh-1' });
+      await ponerSaldo(450000);
+      expect(texto().toLowerCase()).not.toContain('ajuste');
     });
 
     it('la única pista es la de la fecha (la nota dice «opcional» en su nombre)', async () => {

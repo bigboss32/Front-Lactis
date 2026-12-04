@@ -38,7 +38,7 @@ export interface CarteraClienteDetalleData {
 }
 
 /**
- * Detalle de la cartera de un cliente: sus fletes pendientes, con abono desde
+ * Detalle de la cartera de un cliente: sus fletes por cobrar, con abono desde
  * aquí mismo (el cobro llega después del viaje) y salto al viaje de origen.
  * Cierra devolviendo true si hubo abonos, para que la cartera se recargue.
  */
@@ -73,24 +73,24 @@ export interface CarteraClienteDetalleData {
            «kilos × tarifa» daba el valor que se ve. -->
       @if (detalle(); as d) {
         @if (d.servicios.length > 0) {
-          <!-- Lo primero que se ve es lo que debe el cliente; debajo, de dónde sale: lo facturado de
-               estos fletes menos lo abonado (el servidor calcula saldo = facturado − abonado, así que
-               cuadra al centavo). Si no ha abonado nada esa línea no se escribe: diría «abonado $ 0»
-               y un facturado igual al saldo, la misma cifra dos veces. Sin recuadros ni rojo: el
-               diálogo ya es la caja, y deber un flete no es una cifra «mala». Sin fletes no se pinta:
-               serían tres ceros sobre «ya no tiene fletes pendientes». -->
+          <!-- Lo primero que se ve es lo que debe el cliente (por cobrar); debajo, de dónde sale: el
+               valor de estos fletes menos lo cobrado (el servidor calcula saldo = facturado − abonado,
+               así que cuadra al centavo). Si no ha abonado nada esa línea no se escribe: diría
+               «cobrado $ 0» y un valor igual a lo por cobrar, la misma cifra dos veces. Sin recuadros
+               ni rojo: el diálogo ya es la caja, y deber un flete no es una cifra «mala». Sin fletes no
+               se pinta: serían tres ceros sobre «ya no debe fletes». -->
           <div class="resumen">
-            <span class="etq">Saldo pendiente</span>
+            <span class="etq">Por cobrar</span>
             <span class="saldo">{{ d.saldo | money: true }}</span>
             @if (!esCero(d.total_abonado)) {
               <span class="desglose">
-                Facturado {{ d.total_facturado | money: true }} · abonado {{ d.total_abonado | money: true }}
+                Valor de los fletes {{ d.total_facturado | money: true }} · cobrado {{ d.total_abonado | money: true }}
               </span>
             }
           </div>
 
           <!-- En el celular cada flete es una ficha (ver los estilos de abajo y _transporte-movil.scss):
-               la descripción y el estado arriba, el saldo grande, el viaje y el cobro, una cifra por
+               la descripción y el estado arriba, lo por cobrar grande, el viaje y el cobro, una cifra por
                renglón y al pie los botones. En escritorio las clases no hacen nada. -->
           <div class="pagina-transporte">
             <div class="table-card fichas">
@@ -135,16 +135,16 @@ export interface CarteraClienteDetalleData {
                   <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Valor'">{{ fila.valor_total | money: true }}</td>
                 </ng-container>
 
-                <!-- En la ficha del celular «Abonado $ 0» no se pinta: el chip ya dice «Pendiente» y el
-                     saldo es todo el valor. En la tabla la columna de plata se queda. -->
+                <!-- En la ficha del celular «Cobrado $ 0» no se pinta: el chip ya dice «Pendiente» y lo
+                     por cobrar es todo el valor. En la tabla la columna de plata se queda. -->
                 <ng-container matColumnDef="abonado">
-                  <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
-                  <td mat-cell *matCellDef="let fila" class="num f-linea" [class.f-vacia]="esCero(fila.abonado)" [attr.data-label]="'Abonado'">{{ fila.abonado | money: true }}</td>
+                  <th mat-header-cell *matHeaderCellDef class="num">Cobrado</th>
+                  <td mat-cell *matCellDef="let fila" class="num f-linea" [class.f-vacia]="esCero(fila.abonado)" [attr.data-label]="'Cobrado'">{{ fila.abonado | money: true }}</td>
                 </ng-container>
 
                 <ng-container matColumnDef="saldo">
-                  <th mat-header-cell *matHeaderCellDef class="num">Saldo</th>
-                  <td mat-cell *matCellDef="let fila" class="num f-grande flete-saldo" [attr.data-label]="'Saldo'">{{ fila.saldo | money: true }}</td>
+                  <th mat-header-cell *matHeaderCellDef class="num">Por cobrar</th>
+                  <td mat-cell *matCellDef="let fila" class="num f-grande flete-saldo" [attr.data-label]="'Por cobrar'">{{ fila.saldo | money: true }}</td>
                 </ng-container>
 
                 <ng-container matColumnDef="estado">
@@ -190,7 +190,7 @@ export interface CarteraClienteDetalleData {
         } @else if (!cargando()) {
           <div class="empty-state">
             <mat-icon>account_balance_wallet</mat-icon>
-            <p>El cliente ya no tiene fletes pendientes</p>
+            <p>Este cliente ya no debe fletes</p>
           </div>
         }
       }
@@ -361,7 +361,7 @@ export class CarteraClienteDetalleDialog {
       .open(AbonoFleteFormDialog, {
         data: {
           servicioId: servicioFlete.id,
-          titulo: `Abonar a "${servicioFlete.descripcion}"`,
+          titulo: `Abono al flete "${servicioFlete.descripcion}"`,
           saldo: servicioFlete.saldo,
         },
         width: '520px',

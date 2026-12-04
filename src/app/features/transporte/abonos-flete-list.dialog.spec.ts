@@ -215,6 +215,9 @@ describe('AbonosFleteListDialog: lo que se ve', () => {
     expect(abrirConfirmacion).toHaveBeenCalledTimes(1);
     const datos = abrirConfirmacion.calls.mostRecent().args[1].data as { mensaje: string };
     expect(datos.mensaje.replace(/\s+/g, ' ')).toContain('¿Eliminar el abono de $ 185.185,50?');
+    // «Saldo» es solo lo que se le debe a una persona (la tabla de la caja): aquí es lo por cobrar.
+    expect(datos.mensaje).toContain('Se recalculará lo que falta por cobrar del flete.');
+    expect(datos.mensaje).not.toContain('saldo');
   });
 
   it('sin el permiso transporte:eliminar no hay botón de eliminar (el servidor lo rechazaría)', async () => {

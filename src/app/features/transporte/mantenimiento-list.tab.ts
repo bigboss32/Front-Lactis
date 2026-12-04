@@ -27,7 +27,7 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
-import { etiquetaPagador, explicacionPagador, hayPagoAjeno } from './caja-calculos';
+import { aNumero, etiquetaPagador, explicacionPagador, hayPagoAjeno } from './caja-calculos';
 import { ESTILOS_BARRA_FILTROS, ESTILOS_TABLAS } from './estilos-transporte';
 import { MantenimientoFormDialog } from './mantenimiento-form.dialog';
 import { ETIQUETAS_TIPO_MANTENIMIENTO, MantenimientosService } from './mantenimientos.service';
@@ -73,9 +73,9 @@ export const ESTILOS_PESTANA_MANTENIMIENTO = `
      entre dos blancas. (En el celular la tarjeta desaparece: las fichas son las filas.) */
   .table-card { background: var(--mat-sys-surface); }
 
-  /* «Pagó»: quién puso la plata cuando no fue la caja de la turbo. Es un dato, no un estado:
-     texto pequeño y atenuado, sin fondo de color. */
-  .pago {
+  /* «Quién puso la plata» (lo usan las tres pestañas): la caja de la turbo, el conductor, la
+     quesera o quedó fiado. Es un dato, no un estado: texto pequeño y atenuado, sin fondo de color. */
+  .pago, .pago-caja {
     font-size: 0.82rem;
     color: var(--mat-sys-on-surface-variant);
   }
@@ -131,7 +131,7 @@ export class MantenimientoListTab implements OnInit {
   /**
    * Las columnas que dicen algo en las filas a la vista. Las descriptivas que nadie llenó (taller,
    * odómetro, próximo, adjunto) no salen: una columna entera de «—» solo estorba. «Vehículo» no
-   * sale con un solo vehículo, y «Pagó» solo cuando alguna fila no la pagó la caja de la turbo.
+   * sale con un solo vehículo, y «Quién puso la plata» solo cuando alguna fila no la pagó la caja de la turbo.
    * Fecha, tipo, descripción, valor y acciones se ven siempre.
    */
   readonly columnas = computed(() => {
@@ -279,7 +279,15 @@ export class MantenimientoListTab implements OnInit {
     return etiquetaPagador(mantenimiento.pagado_por, mantenimiento.pagado_por_nombre);
   }
 
-  /** Lo que dice el «Pagó» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
+  /**
+   * ¿El mantenimiento costó algo? Uno en $ 0 (una garantía, una revisión gratis) no sacó plata de
+   * ningún lado: ahí «Caja de la turbo» diría algo falso, así que la casilla queda en blanco.
+   */
+  conPlata(mantenimiento: VehiculoMantenimiento): boolean {
+    return aNumero(mantenimiento.valor) !== 0;
+  }
+
+  /** Lo que dice «Quién puso la plata» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
   explicacionPago(mantenimiento: VehiculoMantenimiento): string | null {
     return explicacionPagador(mantenimiento.pagado_por, mantenimiento.pagado_por_nombre);
   }

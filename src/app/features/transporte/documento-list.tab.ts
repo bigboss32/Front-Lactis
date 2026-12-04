@@ -27,7 +27,7 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
-import { etiquetaPagador, explicacionPagador, hayPagoAjeno } from './caja-calculos';
+import { aNumero, etiquetaPagador, explicacionPagador, hayPagoAjeno } from './caja-calculos';
 import { DocumentoFormDialog } from './documento-form.dialog';
 import { ESTILOS_BARRA_FILTROS, ESTILOS_TABLAS } from './estilos-transporte';
 import { ESTILOS_PESTANA_MANTENIMIENTO } from './mantenimiento-list.tab';
@@ -122,7 +122,7 @@ export class DocumentoListTab implements OnInit {
   /**
    * Las columnas que dicen algo en las filas a la vista. La descripción y el adjunto que nadie
    * llenó no salen: una columna entera de «—» solo estorba. «Vehículo» no sale con un solo
-   * vehículo, y «Pagó» solo cuando alguna fila no la pagó la caja de la turbo. Tipo, fechas,
+   * vehículo, y «Quién puso la plata» solo cuando alguna fila no la pagó la caja de la turbo. Tipo, fechas,
    * vigencia, valor y acciones se ven siempre (la expedición también: es una fecha).
    */
   readonly columnas = computed(() => {
@@ -272,7 +272,15 @@ export class DocumentoListTab implements OnInit {
     return etiquetaPagador(documento.pagado_por, documento.pagado_por_nombre);
   }
 
-  /** Lo que dice el «Pagó» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
+  /**
+   * ¿El documento costó algo? Uno en $ 0 no sacó plata de ningún lado: ahí «Caja de la turbo» diría
+   * algo falso, así que la casilla queda en blanco.
+   */
+  conPlata(documento: VehiculoDocumento): boolean {
+    return aNumero(documento.valor) !== 0;
+  }
+
+  /** Lo que dice «Quién puso la plata» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
   explicacionPago(documento: VehiculoDocumento): string | null {
     return explicacionPagador(documento.pagado_por, documento.pagado_por_nombre);
   }

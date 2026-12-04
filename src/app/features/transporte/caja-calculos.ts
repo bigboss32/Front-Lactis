@@ -60,9 +60,9 @@ export function textoPorcentaje(valor: number | null): string {
 // ------------------------------------------------------------------- quién pagó
 export const ETIQUETAS_PAGADOR: Record<Pagador, string> = {
   caja: 'Caja de la turbo',
-  conductor: 'El chofer, de su bolsillo',
+  conductor: 'El conductor, de su bolsillo',
   quesera: 'La quesera',
-  proveedor: 'Quedó debiendo (fiado)',
+  proveedor: 'Fiado: la turbo quedó debiendo',
 };
 
 /** Lo que llegue del servidor como Pagador; lo desconocido se trata como caja (lo de siempre). */
@@ -90,9 +90,9 @@ export function cuerpoPagador(
 }
 
 /**
- * El chip "Pagó" de las tablas: null cuando pagó la caja (lo normal, no hace falta decirlo).
- * Para el chofer incluye su nombre: es a quien hay que devolverle. Lo fiado dice a quién se le
- * quedó debiendo («Fiado: Bomba Texaco»).
+ * Quién puso la plata, en las filas de las tablas: null cuando pagó la caja (lo normal, no hace
+ * falta decirlo). Para el conductor incluye su nombre («Conductor: Yojan»): es a quien hay que
+ * devolverle. Lo fiado dice a quién se le quedó debiendo («Quedó fiado: Bomba Texaco»).
  */
 export function etiquetaPagador(
   pagadoPor: string | null | undefined,
@@ -101,8 +101,8 @@ export function etiquetaPagador(
   const pagador = normalizarPagador(pagadoPor);
   if (pagador === 'caja') return null;
   if (pagador === 'quesera') return 'La quesera';
-  if (pagador === 'proveedor') return nombre ? `Fiado: ${nombre}` : 'Fiado';
-  return nombre ? `Chofer: ${nombre}` : 'El chofer';
+  if (pagador === 'proveedor') return nombre ? `Quedó fiado: ${nombre}` : 'Quedó fiado';
+  return nombre ? `Conductor: ${nombre}` : 'El conductor';
 }
 
 /**
@@ -119,6 +119,11 @@ export function explicacionPagador(
   if (normalizarPagador(pagadoPor) === 'proveedor') {
     const quien = nombre?.trim() ? ` a ${nombre.trim()}` : '';
     return `Quedó debiendo${quien} (fiado): no salió de la caja. Lo que ya se le pagó se ve en «Caja y deudas».`;
+  }
+  if (normalizarPagador(pagadoPor) === 'conductor') {
+    // «Esta plata la puso: Conductor: Yojan» tenía dos «:» seguidos; se dice de corrido.
+    const quien = nombre?.trim() ? ` ${nombre.trim()}` : '';
+    return `Esta plata la puso el conductor${quien}, de su bolsillo`;
   }
   return `Esta plata la puso: ${etiqueta}`;
 }
@@ -163,8 +168,8 @@ export const ETIQUETAS_MOVIMIENTO: Record<TipoMovimientoLeido, string> = {
   pago: 'Pago de deuda',
   aporte: 'Aporte',
   retiro: 'Retiro',
-  ajuste_entra: 'Ajuste: sobraba en el banco',
-  ajuste_sale: 'Ajuste: faltaba en el banco',
+  ajuste_entra: 'Cuadre con el banco (sobraba)',
+  ajuste_sale: 'Cuadre con el banco (faltaba)',
 };
 
 /** Las frases con las que el dueño elige qué hizo (en vez de "préstamo / pago / aporte / retiro"). */
@@ -186,7 +191,7 @@ export const FRASES_MOVIMIENTO: { tipo: TipoMovimientoTurbo; frase: string; ayud
   },
   {
     tipo: 'retiro',
-    frase: 'Saqué utilidades de la caja',
+    frase: 'Saqué plata de la caja',
     ayuda: 'Sale de la caja de la turbo; no es el pago de una deuda.',
   },
 ];
@@ -222,7 +227,7 @@ export function nombreDeLaContraparte(contraparte: string, nombre: string | null
   if (contraparte === 'ninguna') return '—';
   if (contraparte === 'admin') return 'El administrador';
   if (contraparte === 'proveedor') return `${nombre?.trim() || 'Proveedor sin nombre'} (fiado)`;
-  return contraparte === 'conductor' ? (nombre?.trim() || 'Chofer sin nombre') : 'La quesera';
+  return contraparte === 'conductor' ? (nombre?.trim() || 'Conductor sin nombre') : 'La quesera';
 }
 
 // ------------------------------------------------------------------------ deudas
@@ -422,12 +427,12 @@ export function ajusteDemasiadoGrande(cuadre: CuadreCalculado): boolean {
 export function textoDelCuadre(cuadre: CuadreCalculado): string {
   const valor = pesosExactos(cuadre.valor);
   if (cuadre.tipo === 'ajuste_sale') {
-    return `Falta ${valor} en el banco: se anotará un ajuste que saca ${valor} de la caja.`;
+    return `En el banco hay ${valor} menos de lo que dice Lactis: se sacarán ${valor} de la caja para que quede igual al banco.`;
   }
   if (cuadre.tipo === 'ajuste_entra') {
-    return `Sobra ${valor} en el banco: se anotará un ajuste que mete ${valor} a la caja.`;
+    return `En el banco hay ${valor} más de lo que dice Lactis: se sumarán ${valor} a la caja para que quede igual al banco.`;
   }
-  return 'Ya cuadra: no hay nada que ajustar.';
+  return 'Ya cuadra: no hay nada que anotar.';
 }
 
 /**
@@ -440,8 +445,8 @@ export function mensajeAlEliminarAjuste(
   const valor = pesosExactos(movimiento.valor);
   const entra = movimiento.tipo === 'ajuste_entra';
   return (
-    `Se borrará el ajuste para cuadrar con el banco de ${valor} del ${comoFecha(movimiento.fecha)} ` +
-    `(${entra ? 'sobraba' : 'faltaba'} en el banco). La caja vuelve a quedar como antes del ajuste: ` +
+    `Se borrará el cuadre con el banco de ${valor} del ${comoFecha(movimiento.fecha)} ` +
+    `(${entra ? 'sobraba' : 'faltaba'} en el banco). La caja vuelve a quedar como antes del cuadre: ` +
     `${valor} ${entra ? 'menos' : 'más'} desde esa fecha. No cambia lo que debe la turbo ni la utilidad de los viajes.`
   );
 }
@@ -466,7 +471,7 @@ export function ajustesDe(lado: { ajustes?: Monto } | null | undefined): number 
   return aNumero(lado?.ajustes ?? 0);
 }
 
-const ROTULO_AJUSTES = 'Ajustes para cuadrar con el banco';
+const ROTULO_AJUSTES = 'Cuadres con el banco';
 
 /**
  * Arma un lado del flujo: los renglones fijos siempre y el de los ajustes solo si no es cero (casi
@@ -496,15 +501,15 @@ export function desgloseDeEntradas(entradas: EntradasCaja): DesgloseDelFlujo {
 export function desgloseDeSalidas(salidas: SalidasCaja): DesgloseDelFlujo {
   return desglose(
     [
-      { etiqueta: 'Gastos del vehículo', valor: aNumero(salidas.gastos) },
+      { etiqueta: 'Gastos del vehículo (los que pagó la caja)', valor: aNumero(salidas.gastos) },
       { etiqueta: 'Pago a conductores', valor: aNumero(salidas.pago_conductores) },
       { etiqueta: 'Mantenimientos', valor: aNumero(salidas.mantenimientos) },
       { etiqueta: 'Documentos', valor: aNumero(salidas.documentos) },
       {
-        etiqueta: 'Pagos de deudas (quesera, administrador, choferes y fiados)',
+        etiqueta: 'Pagos de deudas (quesera, administrador, conductores y fiados)',
         valor: aNumero(salidas.pagos_deudas),
       },
-      { etiqueta: 'Retiros de utilidades', valor: aNumero(salidas.retiros) },
+      { etiqueta: 'Retiros', valor: aNumero(salidas.retiros) },
     ],
     ajustesDe(salidas),
     salidas.total,
@@ -521,7 +526,8 @@ export function etiquetaDeTramo(periodo: string, granularidad: GranularidadCaja)
 /** Etiquetas de los rubros de egreso que manda el servidor (categorías + tres propios). */
 export const ETIQUETAS_RUBRO: Record<string, string> = {
   ...ETIQUETAS_CATEGORIA_GASTO,
-  pago_conductor: 'Pago al conductor',
+  // La gráfica es de un período (cada barra junta los viajes de un tramo): «Pago a conductores».
+  pago_conductor: 'Pago a conductores',
   mantenimiento: 'Mantenimientos',
   documento: 'Documentos',
 };
@@ -638,7 +644,7 @@ export function datosUtilidadPorViaje(
   const ultimos = cronologicos.slice(-max);
   return {
     datos: {
-      labels: ultimos.map((v) => `#${v.numero} · ${diaMes(v.fecha_salida)}`),
+      labels: ultimos.map((v) => `Nº ${v.numero} · ${diaMes(v.fecha_salida)}`),
       datasets: [
         {
           label: 'Utilidad del viaje',
@@ -697,21 +703,21 @@ export function datosUtilidadPorRuta(rutas: RutaRentabilidad[]): ChartData<'bar'
 }
 
 // --------------------------------------------------------------------- clientes
-/** Lo que cada cliente ya pagó y lo que aún debe de lo facturado (apilado = lo facturado). */
+/** Lo cobrado y lo por cobrar de cada cliente (apilado = el valor de sus fletes). */
 export function datosClientes(clientes: ClienteAnalisis[]): ChartData<'bar'> {
   const reales = clientes.filter((c) => !c.es_interno);
   return {
     labels: reales.map((c) => c.cliente_nombre),
     datasets: [
-      { label: 'Ya pagó', data: reales.map((c) => aNumero(c.abonado)), backgroundColor: CHART_COLORS[0] },
-      { label: 'Aún debe', data: reales.map((c) => aNumero(c.saldo)), backgroundColor: CHART_COLORS[2] },
+      { label: 'Cobrado', data: reales.map((c) => aNumero(c.abonado)), backgroundColor: CHART_COLORS[0] },
+      { label: 'Por cobrar', data: reales.map((c) => aNumero(c.saldo)), backgroundColor: CHART_COLORS[2] },
     ],
   };
 }
 
-export const ROTULO_QUESO_PROPIO = 'Queso propio (valor de referencia)';
+export const ROTULO_QUESO_PROPIO = 'Queso de la quesera (no se cobra)';
 
-/** Cómo se llama la fila del cliente en la tabla: el queso propio lleva su aclaración. */
+/** Cómo se llama la fila del cliente en la tabla: el queso de la quesera lleva su aclaración. */
 export function nombreDelCliente(cliente: ClienteAnalisis): string {
   return cliente.es_interno ? ROTULO_QUESO_PROPIO : cliente.cliente_nombre;
 }

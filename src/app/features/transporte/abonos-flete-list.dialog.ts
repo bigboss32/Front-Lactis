@@ -214,7 +214,7 @@ export class AbonosFleteListDialog {
       .open(ConfirmDialog, {
         data: {
           titulo: 'Eliminar abono',
-          mensaje: `¿Eliminar el abono de ${valor}? Se recalculará el saldo. Esta acción no se puede deshacer.`,
+          mensaje: `¿Eliminar el abono de ${valor}? Se recalculará lo que falta por cobrar del flete. Esta acción no se puede deshacer.`,
           accion: 'Eliminar',
         },
       })

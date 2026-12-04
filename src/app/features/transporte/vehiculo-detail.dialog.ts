@@ -95,7 +95,7 @@ import { ViajeFormDialog } from './viaje-form.dialog';
             <mat-icon>local_shipping</mat-icon> Nuevo viaje
           </button>
           <button mat-stroked-button *hasPermission="'transporte:crear'" (click)="nuevoGasto()">
-            <mat-icon>receipt_long</mat-icon> Gasto general
+            <mat-icon>receipt_long</mat-icon> Nuevo gasto general
           </button>
         </div>
 

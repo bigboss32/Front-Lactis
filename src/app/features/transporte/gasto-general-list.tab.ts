@@ -76,7 +76,7 @@ export class GastoGeneralListTab implements OnInit {
   /**
    * Las columnas que dicen algo en las filas a la vista. El concepto, el odómetro y el adjunto que
    * nadie llenó no salen: una columna entera de «—» solo estorba. «Vehículo» no sale con un solo
-   * vehículo, y «Pagó» solo cuando alguna fila no la pagó la caja de la turbo. Fecha, categoría,
+   * vehículo, y «Quién puso la plata» solo cuando alguna fila no la pagó la caja de la turbo. Fecha, categoría,
    * valor y acciones se ven siempre.
    */
   readonly columnas = computed(() => {
@@ -212,7 +212,7 @@ export class GastoGeneralListTab implements OnInit {
     return etiquetaPagador(gasto.pagado_por, gasto.pagado_por_nombre);
   }
 
-  /** Lo que dice el «Pagó» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
+  /** Lo que dice «Quién puso la plata» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
   explicacionPago(gasto: VehiculoGasto): string | null {
     return explicacionPagador(gasto.pagado_por, gasto.pagado_por_nombre);
   }

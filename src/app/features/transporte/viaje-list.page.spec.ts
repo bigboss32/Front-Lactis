@@ -25,7 +25,7 @@ import { ViajesService } from './viajes.service';
 
 /**
  * La lista de viajes con la plata de la turbo arriba, lo que falta cobrar de cada viaje, las notas
- * de "el chofer puso" / "la quesera puso" y lo que se esconde cuando no dice nada (el vehículo con
+ * de "el conductor puso" / "la quesera puso" y lo que se esconde cuando no dice nada (el vehículo con
  * un solo camión, el conductor que nadie anotó). Lo de siempre (filtros, tabla) no se vuelve a
  * probar aquí.
  */
@@ -71,7 +71,7 @@ function viaje(numero: number, extra: Partial<Viaje> = {}): Viaje {
 }
 
 /**
- * Un viaje donde el chofer puso 120.000 y la quesera 30.000 (lo demás salió de la caja). De sus
+ * Un viaje donde el conductor puso 120.000 y la quesera 30.000 (lo demás salió de la caja). De sus
  * 900.000 de fletes se cobraron 800.000: le faltan 100.000 por cobrar.
  */
 const CON_PLATA_AJENA = viaje(1, {
@@ -228,7 +228,7 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(franja()).toEqual({
         'Caja de la turbo': '$ 850.000',
         'Debe la turbo': '$ 340.000',
-        'Por cobrar': '$ 200.000',
+        'Por cobrar hoy': '$ 200.000',
       });
       const [hasta, vehiculo] = caja.estado.calls.mostRecent().args;
       expect(hasta).toBe(dateToIso(hoyDate()));
@@ -252,7 +252,7 @@ describe('ViajeListPage: la plata de la turbo', () => {
       }
     });
 
-    it('«Por cobrar» conserva su ayuda: no cuenta los fletes de viajes que todavía no salen', async () => {
+    it('«Por cobrar hoy» conserva su ayuda: no cuenta los fletes de viajes que todavía no salen', async () => {
       await armar();
       const porCobrar = fixture.debugElement.queryAll(By.css('.franja-item'))[2];
       expect(porCobrar.injector.get(MatTooltip).message).toBe(
@@ -589,7 +589,7 @@ describe('ViajeListPage: la plata de la turbo', () => {
     it('trae Nº, salida, ruta, vehículo, conductor, las tres cifras y el estado; ya no la columna «Cobrado»', async () => {
       await armar(); // dos vehículos: «Vehículo» a la vista
       expect(encabezados()).toEqual([
-        'Nº', 'Salida', 'Ruta', 'Vehículo', 'Conductor', 'Ingresos', 'Gastos', 'Utilidad', 'Estado', '',
+        'Nº', 'Salida', 'Ruta', 'Vehículo', 'Conductor', 'Fletes', 'Gastos', 'Utilidad', 'Estado', '',
       ]);
       expect(fixture.nativeElement.querySelector('td[data-label="Cobrado"]')).toBeNull();
     });
@@ -600,30 +600,30 @@ describe('ViajeListPage: la plata de la turbo', () => {
       const alaDerecha = ths
         .filter((th) => th.querySelector('.mat-sort-header-container.mat-sort-header-position-before'))
         .map((th) => limpio(th.textContent));
-      expect(alaDerecha).toEqual(['Ingresos', 'Gastos', 'Utilidad']);
+      expect(alaDerecha).toEqual(['Fletes', 'Gastos', 'Utilidad']);
     });
 
-    it('las notas se parten solo antes de la cifra: «por cobrar» y «chofer puso» no se separan', async () => {
+    it('las notas se parten solo antes de la cifra: «por cobrar» y «conductor puso» no se separan', async () => {
       await armar();
       const porCobrar = fixture.nativeElement.querySelector('.nota-por-cobrar') as HTMLElement;
       expect(porCobrar.textContent).toContain('por\u00a0cobrar');
       const puso = (Array.from(fixture.nativeElement.querySelectorAll('.nota-puso')) as HTMLElement[]).map(
         (n) => n.textContent ?? '',
       );
-      expect(puso[0]).toContain('chofer\u00a0puso');
+      expect(puso[0]).toContain('conductor\u00a0puso');
       expect(puso[1]).toContain('quesera\u00a0puso');
     });
 
-    it('bajo Ingresos dice lo que FALTA cobrar del viaje, solo si falta algo', async () => {
+    it('bajo Fletes dice lo que FALTA cobrar del viaje, solo si falta algo', async () => {
       await armar();
-      expect(limpio(celda(0, 'Ingresos').textContent)).toBe('$ 900.000 por cobrar $ 100.000');
+      expect(limpio(celda(0, 'Fletes').textContent)).toBe('$ 900.000 por cobrar $ 100.000');
       // Sin nada por cobrar, solo la cifra: un «por cobrar $ 0» no diría nada.
-      expect(limpio(celda(1, 'Ingresos').textContent)).toBe('$ 900.000');
-      expect(limpio(celda(2, 'Ingresos').textContent)).toBe('$ 900.000');
+      expect(limpio(celda(1, 'Fletes').textContent)).toBe('$ 900.000');
+      expect(limpio(celda(2, 'Fletes').textContent)).toBe('$ 900.000');
       expect(fixture.nativeElement.querySelectorAll('.nota-por-cobrar').length).toBe(1);
     });
 
-    it('lo por cobrar es el saldo de los fletes, no «ingresos − cobrado»: el queso propio no se cobra', async () => {
+    it('lo por cobrar es el saldo de los fletes, no «fletes − cobrado»: el queso de la quesera no se cobra', async () => {
       await armar((_, v) => {
         v.respuesta = of(
           pagina([
@@ -637,7 +637,7 @@ describe('ViajeListPage: la plata de la turbo', () => {
           ]),
         );
       });
-      const ingresos = limpio(celda(0, 'Ingresos').textContent);
+      const ingresos = limpio(celda(0, 'Fletes').textContent);
       expect(ingresos).toBe('$ 900.000 por cobrar $ 200.000');
       expect(ingresos).not.toContain('$ 400.000');
     });
@@ -657,16 +657,16 @@ describe('ViajeListPage: la plata de la turbo', () => {
           ]),
         );
       });
-      expect(limpio(celda(0, 'Ingresos').textContent)).toBe('$ 0');
+      expect(limpio(celda(0, 'Fletes').textContent)).toBe('$ 0');
       // Redondeado diría «por cobrar $ 0», que se lee como «no falta nada».
-      expect(limpio(celda(1, 'Ingresos').textContent)).toBe('$ 900.000 por cobrar $ 0,40');
+      expect(limpio(celda(1, 'Fletes').textContent)).toBe('$ 900.000 por cobrar $ 0,40');
     });
 
-    it('dice dónde el chofer o la quesera pusieron plata, con cuánto, como nota bajo los gastos', async () => {
+    it('dice dónde el conductor o la quesera pusieron plata, con cuánto, como nota bajo los gastos', async () => {
       await armar();
       const gastos = limpio(celda(0, 'Gastos').textContent);
       expect(gastos).toContain('$ 400.000');
-      expect(gastos).toContain('chofer puso $ 120.000');
+      expect(gastos).toContain('conductor puso $ 120.000');
       expect(gastos).toContain('quesera puso $ 30.000');
     });
 
@@ -724,7 +724,7 @@ describe('ViajeListPage: la plata de la turbo', () => {
         expect(ayuda).toContain('no salió de la caja');
         expect(ayuda).toContain('«Caja y deudas»');
       }
-      expect(chofer).toContain('El chofer puso esta plata de su bolsillo');
+      expect(chofer).toContain('El conductor puso esta plata de su bolsillo');
       expect(quesera).toContain('La quesera puso esta plata directamente');
       expect(componente.ayudaQuienPuso(CON_PLATA_AJENA, 'fiado')).toContain('Si ya se pagaron, se ve en «Caja y deudas»');
     });
@@ -733,7 +733,7 @@ describe('ViajeListPage: la plata de la turbo', () => {
       await armar();
       const anulado = { ...CON_PLATA_AJENA, estado: 'anulado' };
       expect(componente.ayudaQuienPuso(anulado, 'chofer')).toBe(
-        'Viaje anulado: lo que puso el chofer ya no cuenta en las deudas de la turbo',
+        'Viaje anulado: lo que puso el conductor ya no cuenta en las deudas de la turbo',
       );
       expect(componente.ayudaQuienPuso(anulado, 'quesera')).toBe(
         'Viaje anulado: lo que puso la quesera ya no cuenta en las deudas de la turbo',
@@ -758,7 +758,7 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(encabezados()).not.toContain('Conductor');
       expect(fixture.nativeElement.querySelector('td[data-label="Conductor"]')).toBeNull();
       // Las cifras siguen todas.
-      expect(encabezados()).toContain('Ingresos');
+      expect(encabezados()).toContain('Fletes');
       expect(encabezados()).toContain('Utilidad');
     });
 
@@ -782,6 +782,26 @@ describe('ViajeListPage: la plata de la turbo', () => {
       const conductor = celda(0, 'Salida').querySelector('.conductor-salida') as HTMLElement;
       expect(limpio(conductor.textContent)).toBe('· Yojan Pérez');
       expect(limpio(conductor.querySelector('.separador')?.textContent)).toBe('·');
+    });
+  });
+
+  describe('sin viajes', () => {
+    const vacio = (): string =>
+      limpio((fixture.nativeElement.querySelector('.empty-state p') as HTMLElement | null)?.textContent);
+
+    it('sin filtros, a quien puede crear le dice cómo registrar el primero', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(pagina<Viaje>([]));
+      });
+      expect(vacio()).toBe('Todavía no hay viajes. Registre el primero con «Nuevo viaje».');
+    });
+
+    it('sin permiso transporte:crear dice solo «Todavía no hay viajes.»: no manda a un botón que no tiene', async () => {
+      tienePermisos = false;
+      await armar((_, v) => {
+        v.respuesta = of(pagina<Viaje>([]));
+      });
+      expect(vacio()).toBe('Todavía no hay viajes.');
     });
   });
 

@@ -17,7 +17,7 @@ import { VehiculosService } from './vehiculos.service';
 /**
  * La pestaña de gastos generales: sigue pidiendo solo los gastos sin viaje, la tabla solo muestra
  * lo que dice algo (el concepto, el odómetro y el adjunto que nadie llenó, y el «Vehículo» de un
- * solo camión, no salen; la fecha, la categoría y la plata siempre), «Pagó» es texto y no un chip
+ * solo camión, no salen; la fecha, la categoría y la plata siempre), «Quién puso la plata» es texto y no un chip
  * de color, y la acción «Nuevo gasto general» va en la banda de los filtros sin perderse.
  */
 
@@ -162,6 +162,8 @@ describe('GastoGeneralListTab', () => {
       });
       expect(componente.columnas()).toEqual(['fecha', 'categoria', 'valor', 'acciones']);
       expect(encabezados()).toEqual(['Fecha', 'Categoría', 'Valor']);
+      // Todo lo pagó la caja: «Quién puso la plata» no sale, ni su «Caja de la turbo».
+      expect(fixture.nativeElement.querySelector('.pago-caja')).toBeNull();
       expect(celdas('Categoría')).toEqual(['Parqueadero', 'Lavada']);
       // La plata no se toca: cada fila sigue con su valor.
       expect(celdas('Valor')).toEqual(['$ 60.000', '$ 25.000']);
@@ -190,7 +192,7 @@ describe('GastoGeneralListTab', () => {
       expect(celdas('Adjunto')[1]).toBe('—');
     });
 
-    it('«Pagó» sale solo si alguien distinto de la caja puso la plata, y como texto, no como chip', async () => {
+    it('«Quién puso la plata» sale solo si alguien distinto de la caja la puso, y como texto, no como chip', async () => {
       await armar((g) => {
         g.respuesta = of(
           pagina([
@@ -201,10 +203,18 @@ describe('GastoGeneralListTab', () => {
         );
       });
       expect(componente.columnas()).toEqual(['fecha', 'categoria', 'valor', 'pago', 'acciones']);
-      expect(celdas('Pagó')).toEqual(['Chofer: Yojan', 'Fiado: Bomba Texaco', '']);
-      const pagos = todos('td[data-label="Pagó"] .pago');
+      expect(encabezados()).toContain('Quién puso la plata');
+      expect(celdas('Quién puso la plata')).toEqual(['Conductor: Yojan', 'Quedó fiado: Bomba Texaco', 'Caja de la turbo']);
+      // Lo de la caja también lo dice: una casilla en blanco no dice quién pagó. En la ficha del
+      // celular esa casilla sigue sin pintarse (f-vacia), como antes.
+      const celdaCaja = todos('tr.mat-mdc-row td[data-label="Quién puso la plata"]')[2];
+      expect(celdaCaja.querySelector('.pago-caja')?.textContent?.trim()).toBe('Caja de la turbo');
+      expect(celdaCaja.querySelector('.pago')).toBeNull();
+      expect(celdaCaja.classList).toContain('f-vacia');
+      expect(todos('td.f-vacia[data-label="Quién puso la plata"]').length).toBe(1);
+      const pagos = todos('td[data-label="Quién puso la plata"] .pago');
       // La explicación sigue al pasar el mouse: lo fiado no lo «puso» nadie.
-      expect(pagos[0].getAttribute('title')).toBe('Esta plata la puso: Chofer: Yojan');
+      expect(pagos[0].getAttribute('title')).toBe('Esta plata la puso el conductor Yojan, de su bolsillo');
       expect(pagos[1].getAttribute('title')).toContain('Quedó debiendo a Bomba Texaco (fiado)');
       expect(fixture.nativeElement.querySelector('app-pago-chip')).toBeNull();
     });

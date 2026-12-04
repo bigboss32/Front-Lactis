@@ -464,7 +464,16 @@ describe('MovimientoFormDialog', () => {
 
       dialogo.form.controls.contraparte.setValue('conductor');
       await estabilizar();
-      expect(dialogo.puedeGuardar()).toBeFalse(); // chofer sin nombre
+      expect(dialogo.puedeGuardar()).toBeFalse(); // conductor sin nombre
+      // Se dice «conductor», como en el resto del módulo.
+      expect(texto()).toContain('Nombre del conductor');
+      expect(
+        texto().replace(/\s+/g, ' '),
+      ).not.toContain('chofer');
+      const prestamista = fixture.nativeElement.querySelector(
+        '[formcontrolname="contraparte"] .mat-mdc-select-value-text',
+      ) as HTMLElement;
+      expect(prestamista.textContent?.trim()).toBe('Un conductor');
 
       dialogo.form.controls.contraparte_nombre.setValue('  Yojan   Pérez ');
       await estabilizar();
@@ -489,7 +498,7 @@ describe('MovimientoFormDialog', () => {
       await estabilizar();
       expect(dialogo.puedeGuardar()).toBeTrue();
       expect(texto()).toContain('El administrador');
-      expect(texto()).not.toContain('Nombre del chofer');
+      expect(texto()).not.toContain('Nombre del conductor');
 
       await dialogo.guardar();
 
@@ -610,7 +619,8 @@ describe('MovimientoFormDialog', () => {
       expect(texto()).toContain('Le presté plata a la turbo');
       expect(texto()).toContain('La turbo paga lo que debe');
       expect(texto()).toContain('Puse plata que no se devuelve');
-      expect(texto()).toContain('Saqué utilidades de la caja');
+      expect(texto()).toContain('Saqué plata de la caja');
+      expect(texto()).not.toContain('utilidades');
     });
 
     it('con un solo vehículo lo deja elegido (el caso real: la turbo)', async () => {
@@ -627,6 +637,41 @@ describe('MovimientoFormDialog', () => {
   });
 
   describe('lo que se ve (poco texto, nada de sobra)', () => {
+    it('la pregunta «¿Qué pasó con la plata?» se ve y nombra el grupo de opciones', async () => {
+      await abrir(null);
+      const pregunta = fixture.nativeElement.querySelector('#pregunta-tipo') as HTMLElement;
+      expect(pregunta).not.toBeNull();
+      expect(pregunta.textContent?.trim()).toBe('¿Qué pasó con la plata?');
+      const grupo = fixture.nativeElement.querySelector('mat-radio-group') as HTMLElement;
+      expect(grupo.getAttribute('aria-labelledby')).toBe('pregunta-tipo');
+      expect(grupo.hasAttribute('aria-label')).toBeFalse();
+    });
+
+    it('cada opción empieza con el nombre con que sale en la lista de movimientos', async () => {
+      await abrir(null);
+      const frases = (Array.from(fixture.nativeElement.querySelectorAll('.frase')) as HTMLElement[]).map(
+        (f) => (f.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      );
+      expect(frases).toEqual([
+        'Préstamo: Le presté plata a la turbo',
+        'Pago de deuda: La turbo paga lo que debe',
+        'Aporte: Puse plata que no se devuelve',
+        'Retiro: Saqué plata de la caja',
+      ]);
+      // El nombre va resaltado; la frase, en letra normal.
+      expect(
+        (Array.from(fixture.nativeElement.querySelectorAll('.frase strong')) as HTMLElement[]).map((s) => s.textContent),
+      ).toEqual(['Préstamo:', 'Pago de deuda:', 'Aporte:', 'Retiro:']);
+    });
+
+    it('la deuda elegida dice a quién y cuánto se le debe («— se le debe $X»)', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera' });
+      const elegida = fixture.nativeElement.querySelector(
+        '[formcontrolname="deuda"] .mat-mdc-select-value-text',
+      ) as HTMLElement;
+      expect((elegida.textContent ?? '').replace(/\s+/g, ' ').trim()).toBe('La quesera — se le debe $ 250.000');
+    });
+
     it('cada opción lleva su ayuda corta, que sigue diciendo qué pasa con la caja y con la deuda', async () => {
       await abrir(null);
       const ayudas = (Array.from(fixture.nativeElement.querySelectorAll('.ayuda-tipo')) as HTMLElement[]).map(
@@ -687,7 +732,7 @@ describe('MovimientoFormDialog', () => {
     it('en un pago lo que se debe va debajo del valor (donde evita pagar de más), no también bajo «¿A quién le paga?»', async () => {
       await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera' });
       expect(pistasDe('deuda')).toEqual([]);
-      expect(pistasDe('valor')).toEqual(['Debe $ 250.000']);
+      expect(pistasDe('valor')).toEqual(['La turbo le debe $ 250.000']);
     });
   });
 });

@@ -16,6 +16,7 @@ import {
 } from '../../core/models';
 import { AppChart } from '../../shared/chart';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
+import { nombreDelCliente } from './caja-calculos';
 import { CajaTurboService } from './caja.service';
 import { TransporteResumenPage } from './resumen.page';
 import { VehiculosService } from './vehiculos.service';
@@ -281,6 +282,10 @@ describe('TransporteResumenPage', () => {
   const subTarjeta = (titulo: string): string =>
     limpio(tarjetaDe(titulo)?.querySelector('.sub')?.textContent ?? null);
 
+  /** Todas las líneas de apoyo de una tarjeta, en orden. */
+  const subsDe = (titulo: string): string[] =>
+    Array.from(tarjetaDe(titulo)?.querySelectorAll('.sub') ?? []).map((p) => limpio(p.textContent));
+
   /** Los títulos de todas las tarjetas de cifras que se ven. */
   const titulos = (): string[] => tarjetas().map((c) => limpio(c.querySelector('.titulo')?.textContent ?? null));
 
@@ -323,35 +328,35 @@ describe('TransporteResumenPage', () => {
 
     it('conserva las tarjetas del período con las cifras del servidor', async () => {
       await armar();
-      expect(tarjeta('Viajes realizados')).toBe('4');
-      expect(tarjeta('Ingresos de terceros')).toBe('$ 1.000.000');
-      expect(tarjeta('Queso propio (interno)')).toBe('$ 200.000');
-      expect(tarjeta('Utilidad neta')).toBe('$ 700.000');
+      expect(tarjeta('Viajes del período')).toBe('4');
+      expect(tarjeta('Fletes de clientes')).toBe('$ 1.000.000');
+      expect(tarjeta('Queso de la quesera')).toBe('$ 200.000');
+      expect(tarjeta('Utilidad del período')).toBe('$ 700.000');
     });
 
     it('los viajes dicen los kilos y los kilómetros, sin las partes en cero', async () => {
       await armar();
-      expect(subTarjeta('Viajes realizados')).toBe('4.000 kg transportados · 800 km recorridos');
+      expect(subTarjeta('Viajes del período')).toBe('4.000 kg transportados · 800 km recorridos');
     });
 
     it('un «0 km recorridos» no se escribe, y sin kilos ni kilómetros no queda línea', async () => {
       await armar((v) => {
         v.respuesta = of(resumen({ kilometros: '0' }));
       });
-      expect(subTarjeta('Viajes realizados')).toBe('4.000 kg transportados');
+      expect(subTarjeta('Viajes del período')).toBe('4.000 kg transportados');
 
       viajes.respuesta = of(resumen({ kilometros: '0', kilos_transportados: '0' }));
       await componente.cargar();
       await estabilizar();
-      expect(tarjeta('Viajes realizados')).toBe('4');
-      expect(tarjetaDe('Viajes realizados')!.querySelector('.sub')).toBeNull();
+      expect(tarjeta('Viajes del período')).toBe('4');
+      expect(tarjetaDe('Viajes del período')!.querySelector('.sub')).toBeNull();
     });
 
-    it('los gastos del período suman vehículo + conductores + mantenimientos + documentos', async () => {
+    it('los gastos del período suman gastos del vehículo + pago a conductores + mantenimientos + documentos', async () => {
       await armar();
       expect(tarjeta('Gastos del período')).toBe('$ 500.000');
       expect(subTarjeta('Gastos del período')).toBe(
-        'Vehículo $ 300.000 · Conductores $ 100.000 · Mantenimientos $ 50.000 · Documentos $ 50.000',
+        'Gastos del vehículo $ 300.000 · Pago a conductores $ 100.000 · Mantenimientos $ 50.000 · Documentos $ 50.000',
       );
     });
 
@@ -361,7 +366,7 @@ describe('TransporteResumenPage', () => {
       });
       // Lo que se lee abajo (300.000 + 100.000) suma exacto la cifra grande.
       expect(tarjeta('Gastos del período')).toBe('$ 400.000');
-      expect(subTarjeta('Gastos del período')).toBe('Vehículo $ 300.000 · Conductores $ 100.000');
+      expect(subTarjeta('Gastos del período')).toBe('Gastos del vehículo $ 300.000 · Pago a conductores $ 100.000');
       expect(subTarjeta('Gastos del período')).not.toContain('Mantenimientos');
       expect(subTarjeta('Gastos del período')).not.toContain('Documentos');
     });
@@ -380,7 +385,7 @@ describe('TransporteResumenPage', () => {
       // 300.000,25 + 100.000,50 + 0,10 = 400.000,85 (sumado en centavos, sin errores de coma flotante).
       expect(tarjeta('Gastos del período')).toBe('$ 400.000,85');
       expect(subTarjeta('Gastos del período')).toBe(
-        'Vehículo $ 300.000,25 · Conductores $ 100.000,50 · Mantenimientos $ 0,10',
+        'Gastos del vehículo $ 300.000,25 · Pago a conductores $ 100.000,50 · Mantenimientos $ 0,10',
       );
     });
 
@@ -392,13 +397,13 @@ describe('TransporteResumenPage', () => {
       expect(tarjetaDe('Gastos del período')!.querySelector('.sub')).toBeNull();
     });
 
-    it('la cuenta de la utilidad va plegada y conserva la utilidad operativa', async () => {
+    it('la cuenta de la utilidad va plegada y conserva la utilidad sin mantenimientos ni documentos', async () => {
       await armar();
       const explicacion = fixture.nativeElement.querySelector('details.explicacion') as HTMLDetailsElement;
       expect(limpio(explicacion.querySelector('summary')?.textContent ?? null)).toBe('¿Cómo se calcula?');
       expect(explicacion.open).toBeFalse();
       expect(limpio(explicacion.textContent)).toContain(
-        'Antes de mantenimientos y documentos (utilidad operativa): $ 800.000.',
+        'Sin contar mantenimientos ni documentos, la utilidad sería $ 800.000.',
       );
     });
 
@@ -413,14 +418,14 @@ describe('TransporteResumenPage', () => {
         );
       });
       expect(componente.errorCarga()).toBe('El resumen no está disponible.');
-      expect(tarjeta('Utilidad neta')).toBeNull();
+      expect(tarjeta('Utilidad del período')).toBeNull();
       expect(tarjeta('Caja de la turbo')).toBeNull();
       expect(texto()).toContain('El resumen no está disponible.');
     });
 
     it('sin rango de fechas no consulta y no deja cifras de un rango anterior', async () => {
       await armar();
-      expect(tarjeta('Utilidad neta')).not.toBeNull();
+      expect(tarjeta('Utilidad del período')).not.toBeNull();
       const antes = viajes.resumen.calls.count();
 
       componente.hasta.setValue(null);
@@ -502,12 +507,12 @@ describe('TransporteResumenPage', () => {
   });
 
   describe('la caja de la turbo', () => {
-    it('muestra caja, deuda y posición neta con centavos, y enlaza a Caja y deudas desde el título', async () => {
+    it('muestra caja, deuda y «si cobra y paga todo» con centavos, y enlaza a Caja y deudas desde el título', async () => {
       await armar();
       expect(tarjeta('Caja de la turbo')).toBe('$ 850.000');
       // La cifra es un saldo (lo que se debe menos lo ya pagado: 300.000 − 50.000), no lo prestado.
       expect(tarjeta('Debe la turbo')).toBe('$ 250.000');
-      expect(tarjeta('Posición neta')).toBe('$ 800.000');
+      expect(tarjeta('Si cobra y paga todo, quedaría')).toBe('$ 800.000');
 
       const encabezado = fixture.nativeElement.querySelector('.seccion-header') as HTMLElement;
       expect(limpio(encabezado.querySelector('h2')?.textContent ?? null)).toBe('La caja de la turbo al 31/03/2026');
@@ -522,14 +527,16 @@ describe('TransporteResumenPage', () => {
       expect(tarjeta('Por cobrar')).toBe('$ 200.000');
       expect(titulos().filter((t) => t.startsWith('Por cobrar'))).toEqual(['Por cobrar']);
       expect(tarjetaDe('Por cobrar')!.closest('a')?.getAttribute('href')).toBe('/transporte/cartera');
+      // Que se puede abrir lo dice con texto: en el celular el tooltip no se ve.
+      expect(subsDe('Por cobrar')).toEqual(['Ver la cartera →']);
       // Las tres cifras a la vista suman la grande: 850.000 + 200.000 − 250.000 = 800.000.
-      expect(subTarjeta('Posición neta')).toBe('Caja + por cobrar − lo que debe');
+      expect(subTarjeta('Si cobra y paga todo, quedaría')).toBe('Caja + por cobrar − lo que debe');
     });
 
-    it('si no coinciden van las dos, cada una con su fecha, y la posición neta dice cuál suma', async () => {
+    it('si no coinciden van las dos, cada una con su fecha, y «si cobra y paga todo» dice cuál suma', async () => {
       // El rango terminó el 31/03 y después se cobró algo: la cartera de hoy (200.000) ya no es la
-      // que entra en la posición neta. Sin la del corte, Caja + «Por cobrar hoy» − Debe no daba la
-      // Posición neta que se ve.
+      // que entra en «Si cobra y paga todo, quedaría». Sin la del corte, Caja + «Por cobrar hoy» −
+      // Debe no daba la cifra que se ve.
       await armar((_, c) => {
         c.respuestaCaja = of({
           ...CAJA,
@@ -539,16 +546,19 @@ describe('TransporteResumenPage', () => {
       expect(tarjeta('Por cobrar hoy')).toBe('$ 200.000');
       expect(tarjeta('Por cobrar al 31/03/2026')).toBe('$ 260.000,50');
       expect(tarjeta('Por cobrar')).toBeNull();
-      expect(subTarjeta('Posición neta')).toBe('Caja + por cobrar al 31/03/2026 − lo que debe');
+      expect(subTarjeta('Si cobra y paga todo, quedaría')).toBe('Caja + por cobrar al 31/03/2026 − lo que debe');
       // Las tres cifras de la cuenta suman la grande: 850.000 + 260.000,50 − 250.000 = 860.000,50.
       expect(tarjeta('Caja de la turbo')).toBe('$ 850.000');
       expect(tarjeta('Debe la turbo')).toBe('$ 250.000');
-      expect(tarjeta('Posición neta')).toBe('$ 860.000,50');
+      expect(tarjeta('Si cobra y paga todo, quedaría')).toBe('$ 860.000,50');
       // La de hoy es la que abre la cartera (es la misma cifra que se ve allá); la del corte no.
       expect(tarjetaDe('Por cobrar hoy')!.closest('a')?.getAttribute('href')).toBe('/transporte/cartera');
       expect(tarjetaDe('Por cobrar al 31/03/2026')!.closest('a')).toBeNull();
       // Con el corte en el pasado la diferencia también es lo cobrado después: solo se dice qué es.
       expect(subTarjeta('Por cobrar hoy')).toBe('Toda la cartera de fletes');
+      // Solo la tarjeta que abre la cartera dice «Ver la cartera →»; la del corte no es un enlace.
+      expect(subsDe('Por cobrar hoy')).toEqual(['Toda la cartera de fletes', 'Ver la cartera →']);
+      expect(subsDe('Por cobrar al 31/03/2026')).toEqual([]);
     });
 
     it('«Por cobrar hoy» lleva sus centavos, como la cartera a la que enlaza', async () => {
@@ -582,7 +592,7 @@ describe('TransporteResumenPage', () => {
       await armar((_, c) => {
         c.respuestaCaja = throwError(() => new Error('sin red'));
       });
-      expect(tarjeta('Utilidad neta')).toBe('$ 700.000');
+      expect(tarjeta('Utilidad del período')).toBe('$ 700.000');
       expect(tarjeta('Caja de la turbo')).toBeNull();
       expect(texto()).toContain('No se pudo consultar la caja de la turbo');
       expect(texto()).toContain('Esto no quiere decir que esté en cero');
@@ -590,7 +600,7 @@ describe('TransporteResumenPage', () => {
       expect(tarjeta('Por cobrar hoy')).toBe('$ 200.000');
       expect(subTarjeta('Por cobrar hoy')).toBe('Toda la cartera de fletes');
       // Los indicadores no dependen de la caja.
-      expect(indicador('Margen')).not.toBeNull();
+      expect(indicador('Utilidad sobre los fletes')).not.toBeNull();
     });
 
     it('«Reintentar» consulta otra vez solo la caja', async () => {
@@ -621,35 +631,35 @@ describe('TransporteResumenPage', () => {
   });
 
   describe('indicadores', () => {
-    it('van en una sola lista: margen, por km, por kilo y utilidad promedio por viaje', async () => {
+    it('van en una sola lista: utilidad sobre los fletes, por km, por kilo y utilidad promedio por viaje', async () => {
       await armar();
-      expect(indicador('Margen')?.valor).toContain('58,3');
-      expect(indicador('Ingreso por km')?.valor).toBe('$ 1.500');
-      expect(indicador('Costo por km')?.valor).toBe('$ 625');
-      expect(indicador('Ingreso por kilo')?.valor).toBe('$ 300');
-      expect(indicador('Costo por kilo')?.valor).toBe('$ 125');
+      expect(indicador('Utilidad sobre los fletes')?.valor).toContain('58,3');
+      expect(indicador('Fletes por km')?.valor).toBe('$ 1.500');
+      expect(indicador('Gastos por km')?.valor).toBe('$ 625');
+      expect(indicador('Fletes por kilo')?.valor).toBe('$ 300');
+      expect(indicador('Gastos por kilo')?.valor).toBe('$ 125');
       expect(indicador('Utilidad promedio por viaje')?.valor).toBe('$ 175.000');
       // Seis renglones en una tarjeta, no seis tarjetas de cifra.
       expect(fixture.nativeElement.querySelectorAll('.indicadores-card .indicador').length).toBe(6);
-      expect(tarjeta('Margen')).toBeNull();
+      expect(tarjeta('Utilidad sobre los fletes')).toBeNull();
       // Con cifra no hay motivo que dar.
-      expect(indicador('Margen')?.motivo).toBeNull();
+      expect(indicador('Utilidad sobre los fletes')?.motivo).toBeNull();
     });
 
     it('un «—» siempre dice por qué, y nunca NaN ni Infinity', async () => {
       await armar((v) => {
         v.respuesta = of(resumen({ kilometros: '0', kilos_transportados: '0' }));
       });
-      expect(indicador('Ingreso por km')).toEqual({ valor: '—', motivo: 'sin kilómetros registrados', negativo: false });
-      expect(indicador('Costo por km')).toEqual({ valor: '—', motivo: 'sin kilómetros registrados', negativo: false });
-      expect(indicador('Ingreso por kilo')).toEqual({ valor: '—', motivo: 'sin kilos en el período', negativo: false });
-      expect(indicador('Costo por kilo')).toEqual({ valor: '—', motivo: 'sin kilos en el período', negativo: false });
-      expect(indicador('Margen')?.valor).toContain('58,3');
+      expect(indicador('Fletes por km')).toEqual({ valor: '—', motivo: 'sin kilómetros registrados', negativo: false });
+      expect(indicador('Gastos por km')).toEqual({ valor: '—', motivo: 'sin kilómetros registrados', negativo: false });
+      expect(indicador('Fletes por kilo')).toEqual({ valor: '—', motivo: 'sin kilos en el período', negativo: false });
+      expect(indicador('Gastos por kilo')).toEqual({ valor: '—', motivo: 'sin kilos en el período', negativo: false });
+      expect(indicador('Utilidad sobre los fletes')?.valor).toContain('58,3');
       expect(texto()).not.toContain('NaN');
       expect(texto()).not.toContain('Infinity');
     });
 
-    it('sin ingresos el margen dice por qué, y una utilidad por viaje negativa va en rojo', async () => {
+    it('sin fletes la utilidad sobre los fletes dice por qué, y una utilidad por viaje negativa va en rojo', async () => {
       await armar((v) => {
         v.respuesta = of(
           resumen({
@@ -661,30 +671,30 @@ describe('TransporteResumenPage', () => {
           }),
         );
       });
-      expect(indicador('Margen')).toEqual({ valor: '—', motivo: 'sin ingresos en el período', negativo: false });
+      expect(indicador('Utilidad sobre los fletes')).toEqual({ valor: '—', motivo: 'sin fletes en el período', negativo: false });
       expect(indicador('Utilidad promedio por viaje')?.valor).toMatch(/-\s?\$\s?125\.000/);
       expect(indicador('Utilidad promedio por viaje')?.negativo).toBeTrue();
-      expect(indicador('Ingreso por km')?.valor).toBe('$ 0');
+      expect(indicador('Fletes por km')?.valor).toBe('$ 0');
     });
 
     it('con fletes que no se miden en kilos lo «por kilo» no se calcula, y lo dice', async () => {
       await armar((v) => {
         v.respuesta = of(resumen({ ingresos_sin_kilos: '50000' }));
       });
-      expect(indicador('Ingreso por kilo')).toEqual({
+      expect(indicador('Fletes por kilo')).toEqual({
         valor: '—',
         motivo: 'hay fletes que no se miden en kilos',
         negativo: false,
       });
-      expect(indicador('Costo por kilo')?.motivo).toBe('hay fletes que no se miden en kilos');
+      expect(indicador('Gastos por kilo')?.motivo).toBe('hay fletes que no se miden en kilos');
     });
 
-    it('sin viajes ni ingresos, una sola línea en vez de seis «—»', async () => {
+    it('sin viajes ni fletes, una sola línea en vez de seis «—»', async () => {
       await armar((v, c) => {
         v.respuesta = of(resumen(PERIODO_VACIO));
         c.respuestaAnalisis = of(analisis([], []));
       });
-      expect(texto()).toContain('Sin viajes ni ingresos en el período');
+      expect(texto()).toContain('Sin viajes ni fletes en el período: no hay indicadores que calcular.');
       expect(fixture.nativeElement.querySelector('.lista-indicadores')).toBeNull();
       expect(texto()).not.toContain('NaN');
       expect(texto()).not.toContain('Infinity');
@@ -697,7 +707,13 @@ describe('TransporteResumenPage', () => {
       ) as HTMLDetailsElement;
       expect(explicacion.open).toBeFalse();
       expect(limpio(explicacion.querySelector('summary')?.textContent ?? null)).toBe('¿Cómo se calcula?');
-      expect(limpio(explicacion.textContent)).toContain('Margen: utilidad neta ÷ ingresos.');
+      expect(limpio(explicacion.textContent)).toContain(
+        'Utilidad sobre los fletes: utilidad del período ÷ fletes. Por ejemplo, 20 % quiere decir que de cada $ 100 de fletes quedaron $ 20.',
+      );
+      expect(limpio(explicacion.textContent)).toContain(
+        'Utilidad promedio por viaje: utilidad del período ÷ viajes del período.',
+      );
+      expect(limpio(explicacion.textContent)).toContain('Los fletes incluyen el queso de la quesera');
     });
 
     it('avisa que lo «por km» sale más alto cuando hay viajes sin odómetro', async () => {
@@ -726,7 +742,7 @@ describe('TransporteResumenPage', () => {
         v.respuesta = of(resumen({ kilometros: '0' }));
         c.respuestaAnalisis = of(analisis([viaje(1, { kilometros: null }), viaje(2, { kilometros: null })]));
       });
-      expect(indicador('Ingreso por km')?.motivo).toBe('sin kilómetros registrados');
+      expect(indicador('Fletes por km')?.motivo).toBe('sin kilómetros registrados');
       expect(texto()).not.toContain('salen más altos de lo real');
     });
   });
@@ -734,10 +750,10 @@ describe('TransporteResumenPage', () => {
   describe('gráficas del período', () => {
     it('con datos dibuja la serie por mes y la dona de los gastos del vehículo', async () => {
       await armar();
-      expect(grafica('Ingresos, gastos y utilidad por mes')?.querySelector('app-chart')).not.toBeNull();
+      expect(grafica('Fletes, gastos y utilidad por mes')?.querySelector('app-chart')).not.toBeNull();
       expect(grafica('Gastos del vehículo por categoría')?.querySelector('app-chart')).not.toBeNull();
       // El lienzo no se lee con lector de pantalla: cada gráfica dice qué dibuja.
-      for (const titulo of ['Ingresos, gastos y utilidad por mes', 'Gastos del vehículo por categoría']) {
+      for (const titulo of ['Fletes, gastos y utilidad por mes', 'Gastos del vehículo por categoría']) {
         const envoltura = grafica(titulo)!.querySelector('app-chart')!.closest('[role="img"]');
         expect(envoltura?.getAttribute('aria-label')).toBeTruthy();
       }
@@ -747,9 +763,9 @@ describe('TransporteResumenPage', () => {
       await armar((v) => {
         v.respuesta = of(resumen(PERIODO_VACIO));
       });
-      const serie = grafica('Ingresos, gastos y utilidad por mes')!;
+      const serie = grafica('Fletes, gastos y utilidad por mes')!;
       expect(serie.querySelector('app-chart')).toBeNull();
-      expect(limpio(serie.textContent)).toContain('Sin ingresos ni gastos en el período');
+      expect(limpio(serie.textContent)).toContain('Sin fletes ni gastos en el período');
       // Sin gastos tampoco hay dona que mostrar: no queda una segunda tarjeta vacía al lado.
       expect(grafica('Gastos del vehículo por categoría')).toBeUndefined();
       expect(serie.classList).toContain('ancho');
@@ -784,27 +800,27 @@ describe('TransporteResumenPage', () => {
       expect(texto()).toContain('No salió ningún viaje en el período');
     });
 
-    it('sin clientes que cobrar (solo queso propio) la gráfica de rutas toma el ancho', async () => {
+    it('sin clientes que cobrar (solo queso de la quesera) la gráfica de rutas toma el ancho', async () => {
       await armar((_, c) => {
         c.respuestaAnalisis = of(analisis([viaje(1)], [QUESO_PROPIO]));
       });
-      expect(grafica('Lo que debe y lo que ya pagó cada cliente')).toBeUndefined();
+      expect(grafica('Lo cobrado y lo por cobrar de cada cliente')).toBeUndefined();
       expect(grafica('Utilidad por ruta')?.classList).toContain('ancho');
     });
 
     it('con clientes, la de rutas comparte el renglón con la de clientes', async () => {
       await armar();
-      expect(grafica('Lo que debe y lo que ya pagó cada cliente')).toBeDefined();
+      expect(grafica('Lo cobrado y lo por cobrar de cada cliente')).toBeDefined();
       expect(grafica('Utilidad por ruta')?.classList).not.toContain('ancho');
     });
 
-    it('la tabla de clientes suma por columna y rotula el queso propio como referencia', async () => {
+    it('la tabla de clientes suma por columna y aclara que el queso de la quesera no se cobra', async () => {
       await armar();
       const pie = Array.from(
         fixture.nativeElement.querySelectorAll('.clientes-card tr.mat-mdc-footer-row td'),
       ).map((td) => limpio((td as HTMLElement).textContent));
       expect(pie).toEqual([
-        'Total incluye el queso propio, solo como referencia',
+        'Total incluye el queso de la quesera, que no se cobra',
         '3',
         '4.000 kg',
         '$ 1.200.000',
@@ -817,8 +833,8 @@ describe('TransporteResumenPage', () => {
       ).map((tr) => limpio((tr as HTMLElement).textContent));
       expect(filas[0]).toContain('Lácteos del Valle');
       expect(filas[0]).toContain('$ 600.000');
-      // El queso propio no se cobra: ni «ya pagó» ni «aún debe», solo su valor de referencia.
-      expect(filas[1]).toContain('Queso propio (valor de referencia)');
+      // El queso de la quesera no se cobra: ni «cobrado» ni «por cobrar», solo el valor de sus fletes.
+      expect(filas[1]).toContain(nombreDelCliente(QUESO_PROPIO));
       expect(filas[1]).toContain('$ 200.000');
       expect(filas[1].match(/—/g)?.length).toBe(2);
     });
@@ -845,7 +861,7 @@ describe('TransporteResumenPage', () => {
       expect(kilos('td.mat-mdc-footer-cell')).toEqual(['2.469,14 kg']);
     });
 
-    it('sin queso propio el total no lleva la aclaración', async () => {
+    it('sin queso de la quesera el total no lleva la aclaración', async () => {
       await armar((_, c) => {
         c.respuestaAnalisis = of(analisis([viaje(1)], [CLIENTE]));
       });
@@ -859,7 +875,7 @@ describe('TransporteResumenPage', () => {
       await armar((_, c) => {
         c.respuestaAnalisis = throwError(() => new Error('sin red'));
       });
-      expect(tarjeta('Utilidad neta')).toBe('$ 700.000');
+      expect(tarjeta('Utilidad del período')).toBe('$ 700.000');
       expect(tarjeta('Caja de la turbo')).toBe('$ 850.000');
       expect(texto()).toContain('No se pudo consultar el detalle por viaje, ruta y cliente');
       expect(texto()).toContain('Esto no quiere decir que no haya viajes');
@@ -873,6 +889,131 @@ describe('TransporteResumenPage', () => {
       expect(componente.errorAnalisis()).toBeNull();
       expect(fixture.nativeElement.querySelector('.clientes-card')).not.toBeNull();
       expect(caja.caja.calls.count()).toBe(cajaAntes);
+    });
+  });
+
+  describe('palabras de todos los días', () => {
+    it('las cifras del período se llaman como en el negocio, y el queso de la quesera dice que no se cobra', async () => {
+      await armar();
+      const titulosDeSeccion = Array.from(fixture.nativeElement.querySelectorAll('h2.titulo-seccion')).map((h) =>
+        limpio((h as HTMLElement).textContent),
+      );
+      expect(titulosDeSeccion[0]).toBe('Fletes, gastos y utilidad del período');
+      expect(titulos().slice(0, 5)).toEqual([
+        'Viajes del período',
+        'Fletes de clientes',
+        'Queso de la quesera',
+        'Gastos del período',
+        'Utilidad del período',
+      ]);
+      expect(subTarjeta('Queso de la quesera')).toBe('No se cobra; cuenta en la utilidad');
+      // La cuenta que se lee cuadra: 1.000.000 + 200.000 − 500.000 = 700.000.
+      expect(tarjeta('Fletes de clientes')).toBe('$ 1.000.000');
+      expect(tarjeta('Queso de la quesera')).toBe('$ 200.000');
+      expect(tarjeta('Gastos del período')).toBe('$ 500.000');
+      expect(tarjeta('Utilidad del período')).toBe('$ 700.000');
+    });
+
+    it('la explicación plegada usa las mismas palabras y dice qué viajes cuenta', async () => {
+      await armar();
+      const explicacion = limpio(
+        (fixture.nativeElement.querySelector('details.explicacion-cifras') as HTMLElement).textContent,
+      );
+      expect(explicacion).toContain(
+        'Utilidad del período = fletes de clientes + queso de la quesera − gastos del período.',
+      );
+      expect(explicacion).toContain(
+        'El queso de la quesera se valora a la tarifa por kilo para medir lo que deja la turbo, pero nadie lo paga ni queda en la cartera.',
+      );
+      expect(explicacion).toContain(
+        '«Viajes del período» cuenta los viajes que salen en esas fechas, también los que siguen en curso; no cuenta los anulados.',
+      );
+    });
+
+    it('la caja dice qué es su cifra, y la cuenta final se lee como pregunta de todos los días', async () => {
+      await armar();
+      expect(subTarjeta('Caja de la turbo')).toBe('Lo que debería haber, sumando banco y efectivo');
+      expect(tarjeta('Si cobra y paga todo, quedaría')).toBe('$ 800.000');
+    });
+
+    it('los indicadores llevan nombres claros, en el mismo orden', async () => {
+      await armar();
+      const nombres = Array.from(fixture.nativeElement.querySelectorAll('.lista-indicadores dt')).map((dt) =>
+        limpio((dt as HTMLElement).textContent),
+      );
+      expect(nombres).toEqual([
+        'Utilidad sobre los fletes',
+        'Utilidad promedio por viaje',
+        'Fletes por km',
+        'Gastos por km',
+        'Fletes por kilo',
+        'Gastos por kilo',
+      ]);
+    });
+
+    it('las gráficas hablan de fletes, y la serie por mes rotula «Fletes»', async () => {
+      await armar();
+      expect(componente.serieChart().datasets.map((d) => d.label)).toEqual(['Fletes', 'Gastos', 'Utilidad']);
+      const serie = grafica('Fletes, gastos y utilidad por mes')!;
+      expect(serie.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+        'Barras de cada mes con los fletes, los gastos y la utilidad',
+      );
+      expect(limpio(grafica('Gastos del vehículo por categoría')!.querySelector('.chart-sub')?.textContent ?? null)).toBe(
+        'No incluye pago a conductores, mantenimientos ni documentos',
+      );
+      const clientes = grafica('Lo cobrado y lo por cobrar de cada cliente')!;
+      expect(limpio(clientes.querySelector('.chart-sub')?.textContent ?? null)).toBe(
+        'Fletes del período; la barra completa es el valor de los fletes',
+      );
+      expect(clientes.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+        'Barras horizontales con lo cobrado y lo por cobrar de cada cliente',
+      );
+    });
+
+    it('la tabla de clientes: Nº de fletes, Valor de los fletes, Cobrado y Por cobrar (encabezado y ficha)', async () => {
+      await armar();
+      const encabezados = Array.from(
+        fixture.nativeElement.querySelectorAll('.clientes-card th.mat-mdc-header-cell'),
+      ).map((th) => limpio((th as HTMLElement).textContent));
+      expect(encabezados).toEqual(['Cliente', 'Nº de fletes', 'Kilos', 'Valor de los fletes', 'Cobrado', 'Por cobrar']);
+      const etiquetas = (selector: string): (string | null)[] =>
+        Array.from(fixture.nativeElement.querySelectorAll(selector)).map((td) =>
+          (td as HTMLElement).getAttribute('data-label'),
+        );
+      // La ficha del celular lee el data-label: tiene que decir lo mismo que el encabezado.
+      expect(etiquetas('.clientes-card tr.mat-mdc-row:first-of-type td')).toEqual(encabezados);
+      expect(etiquetas('.clientes-card tr.mat-mdc-footer-row td').slice(1)).toEqual(encabezados.slice(1));
+      // Valor − cobrado = por cobrar, en el cliente que se cobra: 1.000.000 − 400.000 = 600.000.
+      const cliente = Array.from(
+        fixture.nativeElement.querySelectorAll('.clientes-card tr.mat-mdc-row:first-of-type td'),
+      ).map((td) => limpio((td as HTMLElement).textContent));
+      expect(cliente.slice(3)).toEqual(['$ 1.000.000', '$ 400.000', '$ 600.000']);
+    });
+
+    it('no queda la jerga de antes en ningún texto visible', async () => {
+      await armar();
+      const visible = texto();
+      for (const vieja of [
+        'Rentabilidad',
+        'Viajes realizados',
+        'Ingresos',
+        'ingresos',
+        'Utilidad neta',
+        'utilidad neta',
+        'Posición neta',
+        'Margen',
+        'Ingreso por',
+        'Costo por',
+        'Facturado',
+        'Ya pagó',
+        'Aún debe',
+        'Queso propio (interno)',
+        'Efectivo que debería haber',
+        'utilidad operativa',
+        'chofer',
+      ]) {
+        expect(visible).withContext(vieja).not.toContain(vieja);
+      }
     });
   });
 });

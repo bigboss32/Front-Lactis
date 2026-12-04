@@ -11,6 +11,8 @@ import {
 import { CHART_COLORS } from '../../shared/chart';
 import {
   ETIQUETAS_MOVIMIENTO,
+  ETIQUETAS_PAGADOR,
+  FRASES_MOVIMIENTO,
   MAX_VALOR_CAJA,
   MAX_VIAJES_EN_GRAFICA,
   ROTULO_QUESO_PROPIO,
@@ -195,6 +197,18 @@ describe('caja-calculos', () => {
       expect(normalizarPagador('proveedor')).toBe('proveedor');
     });
 
+    it('«¿Quién puso la plata?» se dice con las palabras de todos los días (conductor, fiado)', () => {
+      expect(ETIQUETAS_PAGADOR).toEqual({
+        caja: 'Caja de la turbo',
+        conductor: 'El conductor, de su bolsillo',
+        quesera: 'La quesera',
+        proveedor: 'Fiado: la turbo quedó debiendo',
+      });
+      for (const etiqueta of Object.values(ETIQUETAS_PAGADOR)) {
+        expect(etiqueta.toLowerCase()).withContext(etiqueta).not.toContain('chofer');
+      }
+    });
+
     it('pagadorLlevaNombre: el chofer y lo fiado sí; la caja y la quesera no', () => {
       expect(pagadorLlevaNombre('conductor')).toBeTrue();
       expect(pagadorLlevaNombre('proveedor')).toBeTrue();
@@ -233,23 +247,24 @@ describe('caja-calculos', () => {
       expect(cuerpoPagador('conductor', null).pagado_por_nombre).toBeNull();
     });
 
-    it('etiquetaPagador: nada si pagó la caja, el nombre si pagó el chofer', () => {
+    it('etiquetaPagador: nada si pagó la caja, el nombre si pagó el conductor', () => {
       expect(etiquetaPagador('caja', null)).toBeNull();
       expect(etiquetaPagador(undefined, null)).toBeNull();
       expect(etiquetaPagador('quesera', null)).toBe('La quesera');
-      expect(etiquetaPagador('conductor', 'Yojan')).toBe('Chofer: Yojan');
-      expect(etiquetaPagador('conductor', null)).toBe('El chofer');
+      expect(etiquetaPagador('conductor', 'Yojan')).toBe('Conductor: Yojan');
+      expect(etiquetaPagador('conductor', null)).toBe('El conductor');
     });
 
-    it('etiquetaPagador de lo fiado: «Fiado: nombre»', () => {
-      expect(etiquetaPagador('proveedor', 'Bomba Texaco')).toBe('Fiado: Bomba Texaco');
-      expect(etiquetaPagador('proveedor', null)).toBe('Fiado');
+    it('etiquetaPagador de lo fiado: «Quedó fiado: nombre»', () => {
+      expect(etiquetaPagador('proveedor', 'Bomba Texaco')).toBe('Quedó fiado: Bomba Texaco');
+      expect(etiquetaPagador('proveedor', null)).toBe('Quedó fiado');
     });
 
     it('explicacionPagador: lo fiado no dice que alguien «puso» la plata ni que se siga debiendo', () => {
       expect(explicacionPagador('caja', null)).toBeNull();
       expect(explicacionPagador('quesera', null)).toBe('Esta plata la puso: La quesera');
-      expect(explicacionPagador('conductor', 'Yojan')).toBe('Esta plata la puso: Chofer: Yojan');
+      expect(explicacionPagador('conductor', ' Yojan ')).toBe('Esta plata la puso el conductor Yojan, de su bolsillo');
+      expect(explicacionPagador('conductor', null)).toBe('Esta plata la puso el conductor, de su bolsillo');
       const fiado = explicacionPagador('proveedor', ' Bomba Texaco ') as string;
       expect(fiado).toContain('Quedó debiendo a Bomba Texaco (fiado)');
       expect(fiado).toContain('no salió de la caja');
@@ -305,7 +320,7 @@ describe('caja-calculos', () => {
     it('nombreDeLaContraparte', () => {
       expect(nombreDeLaContraparte('quesera', null)).toBe('La quesera');
       expect(nombreDeLaContraparte('conductor', ' Yojan ')).toBe('Yojan');
-      expect(nombreDeLaContraparte('conductor', null)).toBe('Chofer sin nombre');
+      expect(nombreDeLaContraparte('conductor', null)).toBe('Conductor sin nombre');
       expect(nombreDeLaContraparte('proveedor', ' Bomba Texaco ')).toBe('Bomba Texaco (fiado)');
       expect(nombreDeLaContraparte('proveedor', null)).toBe('Proveedor sin nombre (fiado)');
     });
@@ -324,14 +339,31 @@ describe('caja-calculos', () => {
       }
     });
 
-    it('«Qué fue» de un ajuste dice si sobraba o faltaba en el banco', () => {
-      expect(ETIQUETAS_MOVIMIENTO.ajuste_entra).toBe('Ajuste: sobraba en el banco');
-      expect(ETIQUETAS_MOVIMIENTO.ajuste_sale).toBe('Ajuste: faltaba en el banco');
+    it('«Qué fue» de un cuadre con el banco dice si sobraba o faltaba en el banco', () => {
+      expect(ETIQUETAS_MOVIMIENTO.ajuste_entra).toBe('Cuadre con el banco (sobraba)');
+      expect(ETIQUETAS_MOVIMIENTO.ajuste_sale).toBe('Cuadre con el banco (faltaba)');
       // Lo de siempre no cambia.
       expect(ETIQUETAS_MOVIMIENTO.prestamo).toBe('Préstamo');
       expect(ETIQUETAS_MOVIMIENTO.pago).toBe('Pago de deuda');
       expect(ETIQUETAS_MOVIMIENTO.aporte).toBe('Aporte');
       expect(ETIQUETAS_MOVIMIENTO.retiro).toBe('Retiro');
+    });
+
+    it('el retiro dice «Saqué plata de la caja»: no habla de utilidades (puede haber pérdida)', () => {
+      const frases = Object.fromEntries(FRASES_MOVIMIENTO.map((f) => [f.tipo, f.frase]));
+      expect(frases).toEqual({
+        prestamo: 'Le presté plata a la turbo',
+        pago: 'La turbo paga lo que debe',
+        aporte: 'Puse plata que no se devuelve',
+        retiro: 'Saqué plata de la caja',
+      });
+      for (const opcion of FRASES_MOVIMIENTO) {
+        expect(opcion.frase.toLowerCase()).withContext(opcion.tipo).not.toContain('utilidad');
+      }
+      // La ayuda no cambia.
+      expect(FRASES_MOVIMIENTO.find((f) => f.tipo === 'retiro')?.ayuda).toBe(
+        'Sale de la caja de la turbo; no es el pago de una deuda.',
+      );
     });
 
     it('contraparteLlevaNombre: el chofer y el proveedor son deudas por nombre', () => {
@@ -593,7 +625,7 @@ describe('caja-calculos', () => {
       ];
       const datos = datosEgresosPorRubro(serie, 'dia');
       const etiquetas = datos.datasets.map((d) => d.label);
-      expect(etiquetas).toContain('Pago al conductor');
+      expect(etiquetas).toContain('Pago a conductores');
       expect(etiquetas).toContain('Mantenimientos');
       expect(etiquetas.every((e) => e !== 'pago_conductor' && e !== 'mantenimiento')).toBeTrue();
       const totalPorTramo = datos.labels?.map((_, i) =>
@@ -619,7 +651,7 @@ describe('caja-calculos', () => {
         viaje(2, { fecha_salida: '2026-03-12', utilidad: '-80000' }),
         viaje(1, { fecha_salida: '2026-03-05', utilidad: '250000' }),
       ]);
-      expect(r.datos.labels).toEqual(['#1 · 05/03', '#2 · 12/03']);
+      expect(r.datos.labels).toEqual(['Nº 1 · 05/03', 'Nº 2 · 12/03']);
       expect(r.datos.datasets[0].data).toEqual([250000, -80000]);
       expect(r.datos.datasets[0].backgroundColor).toEqual([CHART_COLORS[0], CHART_COLORS[3]]);
       expect(r.mostrados).toBe(2);
@@ -638,7 +670,7 @@ describe('caja-calculos', () => {
 
     it('con la misma fecha desempata por el número del viaje', () => {
       const r = datosUtilidadPorViaje([viaje(7), viaje(3)]);
-      expect(r.datos.labels).toEqual(['#3 · 10/03', '#7 · 10/03']);
+      expect(r.datos.labels).toEqual(['Nº 3 · 10/03', 'Nº 7 · 10/03']);
     });
 
     it('sin viajes no revienta', () => {
@@ -699,17 +731,19 @@ describe('caja-calculos', () => {
       ...extra,
     });
 
-    it('la gráfica apila lo que ya pagó y lo que aún debe, y deja fuera el queso propio', () => {
+    it('la gráfica apila lo cobrado y lo por cobrar, y deja fuera el queso de la quesera', () => {
       const datos = datosClientes([
         cliente({}),
         cliente({ cliente_id: null, cliente_nombre: 'Queso propio', es_interno: true }),
       ]);
       expect(datos.labels).toEqual(['Lácteos del Valle']);
+      expect(datos.datasets.map((d) => d.label)).toEqual(['Cobrado', 'Por cobrar']);
       expect(datos.datasets[0].data).toEqual([400000]);
       expect(datos.datasets[1].data).toEqual([600000]);
     });
 
-    it('el queso propio lleva su aclaración en la tabla', () => {
+    it('el queso de la quesera lleva su aclaración en la tabla: no se cobra', () => {
+      expect(ROTULO_QUESO_PROPIO).toBe('Queso de la quesera (no se cobra)');
       expect(nombreDelCliente(cliente({ es_interno: true }))).toBe(ROTULO_QUESO_PROPIO);
       expect(nombreDelCliente(cliente({}))).toBe('Lácteos del Valle');
     });
@@ -830,7 +864,7 @@ describe('caja-calculos', () => {
       const cuadre = calcularCuadre(500000, 450000);
       expect(cuadre).toEqual({ diferencia: -50000, tipo: 'ajuste_sale', valor: 50000, cajaDespues: 450000 });
       expect(leer(textoDelCuadre(cuadre))).toBe(
-        'Falta $ 50.000 en el banco: se anotará un ajuste que saca $ 50.000 de la caja.',
+        'En el banco hay $ 50.000 menos de lo que dice Lactis: se sacarán $ 50.000 de la caja para que quede igual al banco.',
       );
     });
 
@@ -838,7 +872,7 @@ describe('caja-calculos', () => {
       const cuadre = calcularCuadre(500000, 520000.5);
       expect(cuadre).toEqual({ diferencia: 20000.5, tipo: 'ajuste_entra', valor: 20000.5, cajaDespues: 520000.5 });
       expect(leer(textoDelCuadre(cuadre))).toBe(
-        'Sobra $ 20.000,50 en el banco: se anotará un ajuste que mete $ 20.000,50 a la caja.',
+        'En el banco hay $ 20.000,50 más de lo que dice Lactis: se sumarán $ 20.000,50 a la caja para que quede igual al banco.',
       );
     });
 
@@ -846,7 +880,7 @@ describe('caja-calculos', () => {
       const cuadre = calcularCuadre(500000, 500000);
       expect(cuadre.tipo).toBeNull();
       expect(cuadre.valor).toBe(0);
-      expect(leer(textoDelCuadre(cuadre))).toBe('Ya cuadra: no hay nada que ajustar.');
+      expect(leer(textoDelCuadre(cuadre))).toBe('Ya cuadra: no hay nada que anotar.');
     });
 
     it('la cuenta es en centavos enteros: 0,1 + 0,2 no estorba', () => {
@@ -855,7 +889,7 @@ describe('caja-calculos', () => {
       expect(cuadre.diferencia).toBe(-0.15);
       expect(cuadre.valor).toBe(0.15);
       expect(cuadre.tipo).toBe('ajuste_sale');
-      expect(leer(textoDelCuadre(cuadre))).toContain('Falta $ 0,15 en el banco');
+      expect(leer(textoDelCuadre(cuadre))).toContain('En el banco hay $ 0,15 menos de lo que dice Lactis');
       // Y la caja de Lactis más la diferencia da exacto lo del banco.
       expect(centavos(1000000.1) + centavos(cuadre.diferencia)).toBe(centavos(999999.95));
       // 0,1 + 0,2 contra 0,3: ya cuadra.
@@ -871,7 +905,7 @@ describe('caja-calculos', () => {
       const cuadre = calcularCuadre(-0.001, 0);
       expect(Object.is(cuadre.diferencia, -0)).toBeFalse();
       expect(Object.is(cuadre.valor, -0)).toBeFalse();
-      expect(leer(textoDelCuadre(cuadre))).toBe('Ya cuadra: no hay nada que ajustar.');
+      expect(leer(textoDelCuadre(cuadre))).toBe('Ya cuadra: no hay nada que anotar.');
     });
 
     it('el tope del saldo y de un ajuste es el del servidor: 14 dígitos con 2 decimales', () => {
@@ -882,11 +916,12 @@ describe('caja-calculos', () => {
       expect(ajusteDemasiadoGrande(calcularCuadre(999999999999.99, 0))).toBeFalse();
     });
 
-    it('borrar un ajuste dice que la caja vuelve a quedar como antes, y en cuánto', () => {
+    it('borrar un cuadre con el banco dice que la caja vuelve a quedar como antes, y en cuánto', () => {
       const entra = leer(mensajeAlEliminarAjuste({ tipo: 'ajuste_entra', valor: '20000.50', fecha: '2026-12-01' }));
-      expect(entra).toContain('ajuste para cuadrar con el banco de $ 20.000,50 del 01/12/2026');
+      expect(entra).toContain('Se borrará el cuadre con el banco de $ 20.000,50 del 01/12/2026');
       expect(entra).toContain('sobraba en el banco');
-      expect(entra).toContain('La caja vuelve a quedar como antes del ajuste: $ 20.000,50 menos');
+      expect(entra).toContain('La caja vuelve a quedar como antes del cuadre: $ 20.000,50 menos');
+      expect(entra).not.toContain('ajuste');
       expect(entra).toContain('No cambia lo que debe la turbo ni la utilidad de los viajes');
 
       const sale = leer(mensajeAlEliminarAjuste({ tipo: 'ajuste_sale', valor: 50000, fecha: '2026-12-02' }));
@@ -917,8 +952,8 @@ describe('caja-calculos', () => {
 
       const salidas = desgloseDeSalidas(SALIDAS_VIEJAS);
       expect(salidas.filas.map((f) => f.etiqueta)).toEqual([
-        'Gastos del vehículo', 'Pago a conductores', 'Mantenimientos', 'Documentos',
-        'Pagos de deudas (quesera, administrador, choferes y fiados)', 'Retiros de utilidades',
+        'Gastos del vehículo (los que pagó la caja)', 'Pago a conductores', 'Mantenimientos', 'Documentos',
+        'Pagos de deudas (quesera, administrador, conductores y fiados)', 'Retiros',
       ]);
       expect(salidas.cuadra).toBeTrue();
       expect(suma(salidas.filas)).toBe(centavos(350000));
@@ -937,12 +972,12 @@ describe('caja-calculos', () => {
 
     it('con ajustes, su renglón va al final de cada lado y el total sigue sumando exacto', () => {
       const entradas = desgloseDeEntradas({ ...ENTRADAS_VIEJAS, ajustes: '20000.50', total: '1120000.50' });
-      expect(entradas.filas.at(-1)).toEqual({ etiqueta: 'Ajustes para cuadrar con el banco', valor: 20000.5 });
+      expect(entradas.filas.at(-1)).toEqual({ etiqueta: 'Cuadres con el banco', valor: 20000.5 });
       expect(entradas.cuadra).toBeTrue();
       expect(suma(entradas.filas)).toBe(centavos(1120000.5));
 
       const salidas = desgloseDeSalidas({ ...SALIDAS_VIEJAS, ajustes: '0.15', total: '350000.15' });
-      expect(salidas.filas.at(-1)).toEqual({ etiqueta: 'Ajustes para cuadrar con el banco', valor: 0.15 });
+      expect(salidas.filas.at(-1)).toEqual({ etiqueta: 'Cuadres con el banco', valor: 0.15 });
       expect(salidas.cuadra).toBeTrue();
       expect(suma(salidas.filas)).toBe(centavos(350000.15));
     });

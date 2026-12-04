@@ -19,6 +19,7 @@ import { ViajesService } from './viajes.service';
 
 const VIAJE = {
   id: 'viaje-1',
+  numero: 7,
   vehiculo_id: 'veh-1',
   conductor_nombre: 'Yojan Pérez',
 } as ViajeDetalle;
@@ -477,6 +478,40 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
         fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
       ).find((boton) => boton.textContent?.trim() === 'Cancelar');
       expect(cancelar?.disabled).toBeTrue();
+    });
+  });
+
+  describe('título', () => {
+    const titulo = (): string =>
+      ((fixture.nativeElement as HTMLElement).querySelector('h2')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    it('desde un viaje dice de qué viaje es el gasto', async () => {
+      await abrir({ viaje: VIAJE });
+      expect(titulo()).toBe('Nuevo gasto del viaje Nº 7');
+    });
+
+    it('sin viaje (ficha del vehículo o Gastos generales) es un gasto general', async () => {
+      await abrir({ vehiculoId: 'veh-1' });
+      expect(titulo()).toBe('Nuevo gasto general');
+    });
+
+    it('al editar sigue diciendo «Editar gasto», con viaje o sin él', async () => {
+      const item = {
+        id: 'g-9',
+        vehiculo_id: 'veh-1',
+        fecha: '2026-03-05',
+        categoria: 'peajes',
+        concepto: null,
+        valor: '30000',
+        odometro: null,
+        pagado_por: 'caja',
+        pagado_por_nombre: null,
+      } as VehiculoGasto;
+      await abrir({ viaje: VIAJE, item });
+      expect(titulo()).toBe('Editar gasto');
+      TestBed.resetTestingModule();
+      await abrir({ vehiculoId: 'veh-1', item });
+      expect(titulo()).toBe('Editar gasto');
     });
   });
 

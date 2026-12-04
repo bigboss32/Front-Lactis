@@ -37,10 +37,10 @@ let contador = 0;
  * «¿Quién puso la plata?» de un gasto, un mantenimiento o un documento del vehículo.
  *
  *   · Caja de la turbo (lo de siempre): sale de la caja.
- *   · El chofer, de su bolsillo: la turbo le queda debiendo; pide su nombre, porque así se sabe a
+ *   · El conductor, de su bolsillo: la turbo le queda debiendo; pide su nombre, porque así se sabe a
  *     quién se le devuelve.
  *   · La quesera: la turbo le queda debiendo a la quesera.
- *   · Quedó debiendo (fiado): nadie lo pagó todavía (la bomba, el taller…); no sale de la caja y
+ *   · Fiado: la turbo quedó debiendo: nadie lo pagó todavía (la bomba, el taller…); no sale de la caja y
  *     la turbo le queda debiendo a ese proveedor. Pide a quién, porque así se sabe a quién pagarle.
  *
  * Los dos controles (`pagadoPor` y `nombre`) viven en el formulario de quien lo usa: así el
@@ -74,7 +74,7 @@ let contador = 0;
     </mat-form-field>
     @if (quien() === 'conductor') {
       <mat-form-field class="full campo-nombre-chofer">
-        <mat-label>Nombre del chofer</mat-label>
+        <mat-label>Nombre del conductor</mat-label>
         <input
           matInput
           [formControl]="nombre()"
@@ -158,7 +158,7 @@ export class PagadorCampos implements OnInit {
   readonly ayuda = computed(() => {
     switch (this.quien()) {
       case 'conductor':
-        return 'La turbo le queda debiendo este valor al chofer.';
+        return 'La turbo le queda debiendo este valor al conductor.';
       case 'quesera':
         return 'La turbo le queda debiendo este valor a la quesera.';
       case 'proveedor':

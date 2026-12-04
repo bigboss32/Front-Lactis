@@ -84,12 +84,12 @@ function diaSiguiente(iso: string): string {
       <form [formGroup]="form" class="form-grid" id="form-cuadre" (ngSubmit)="guardar()">
         <!-- Una línea a la vista; el «cuándo conviene» queda plegado para quien lo busque. -->
         <div class="full intro">
-          <p class="explica">Anote cuánto hay en el banco; la diferencia queda como un ajuste de la caja.</p>
+          <p class="explica">Escriba cuánta plata hay en el banco; la diferencia se anota para que la caja quede igual.</p>
           <details class="explicacion">
             <summary>¿Cuándo usarlo?</summary>
             <p>
               Si sabe qué fue lo que no se anotó (un gasto, un préstamo, un retiro), es mejor
-              registrarlo. Si después aparece qué fue, elimine el ajuste y registre lo que fue.
+              registrarlo. Si después aparece qué fue, elimine el cuadre y registre lo que fue.
             </p>
           </details>
         </div>
@@ -165,7 +165,7 @@ function diaSiguiente(iso: string): string {
                 <!-- Lo mismo que respondería el servidor: no se ofrece guardar lo que va a rechazar. -->
                 <p class="aviso aviso-error" role="alert">
                   Ya hay un cuadre con el banco del {{ fecha(posterior) }}. Si anota este, la caja de ese día
-                  dejará de cuadrar. Elimine primero ese ajuste o cuadre con una fecha igual o posterior.
+                  dejará de cuadrar. Elimine primero ese cuadre o use una fecha igual o posterior.
                 </p>
               }
             }
@@ -188,6 +188,7 @@ function diaSiguiente(iso: string): string {
             />
             <span matTextPrefix>$&nbsp;</span>
           </mat-form-field>
+          <p class="nota">Si la turbo también guarda efectivo, súmelo: la caja cuenta el banco y el efectivo.</p>
 
           @if (saldoDemasiadoGrande()) {
             <p class="aviso aviso-error" role="alert">Esa cifra es demasiado grande: revise los ceros.</p>
@@ -201,7 +202,7 @@ function diaSiguiente(iso: string): string {
                   @if (diferenciaDemasiadoGrande()) {
                     <p class="aviso aviso-error" role="alert">
                       La diferencia con el banco ({{ pesos(c.valor) }}) es demasiado grande para anotarla en
-                      un solo ajuste. Revise la cifra del banco.
+                      un solo cuadre. Revise la cifra del banco.
                     </p>
                   } @else {
                     <!-- Rojo solo para lo malo: que falte plata. Lo que sobra va en el color del texto. -->
@@ -235,7 +236,7 @@ function diaSiguiente(iso: string): string {
         @if (guardando()) {
           <app-spinner-boton /> Guardando…
         } @else {
-          Guardar ajuste
+          Guardar cuadre
         }
       </button>
     </mat-dialog-actions>
@@ -535,7 +536,7 @@ export class CuadreCajaDialog {
       const resultado = await firstValueFrom(this.caja.cuadrar(payload));
       this.dialogRef.close(resultado);
     } catch (err) {
-      avisarErrorAlGuardar(this.snackbar, err, 'No fue posible anotar el ajuste');
+      avisarErrorAlGuardar(this.snackbar, err, 'No fue posible anotar el cuadre');
       // Lo más probable es que la caja haya cambiado mientras tanto (o que el ajuste sí se haya
       // guardado y solo se perdiera la respuesta): se vuelve a preguntar lo que dice Lactis, para
       // que la cuenta de la pantalla sea la de ahora y no se anote dos veces.

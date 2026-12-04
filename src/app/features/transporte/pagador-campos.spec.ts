@@ -106,17 +106,20 @@ describe('PagadorCampos', () => {
     expect(fixture.nativeElement.textContent).toContain('Sale de la caja de la turbo');
   });
 
-  it('si pagó el chofer pide su nombre, empezando por el conductor del viaje', async () => {
+  it('si pagó el conductor pide su nombre, empezando por el conductor del viaje', async () => {
     await armar();
     await elegir('conductor');
 
     expect(campoNombre()).not.toBeNull();
     expect(host.nombre.value).toBe('Yojan Pérez');
     expect(host.nombre.valid).toBeTrue();
-    expect(fixture.nativeElement.textContent).toContain('La turbo le queda debiendo este valor al chofer');
+    expect(fixture.nativeElement.textContent).toContain('La turbo le queda debiendo este valor al conductor');
     // La cuenta se dice una vez, bajo el selector: el campo del nombre no la repite.
     expect(fixture.nativeElement.querySelectorAll('mat-hint').length).toBe(1);
     expect(fixture.nativeElement.querySelector('.campo-nombre-chofer mat-hint')).toBeNull();
+    // El campo se llama con la palabra de siempre: «conductor», nunca «chofer».
+    expect(textoDe('.campo-nombre-chofer')).toContain('Nombre del conductor');
+    expect(fixture.nativeElement.textContent).not.toContain('chofer');
     // Sigue marcado como obligatorio (asterisco), aunque ya no sea por un atributo `required`.
     expect(
       fixture.nativeElement.querySelector('.campo-nombre-chofer .mat-mdc-form-field-required-marker'),
@@ -136,7 +139,7 @@ describe('PagadorCampos', () => {
     expect(host.nombre.valid).toBeTrue();
   });
 
-  it('el nombre del chofer no puede quedar vacío ni de puros espacios', async () => {
+  it('el nombre del conductor no puede quedar vacío ni de puros espacios', async () => {
     await armar();
     await elegir('conductor');
 
@@ -172,7 +175,7 @@ describe('PagadorCampos', () => {
     expect(host.nombre.valid).toBeTrue();
   });
 
-  it('al editar algo que ya pagó el chofer conserva su nombre', async () => {
+  it('al editar algo que ya pagó el conductor conserva su nombre', async () => {
     await armar((h) => {
       h.pagadoPor.setValue('conductor');
       h.nombre.setValue('Carlos');
@@ -182,12 +185,12 @@ describe('PagadorCampos', () => {
     expect(campoNombre()).not.toBeNull();
   });
 
-  it('al editar algo del chofer SIN nombre guardado, no lo da por bueno', async () => {
+  it('al editar algo del conductor SIN nombre guardado, no lo da por bueno', async () => {
     await armar((h) => h.pagadoPor.setValue('conductor'));
     expect(host.nombre.valid).toBeFalse();
   });
 
-  it('sugiere al conductor del viaje y a los choferes a quienes la turbo ya les debe, sin repetir', async () => {
+  it('sugiere al conductor del viaje y a los conductores a quienes la turbo ya les debe, sin repetir', async () => {
     await armar((_, c) => {
       c.respuesta = of({
         ...ESTADO,
@@ -216,16 +219,16 @@ describe('PagadorCampos', () => {
     expect(caja.estado).not.toHaveBeenCalled();
   });
 
-  describe('quedó debiendo (fiado)', () => {
-    it('se ofrece como «Quedó debiendo (fiado)», después de las opciones de siempre', async () => {
+  describe('fiado: la turbo quedó debiendo', () => {
+    it('se ofrece como «Fiado: la turbo quedó debiendo», después de las opciones de siempre', async () => {
       await armar();
       const campos = fixture.debugElement.query(By.directive(PagadorCampos))
         .componentInstance as PagadorCampos;
       expect(campos.opciones).toEqual([
         { valor: 'caja', etiqueta: 'Caja de la turbo' },
-        { valor: 'conductor', etiqueta: 'El chofer, de su bolsillo' },
+        { valor: 'conductor', etiqueta: 'El conductor, de su bolsillo' },
         { valor: 'quesera', etiqueta: 'La quesera' },
-        { valor: 'proveedor', etiqueta: 'Quedó debiendo (fiado)' },
+        { valor: 'proveedor', etiqueta: 'Fiado: la turbo quedó debiendo' },
       ]);
     });
 
@@ -264,7 +267,7 @@ describe('PagadorCampos', () => {
       expect(textoDe('.campo-nombre-proveedor')).not.toContain(MENSAJE_FALTA_PROVEEDOR);
     });
 
-    it('el nombre del chofer no pasa a lo fiado, ni el del proveedor al chofer', async () => {
+    it('el nombre del conductor no pasa a lo fiado, ni el del proveedor al conductor', async () => {
       await armar();
       await elegir('conductor');
       expect(host.nombre.value).toBe('Yojan Pérez');
@@ -311,7 +314,7 @@ describe('PagadorCampos', () => {
       expect(host.nombre.valid).toBeFalse();
     });
 
-    it('sugiere el taller y a quienes ya le han fiado a la turbo; nunca al chofer', async () => {
+    it('sugiere el taller y a quienes ya le han fiado a la turbo; nunca al conductor', async () => {
       await armar((h, c) => {
         h.taller.set('Taller Don José');
         c.respuesta = of({
@@ -344,7 +347,7 @@ describe('PagadorCampos', () => {
       .componentInstance as PagadorCampos;
     const esperadas: Record<Pagador, string> = {
       caja: 'Sale de la caja de la turbo.',
-      conductor: 'La turbo le queda debiendo este valor al chofer.',
+      conductor: 'La turbo le queda debiendo este valor al conductor.',
       quesera: 'La turbo le queda debiendo este valor a la quesera.',
       proveedor: 'No sale de la caja: la turbo le queda debiendo a quien se lo fió.',
     };
@@ -385,9 +388,9 @@ describe('PagoChip', () => {
     expect(pintar('algo-raro', null)).toBeNull();
   });
 
-  it('dice «Chofer: nombre» si lo puso el chofer, y «La quesera» si la quesera', () => {
-    expect(pintar('conductor', 'Yojan')).toBe('Chofer: Yojan');
-    expect(pintar('conductor', null)).toBe('El chofer');
+  it('dice «Conductor: nombre» si lo puso el conductor, y «La quesera» si la quesera', () => {
+    expect(pintar('conductor', 'Yojan')).toBe('Conductor: Yojan');
+    expect(pintar('conductor', null)).toBe('El conductor');
     expect(pintar('quesera', null)).toBe('La quesera');
   });
 
@@ -397,8 +400,8 @@ describe('PagoChip', () => {
     expect(chip.getAttribute('title')).toBe('Esta plata la puso: La quesera');
   });
 
-  it('lo fiado dice «Fiado: nombre» y al pasar el mouse no dice que alguien puso la plata', () => {
-    expect(pintar('proveedor', 'Bomba Texaco')).toBe('Fiado: Bomba Texaco');
+  it('lo fiado dice «Quedó fiado: nombre» y al pasar el mouse no dice que alguien puso la plata', () => {
+    expect(pintar('proveedor', 'Bomba Texaco')).toBe('Quedó fiado: Bomba Texaco');
     const chip = fixture.nativeElement.querySelector('.chip-pago') as HTMLElement;
     const titulo = chip.getAttribute('title') ?? '';
     expect(titulo).toContain('Quedó debiendo a Bomba Texaco (fiado)');

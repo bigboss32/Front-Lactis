@@ -43,7 +43,7 @@
         class="franja-item"
         matTooltip="Lo que se debe al día de hoy. No cuenta los fletes de viajes con salida después de hoy; la cartera sí los muestra."
       >
-        <span class="titulo">Por cobrar</span>
+        <span class="titulo">Por cobrar hoy</span>
         <span class="valor">{{ caja.por_cobrar | money: true }}</span>
       </div>
       <a mat-button class="franja-enlace" routerLink="/transporte/caja">
@@ -150,7 +150,7 @@
           <!-- En el celular cada fila es una ficha (clases f-*, ver _transporte-movil.scss):
                  «Nº 8  Nápoles → Bogotá» con el estado a la derecha;
                  «23/11/2026 · Yojan Pérez» en letra pequeña (con la placa si hay varios vehículos);
-                 Ingresos · Gastos · Utilidad en tercios, con sus notas debajo;
+                 Fletes · Gastos · Utilidad en tercios, con sus notas debajo;
                  y la papelera al pie, a la derecha.
                El Nº, el vehículo y el conductor tienen su columna en el escritorio; en la ficha van
                dentro del título y del renglón pequeño (.solo-celular), y sus casillas se ocultan. -->
@@ -195,11 +195,11 @@
           </ng-container>
 
           <!-- Las cifras: el título a la derecha, encima de sus cifras (la flecha de ordenar va a su
-               izquierda). Las notas pequeñas llevan espacio duro en «por cobrar», «chofer puso»…: si la
+               izquierda). Las notas pequeñas llevan espacio duro en «por cobrar», «conductor puso»…: si la
                columna se aprieta, la nota se parte solo antes de la cifra, nunca a media frase. -->
           <ng-container matColumnDef="ingresos">
-            <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header arrowPosition="before">Ingresos</th>
-            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Ingresos'">
+            <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header arrowPosition="before">Fletes</th>
+            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Fletes'">
               {{ fila.total_ingresos | money }}
               <!-- Lo que los clientes aún deben de este viaje (saldo_cartera), solo si falta algo. -->
               @if (hayPorCobrar(fila)) {
@@ -216,7 +216,7 @@
                    VIAJE, no lo que se debe hoy: la ayuda no afirma una deuda vigente (ver ayudaQuienPuso). -->
               @if (puestoPorChofer(fila) > 0) {
                 <span class="nota nota-puso" [matTooltip]="ayudaQuienPuso(fila, 'chofer')">
-                  chofer&nbsp;puso {{ fila.puesto_por_conductor | money: true }}
+                  conductor&nbsp;puso {{ fila.puesto_por_conductor | money: true }}
                 </span>
               }
               @if (puestoPorQuesera(fila) > 0) {
@@ -300,7 +300,7 @@
             <mat-icon>filter_alt_off</mat-icon> Quitar filtros
           </button>
         } @else {
-          <p>Todavía no hay viajes. Registre el primero con «Nuevo viaje».</p>
+          <p>Todavía no hay viajes.<ng-container *hasPermission="'transporte:crear'"> Registre el primero con «Nuevo viaje».</ng-container></p>
         }
       </div>
     }

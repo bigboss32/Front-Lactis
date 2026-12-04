@@ -56,7 +56,9 @@ export interface VehiculoGastoFormData {
   // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
   host: { class: 'dlg-transporte' },
   template: `
-    <h2 mat-dialog-title>{{ data.item ? 'Editar gasto' : 'Nuevo gasto del vehículo' }}</h2>
+    <h2 mat-dialog-title>
+      {{ data.item ? 'Editar gasto' : (data.viaje ? 'Nuevo gasto del viaje Nº ' + data.viaje.numero : 'Nuevo gasto general') }}
+    </h2>
     <mat-dialog-content>
       @if (!gastoGuardado()) {
         <form [formGroup]="form" class="form-grid" id="form-gasto-vehiculo" (ngSubmit)="guardar()">

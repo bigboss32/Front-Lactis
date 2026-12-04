@@ -122,7 +122,8 @@ const COLUMNAS_MOVIMIENTOS = [
       <app-page-header titulo="Caja y deudas">
         <!-- Un solo botón relleno: «Registrar préstamo», que en el celular pasa a ser el botón
              flotante. Lo que se usa poco (aportes, retiros y «Cuadrar con el banco») vive en el menú
-             «⋮», el mismo en el PC y en el celular: solo el icono, sin borde, como en Viajes. -->
+             «Más», el mismo en el PC y en el celular: un botón con borde y con la palabra «Más» (no
+             solo el icono «⋮»), para que se vea que ahí hay más acciones. -->
         <button mat-flat-button class="accion-principal" *hasPermission="'transporte:crear'" (click)="registrarPrestamo()">
           <mat-icon>add</mat-icon> Registrar préstamo
         </button>
@@ -130,22 +131,21 @@ const COLUMNAS_MOVIMIENTOS = [
           <mat-icon>payments</mat-icon> Pagar deuda
         </button>
         <button
-          mat-icon-button
+          mat-stroked-button
           type="button"
           class="boton-mas"
           *hasPermission="'transporte:crear'"
           [matMenuTriggerFor]="masAcciones"
-          aria-label="Más acciones"
           matTooltip="Aportes, retiros y cuadrar con el banco"
         >
-          <mat-icon>more_vert</mat-icon>
+          <mat-icon>more_vert</mat-icon> Más
         </button>
         <mat-menu #masAcciones="matMenu" xPosition="before" aria-label="Más acciones">
           <button mat-menu-item type="button" class="item-aporte" (click)="otroMovimiento('aporte')">
-            <mat-icon>savings</mat-icon> Puse plata que no se devuelve
+            <mat-icon>savings</mat-icon> Aporte: puse plata que no se devuelve
           </button>
           <button mat-menu-item type="button" class="item-retiro" (click)="otroMovimiento('retiro')">
-            <mat-icon>output</mat-icon> Saqué utilidades de la caja
+            <mat-icon>output</mat-icon> Retiro: saqué plata de la caja
           </button>
           <button mat-menu-item type="button" class="item-cuadrar" (click)="cuadrarConElBanco()">
             <mat-icon>account_balance</mat-icon> Cuadrar con el banco
@@ -188,121 +188,46 @@ const COLUMNAS_MOVIMIENTOS = [
       }
 
       @if (caja(); as c) {
-        <!-- Las cuatro cifras, de a dos por fila en el celular. Sin desglose debajo de «Debe la
-             turbo»: el detalle por persona es la tabla «Lo que debe la turbo», más abajo. -->
+        <!-- Las cuatro cifras, de a dos por fila en el celular, en el orden de la cuenta de la cuarta:
+             caja + por cobrar − lo que debe. La línea de encima dice a qué fecha son (la fecha final
+             del período) y avisa si no es hoy. Con la fecha final después de hoy (se puede escribir a
+             mano) no dice «estaba»: las cifras cuentan lo anotado con fecha hasta ese día, que aún no
+             llega. Sin desglose debajo de «Debe la turbo»: el detalle por persona es la tabla «Lo que
+             debe la turbo», justo debajo. -->
+        <p class="corte-kpi">
+          @if (c.hasta.slice(0, 10) === hoyIso) {
+            Cómo está la turbo hoy, {{ fechaCorta(c.hasta) }}
+          } @else if (c.hasta.slice(0, 10) < hoyIso) {
+            Cómo estaba la turbo al {{ fechaCorta(c.hasta) }} — no es hoy: para ver hoy, ponga la fecha final en hoy.
+          } @else {
+            Cómo quedaría la turbo al {{ fechaCorta(c.hasta) }}, según lo anotado — no es hoy: para ver hoy, ponga la fecha final en hoy.
+          }
+        </p>
         <div class="kpi-grid">
           <mat-card class="total-card">
             <p class="titulo">Caja de la turbo</p>
             <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
-            <p class="sub">al {{ fechaCorta(c.hasta) }}</p>
-          </mat-card>
-
-          <mat-card class="total-card">
-            <p class="titulo">Debe la turbo</p>
-            <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
           </mat-card>
 
           <a class="kpi-enlace" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
             <mat-card class="total-card">
               <p class="titulo">Por cobrar</p>
               <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
+              <p class="sub">Ver la cartera →</p>
             </mat-card>
           </a>
 
           <mat-card class="total-card">
-            <p class="titulo">Posición neta</p>
+            <p class="titulo">Debe la turbo</p>
+            <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
+          </mat-card>
+
+          <mat-card class="total-card">
+            <p class="titulo">Si cobra y paga todo, quedaría</p>
             <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
               {{ c.estado.posicion_neta | money: true }}
             </p>
             <p class="sub">Caja + por cobrar − lo que debe</p>
-          </mat-card>
-        </div>
-
-        <div class="chart-grid fila-flujo">
-          <mat-card class="flujo-card">
-            <h3>Cómo se movió la caja</h3>
-            <p class="chart-sub">Del {{ fechaCorta(c.desde) }} al {{ fechaCorta(c.hasta) }}</p>
-            <table class="flujo">
-              <tbody>
-                <tr class="total">
-                  <th scope="row">Caja al empezar</th>
-                  <td>{{ c.caja_inicial | money: true }}</td>
-                </tr>
-                <!-- Solo los renglones que movieron plata (filasEntradas / filasSalidas): uno en $0 no
-                     dice nada y esconderlo no cambia la suma. Si ningún renglón movió plata, el grupo
-                     queda en su total. «cuadra» se calcula con TODOS los renglones (caja-calculos.ts),
-                     así que el aviso «No cuadra» sigue siendo el mismo. -->
-                @if (filasEntradas().length > 0) {
-                  <tr class="grupo"><th colspan="2">Entradas</th></tr>
-                  @for (fila of filasEntradas(); track fila.etiqueta) {
-                    <tr><th scope="row">{{ fila.etiqueta }}</th><td>{{ fila.valor | money: true }}</td></tr>
-                  }
-                }
-                <tr class="subtotal"><th scope="row">Total entradas</th><td>+ {{ c.entradas.total | money: true }}</td></tr>
-                @if (!entradas().cuadra) {
-                  <tr class="no-cuadra"><td colspan="2" role="alert">No cuadra: los renglones de las entradas no suman el total. Avise para revisarlo.</td></tr>
-                }
-                @if (filasSalidas().length > 0) {
-                  <tr class="grupo"><th colspan="2">Salidas</th></tr>
-                  @for (fila of filasSalidas(); track fila.etiqueta) {
-                    <tr><th scope="row">{{ fila.etiqueta }}</th><td>{{ fila.valor | money: true }}</td></tr>
-                  }
-                }
-                <tr class="subtotal"><th scope="row">Total salidas</th><td>− {{ c.salidas.total | money: true }}</td></tr>
-                @if (!salidas().cuadra) {
-                  <tr class="no-cuadra"><td colspan="2" role="alert">No cuadra: los renglones de las salidas no suman el total. Avise para revisarlo.</td></tr>
-                }
-                <tr class="total final">
-                  <th scope="row">Caja al final</th>
-                  <td [class.negativa]="negativo(c.caja_final)">{{ c.caja_final | money: true }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <details class="explicacion">
-              <summary>¿Cómo se calcula?</summary>
-              @if (negativo(c.estado.caja)) {
-                <p>En rojo: la turbo ha pagado más de lo que le ha entrado.</p>
-              }
-              <p>
-                Caja al final = caja al empezar + entradas − salidas.
-                Lo que puso el chofer o la quesera de su bolsillo, y lo que quedó fiado, no sale de la caja:
-                queda como deuda hasta que se paga.
-                @if (hayAjustes()) {
-                  Los ajustes para cuadrar con el banco solo mueven la caja: no cuentan en la utilidad de
-                  los viajes ni en lo que debe la turbo.
-                }
-              </p>
-              <!-- Registrar y «Cuadrar con el banco» solo se le aconsejan a quien tiene esos botones. -->
-              <p>
-                La caja es lo que debería haber según lo registrado.
-                @if (puedeRegistrar()) {
-                  Si en el banco hay otra cifra, falta registrar algo (un gasto, un préstamo, un retiro) o,
-                  si no se sabe qué fue, se puede «Cuadrar con el banco» (en el menú ⋮ de arriba).
-                } @else {
-                  Si en el banco hay otra cifra, falta registrar algo: avísele a quien registra los
-                  movimientos de la turbo.
-                }
-              </p>
-            </details>
-          </mat-card>
-
-          <mat-card class="flujo-card pagadores-card">
-            <h3>¿Quién puso la plata de los gastos?</h3>
-            <!-- Una sola línea si no hubo gastos (en vez de cuatro renglones en $0 y de la aclaración de
-                 qué cuenta como gasto, que ahí sobra); si los hubo, solo quien puso algo, y el total. -->
-            @if (sinGastos()) {
-              <p class="sin-datos">Sin gastos en el período</p>
-            } @else {
-              <p class="chart-sub">Gastos, conductores, mantenimientos y documentos del período</p>
-              <table class="flujo">
-                <tbody>
-                  @for (fila of pagadores(); track fila.etiqueta) {
-                    <tr><th scope="row">{{ fila.etiqueta }}</th><td>{{ fila.valor | money: true }}</td></tr>
-                  }
-                  <tr class="total final"><th scope="row">Total de gastos</th><td>{{ c.egresos_por_pagador.total | money: true }}</td></tr>
-                </tbody>
-              </table>
-            }
           </mat-card>
         </div>
 
@@ -386,12 +311,100 @@ const COLUMNAS_MOVIMIENTOS = [
           }
         </mat-card>
 
+        <div class="chart-grid fila-flujo">
+          <mat-card class="flujo-card">
+            <h3>Cómo se movió la caja</h3>
+            <p class="chart-sub">Del {{ fechaCorta(c.desde) }} al {{ fechaCorta(c.hasta) }}</p>
+            <table class="flujo">
+              <tbody>
+                <tr class="total">
+                  <th scope="row">Caja al empezar</th>
+                  <td>{{ c.caja_inicial | money: true }}</td>
+                </tr>
+                <!-- Solo los renglones que movieron plata (filasEntradas / filasSalidas): uno en $0 no
+                     dice nada y esconderlo no cambia la suma. Si ningún renglón movió plata, el grupo
+                     queda en su total. «cuadra» se calcula con TODOS los renglones (caja-calculos.ts),
+                     así que el aviso «No cuadra» sigue siendo el mismo. -->
+                @if (filasEntradas().length > 0) {
+                  <tr class="grupo"><th colspan="2">Entradas</th></tr>
+                  @for (fila of filasEntradas(); track fila.etiqueta) {
+                    <tr><th scope="row">{{ fila.etiqueta }}</th><td>{{ fila.valor | money: true }}</td></tr>
+                  }
+                }
+                <tr class="subtotal"><th scope="row">Total entradas</th><td>+ {{ c.entradas.total | money: true }}</td></tr>
+                @if (!entradas().cuadra) {
+                  <tr class="no-cuadra"><td colspan="2" role="alert">No cuadra: los renglones de las entradas no suman el total. Avise para revisarlo.</td></tr>
+                }
+                @if (filasSalidas().length > 0) {
+                  <tr class="grupo"><th colspan="2">Salidas</th></tr>
+                  @for (fila of filasSalidas(); track fila.etiqueta) {
+                    <tr><th scope="row">{{ fila.etiqueta }}</th><td>{{ fila.valor | money: true }}</td></tr>
+                  }
+                }
+                <tr class="subtotal"><th scope="row">Total salidas</th><td>− {{ c.salidas.total | money: true }}</td></tr>
+                @if (!salidas().cuadra) {
+                  <tr class="no-cuadra"><td colspan="2" role="alert">No cuadra: los renglones de las salidas no suman el total. Avise para revisarlo.</td></tr>
+                }
+                <tr class="total final">
+                  <th scope="row">Caja al final</th>
+                  <td [class.negativa]="negativo(c.caja_final)">{{ c.caja_final | money: true }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <details class="explicacion">
+              <summary>¿Cómo se calcula?</summary>
+              @if (negativo(c.estado.caja)) {
+                <p>En rojo: la turbo ha pagado más de lo que le ha entrado.</p>
+              }
+              <p>
+                Caja al final = caja al empezar + entradas − salidas.
+                Lo que puso el conductor o la quesera de su bolsillo, y lo que quedó fiado, no sale de la caja:
+                queda como deuda hasta que se paga.
+                @if (hayAjustes()) {
+                  Los cuadres con el banco solo mueven la caja: no cuentan en la utilidad de
+                  los viajes ni en lo que debe la turbo.
+                }
+              </p>
+              <!-- Registrar y «Cuadrar con el banco» solo se le aconsejan a quien tiene esos botones. -->
+              <p>
+                La caja es lo que debería haber según lo registrado.
+                @if (puedeRegistrar()) {
+                  Si en el banco hay otra cifra, falta registrar algo (un gasto, un préstamo, un retiro) o,
+                  si no se sabe qué fue, se puede «Cuadrar con el banco» (en el botón «Más» de arriba).
+                } @else {
+                  Si en el banco hay otra cifra, falta registrar algo: avísele a quien registra los
+                  movimientos de la turbo.
+                }
+              </p>
+            </details>
+          </mat-card>
+
+          <mat-card class="flujo-card pagadores-card">
+            <h3>¿Quién puso la plata de los gastos?</h3>
+            <!-- Una sola línea si no hubo gastos (en vez de cuatro renglones en $0 y de la aclaración de
+                 qué cuenta como gasto, que ahí sobra); si los hubo, solo quien puso algo, y el total. -->
+            @if (sinGastos()) {
+              <p class="sin-datos">Sin gastos en el período</p>
+            } @else {
+              <p class="chart-sub">Gastos, pago a conductores, mantenimientos y documentos del período</p>
+              <table class="flujo">
+                <tbody>
+                  @for (fila of pagadores(); track fila.etiqueta) {
+                    <tr><th scope="row">{{ fila.etiqueta }}</th><td>{{ fila.valor | money: true }}</td></tr>
+                  }
+                  <tr class="total final"><th scope="row">Total de gastos</th><td>{{ c.egresos_por_pagador.total | money: true }}</td></tr>
+                </tbody>
+              </table>
+            }
+          </mat-card>
+        </div>
+
         @if (c.serie.length > 0) {
           <div class="chart-grid">
             <mat-card class="chart-card">
               <h3>Caja de la turbo y lo que debe</h3>
               <p class="chart-sub">Al cierre de cada {{ tramo(c.granularidad) }}</p>
-              <div role="img" aria-label="Línea de la caja de la turbo y línea de lo que debe, al cierre de cada tramo del período">
+              <div role="img" [attr.aria-label]="'Línea de la caja de la turbo y línea de lo que debe, al cierre de cada ' + tramo(c.granularidad)">
                 <app-chart type="line" [data]="cajaChart()" [options]="opcionesLinea" />
               </div>
             </mat-card>
@@ -399,7 +412,7 @@ const COLUMNAS_MOVIMIENTOS = [
             <mat-card class="chart-card">
               <h3>Entradas y salidas de la caja</h3>
               <p class="chart-sub">Por cada {{ tramo(c.granularidad) }}</p>
-              <div role="img" aria-label="Barras de lo que entró y lo que salió de la caja en cada tramo del período">
+              <div role="img" [attr.aria-label]="'Barras de lo que entró y lo que salió de la caja por cada ' + tramo(c.granularidad)">
                 <app-chart type="bar" [data]="flujoChart()" [options]="opcionesBarras" />
               </div>
             </mat-card>
@@ -412,7 +425,7 @@ const COLUMNAS_MOVIMIENTOS = [
         </div>
       }
 
-      <h2 class="titulo-seccion">Préstamos, pagos, aportes, retiros y ajustes</h2>
+      <h2 class="titulo-seccion">Préstamos, pagos, aportes, retiros y cuadres con el banco</h2>
       <!-- En el celular solo se ve el buscador y el botón «Filtros» (con cuántos hay puestos); «Qué
            fue» y «Con quién» se despliegan al tocarlo. En escritorio todo va a la vista como siempre
            (.filtros-extra no genera caja propia; las reglas están en _transporte-movil.scss). Las
@@ -421,7 +434,7 @@ const COLUMNAS_MOVIMIENTOS = [
       <div class="page-toolbar filtros-plegables" [class.filtros-abiertos]="filtrosAbiertos()">
         <mat-form-field subscriptSizing="dynamic" class="campo-buscar">
           <mat-label>Buscar</mat-label>
-          <input matInput [formControl]="buscar" placeholder="Concepto, chofer o proveedor…" />
+          <input matInput [formControl]="buscar" placeholder="Concepto, conductor o proveedor…" />
           @if (buscar.value) {
             <button matSuffix mat-icon-button aria-label="Limpiar" (click)="buscar.setValue('')">
               <mat-icon>close</mat-icon>
@@ -454,7 +467,7 @@ const COLUMNAS_MOVIMIENTOS = [
               <mat-option value="aporte">Aportes</mat-option>
               <mat-option value="retiro">Retiros</mat-option>
               <!-- «ajuste» trae los dos: el que metió plata a la caja y el que la sacó. -->
-              <mat-option value="ajuste">Ajustes con el banco</mat-option>
+              <mat-option value="ajuste">Cuadres con el banco</mat-option>
             </mat-select>
           </mat-form-field>
           <mat-form-field subscriptSizing="dynamic">
@@ -463,7 +476,7 @@ const COLUMNAS_MOVIMIENTOS = [
               <mat-option [value]="null">Todos</mat-option>
               <mat-option value="quesera">La quesera</mat-option>
               <mat-option value="admin">El administrador</mat-option>
-              <mat-option value="conductor">Choferes</mat-option>
+              <mat-option value="conductor">Conductores</mat-option>
               <mat-option value="proveedor">Proveedores (fiado)</mat-option>
             </mat-select>
           </mat-form-field>
@@ -518,7 +531,7 @@ const COLUMNAS_MOVIMIENTOS = [
 
               <ng-container matColumnDef="metodo">
                 <th mat-header-cell *matHeaderCellDef>Método</th>
-                <td mat-cell *matCellDef="let fila" class="mov-metodo" [attr.data-label]="'Método'">{{ fila.metodo }}</td>
+                <td mat-cell *matCellDef="let fila" class="mov-metodo" [attr.data-label]="'Método'">{{ textoMetodo(fila) }}</td>
               </ng-container>
 
               <ng-container matColumnDef="concepto">
@@ -584,9 +597,12 @@ const COLUMNAS_MOVIMIENTOS = [
   styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, `
     .barra-carga { margin-bottom: 16px; }
 
-    /* El «⋮» del encabezado. Entre 701 y 900 px los botones del encabezado se apilan y se estiran a
-       todo el ancho (styles.scss): el «⋮», que es solo un icono, se vería como una barra vacía. Se
-       queda de su tamaño y a la derecha, como en cualquier menú.
+    /* «Cómo estaba la turbo al …»: a qué fecha son las cuatro cifras. */
+    .corte-kpi { margin: 0 0 8px; font-size: 0.85rem; color: var(--mat-sys-on-surface-variant); }
+
+    /* El botón «Más» del encabezado. Entre 701 y 900 px los botones del encabezado se apilan y se
+       estiran a todo el ancho (styles.scss): el «Más», que es corto, se vería como una barra casi
+       vacía. Se queda de su tamaño y a la derecha, como en cualquier menú.
        Las cuatro cifras van de a dos (como en el celular): la regla global de ese ancho las pone de a
        una, y la tableta abría con cuatro tarjetas a lo ancho que llenaban la primera pantalla. */
     @media (min-width: 701px) and (max-width: 900px) {
@@ -672,8 +688,8 @@ const COLUMNAS_MOVIMIENTOS = [
     td.mat-mdc-footer-cell, tr.mat-mdc-footer-row td { font-weight: 600; }
 
     @media (max-width: 700px) {
-      /* El «⋮», al lado de «Pagar deuda» y del alto del dedo: la regla del encabezado del celular
-         (_transporte-movil.scss) lo estiraría como a un botón con texto. */
+      /* El «Más», al lado de «Pagar deuda» y de su tamaño: la regla del encabezado del celular
+         (_transporte-movil.scss) lo estiraría como a los botones de texto largo. */
       .pagina-transporte app-page-header .boton-mas.boton-mas {
         flex: none;
         --mat-icon-button-state-layer-size: 44px;
@@ -817,6 +833,9 @@ export class CajaTurboPage implements OnInit {
 
   readonly columnasDeudas = ['quien', 'prestado', 'gastos', 'pagado', 'saldo', 'acciones'];
 
+  /** Hoy como 'yyyy-MM-dd': si la fecha final del período es anterior, la línea de las cifras lo avisa. */
+  readonly hoyIso = dateToIso(hoyDate());
+
   readonly vehiculos = signal<Vehiculo[]>([]);
   /** ¿Ya llegó la lista de vehículos? Antes de eso no se sabe si hay uno o varios. */
   private readonly vehiculosListos = signal(false);
@@ -940,7 +959,7 @@ export class CajaTurboPage implements OnInit {
   });
 
   /**
-   * Quién puso la plata de los gastos, solo los que pusieron algo: total = caja + choferes + quesera
+   * Quién puso la plata de los gastos, solo los que pusieron algo: total = caja + conductores + quesera
    * + fiado, así que los renglones que quedan siguen sumando el total.
    */
   readonly pagadores = computed<FilaDelFlujo[]>(() => {
@@ -948,10 +967,10 @@ export class CajaTurboPage implements OnInit {
     if (!egresos) return [];
     return [
       { etiqueta: 'La caja de la turbo', valor: aNumero(egresos.caja) },
-      { etiqueta: 'Los choferes, de su bolsillo', valor: aNumero(egresos.conductor) },
+      { etiqueta: 'Los conductores, de su bolsillo', valor: aNumero(egresos.conductor) },
       { etiqueta: 'La quesera', valor: aNumero(egresos.quesera) },
       // Un servidor de antes de lo fiado no manda «proveedor»: vale 0 y la cuenta sigue cuadrando.
-      { etiqueta: 'Quedó debiendo (fiado)', valor: aNumero(egresos.proveedor ?? 0) },
+      { etiqueta: 'Quedó fiado', valor: aNumero(egresos.proveedor ?? 0) },
     ].filter((fila) => !this.esCero(fila.valor));
   });
   /**
@@ -1153,13 +1172,13 @@ export class CajaTurboPage implements OnInit {
     });
   }
 
-  /** «Puse plata que no se devuelve» y «Saqué utilidades de la caja», del menú «⋮». */
+  /** «Aporte: puse plata que no se devuelve» y «Retiro: saqué plata de la caja», del menú «Más». */
   otroMovimiento(tipo: 'aporte' | 'retiro'): void {
     this.abrirMovimiento({ tipo, vehiculoId: this.vehiculoId.value });
   }
 
   /**
-   * «Cuadrar con el banco» (menú «⋮»): anota la diferencia entre lo que dice Lactis y lo que hay de
+   * «Cuadrar con el banco» (menú «Más»): anota la diferencia entre lo que dice Lactis y lo que hay de
    * verdad en el banco como un ajuste que solo mueve la caja. Arranca con el vehículo del filtro (si hay).
    */
   cuadrarConElBanco(): void {
@@ -1172,8 +1191,8 @@ export class CajaTurboPage implements OnInit {
         const placa = cuadre.movimiento.vehiculo_placa ? ` de ${cuadre.movimiento.vehiculo_placa}` : '';
         this.despuesDeRegistrar(
           cuadre.movimiento,
-          'Ajuste anotado',
-          `Ajuste anotado: la caja${placa} quedó en ${pesosExactos(cuadre.caja_despues)} ` +
+          'Cuadre anotado',
+          `Cuadre anotado: la caja${placa} quedó en ${pesosExactos(cuadre.caja_despues)} ` +
             `al ${comoFecha(cuadre.movimiento.fecha)}.`,
         );
       });
@@ -1202,7 +1221,7 @@ export class CajaTurboPage implements OnInit {
    * Solo se promete que se ve si de verdad pasa los filtros: si es de otro vehículo que el de la
    * pantalla, las fechas no se tocan (no saldría con ninguna); si lo esconden «Qué fue», «Con quién»
    * o la búsqueda, se dice.
-   * `rotulo` encabeza el aviso («Movimiento registrado», «Ajuste anotado») y `aviso` es el texto
+   * `rotulo` encabeza el aviso («Movimiento registrado», «Cuadre anotado») y `aviso` es el texto
    * cuando no hubo que ampliar nada (si es más largo que el rótulo, dura más en pantalla).
    */
   private despuesDeRegistrar(
@@ -1255,7 +1274,7 @@ export class CajaTurboPage implements OnInit {
 
   /**
    * ¿«Qué fue», «Con quién» o la búsqueda dejan este movimiento fuera de la lista? Es la misma
-   * pregunta que se hace el servidor: el tipo y la contraparte, iguales («Ajustes con el banco» trae
+   * pregunta que se hace el servidor: el tipo y la contraparte, iguales («Cuadres con el banco» trae
    * los dos ajustes); la búsqueda, en el concepto o el nombre, sin importar mayúsculas.
    */
   private losFiltrosLoEsconden(movimiento: MovimientoTurbo): boolean {
@@ -1280,12 +1299,12 @@ export class CajaTurboPage implements OnInit {
     // un aporte o un retiro solo mueven la caja.
     const tocaDeuda = fila.tipo === 'prestamo' || fila.tipo === 'pago';
     const data = esAjusteDeCaja(fila.tipo)
-      ? { titulo: 'Eliminar ajuste', mensaje: mensajeAlEliminarAjuste(fila), accion: 'Eliminar' }
+      ? { titulo: 'Eliminar cuadre con el banco', mensaje: mensajeAlEliminarAjuste(fila), accion: 'Eliminar' }
       : {
           titulo: 'Eliminar movimiento',
           mensaje:
             `Se borrará el ${this.etiquetaTipo(fila.tipo).toLowerCase()} de ` +
-            `${pesosExactos(fila.valor)} del ${comoFecha(fila.fecha)} (${quien}). ` +
+            `${pesosExactos(fila.valor)} del ${comoFecha(fila.fecha)}. Con quién: ${quien}. ` +
             (tocaDeuda
               ? 'Esto cambia la caja y lo que debe la turbo.'
               : 'Esto cambia la caja; no cambia lo que debe la turbo.'),
@@ -1355,6 +1374,16 @@ export class CajaTurboPage implements OnInit {
 
   nombreMovimiento(fila: MovimientoTurbo): string {
     return nombreDeLaContraparte(fila.contraparte, fila.contraparte_nombre);
+  }
+
+  /**
+   * El método en palabras («Efectivo», «Transferencia», «Otro»). Un cuadre con el banco no es un pago
+   * hecho de ninguna forma: solo mueve la caja, así que dice «—».
+   */
+  textoMetodo(fila: MovimientoTurbo): string {
+    if (esAjusteDeCaja(fila.tipo)) return '—';
+    const etiquetas: Record<string, string> = { efectivo: 'Efectivo', transferencia: 'Transferencia', otro: 'Otro' };
+    return etiquetas[fila.metodo] ?? fila.metodo;
   }
 
   /** ¿El movimiento tiene un concepto escrito? (Solo espacios cuenta como vacío: se vería en blanco.) */

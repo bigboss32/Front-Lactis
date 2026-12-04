@@ -78,16 +78,19 @@ export interface ViajeFormData {
           <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro_salida" />
           <span matTextSuffix>km</span>
         </mat-form-field>
-        <mat-form-field>
+        <!-- «dynamic» en las dos: sus pistas ocupan dos renglones y, con el espacio fijo de uno, el
+             segundo renglón quedaba montado sobre «Observaciones». -->
+        <mat-form-field subscriptSizing="dynamic">
           <mat-label>Conductor</mat-label>
           <input matInput formControlName="conductor_nombre" maxlength="150" />
+          <mat-hint>Escríbalo siempre igual: lo que se le debe se junta por el nombre.</mat-hint>
         </mat-form-field>
-        <mat-form-field>
-          <mat-label>Pago del conductor</mat-label>
+        <mat-form-field subscriptSizing="dynamic">
+          <mat-label>Pago al conductor</mat-label>
           <input matInput type="text" inputmode="numeric" appMiles formControlName="pago_conductor" />
           <span matTextPrefix>$&nbsp;</span>
-          <!-- La única pista que se queda: evita anotar el pago otra vez como gasto del viaje. -->
-          <mat-hint>Por el viaje; cuenta como gasto</mat-hint>
+          <!-- Evita anotar el pago otra vez como gasto del viaje. -->
+          <mat-hint>Sale de la caja y cuenta como gasto del viaje.</mat-hint>
         </mat-form-field>
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>

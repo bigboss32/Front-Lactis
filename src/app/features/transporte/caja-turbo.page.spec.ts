@@ -37,7 +37,7 @@ import { VehiculosService } from './vehiculos.service';
  *
  * Y la presentación: lo que no dice nada no se pinta (renglones en $0, columnas vacías, el vehículo
  * cuando hay uno solo) sin que lo que SE VE deje de sumar exacto la cifra grande, y las acciones
- * que se movieron al menú «⋮» siguen haciendo lo mismo, con el mismo permiso.
+ * que se movieron al menú «Más» siguen haciendo lo mismo, con el mismo permiso.
  */
 
 const QUESERA: DeudaTurbo = {
@@ -375,12 +375,10 @@ describe('CajaTurboPage', () => {
 
   const overlay = (): HTMLElement => TestBed.inject(OverlayContainer).getContainerElement();
 
-  /** Abre el menú «⋮» del encabezado y devuelve la opción con esa clase (las opciones viven en el overlay). */
+  /** Abre el menú «Más» del encabezado y devuelve la opción con esa clase (las opciones viven en el overlay). */
   const opcionDelMenu = async (clase: string): Promise<HTMLButtonElement> => {
-    const disparador = fixture.nativeElement.querySelector(
-      'button[aria-label="Más acciones"]',
-    ) as HTMLButtonElement | null;
-    expect(disparador).withContext('botón «Más acciones»').not.toBeNull();
+    const disparador = botonDelEncabezado('Más');
+    expect(disparador).withContext('botón «Más»').toBeDefined();
     disparador!.click();
     await estabilizar();
     const opciones = Array.from(overlay().querySelectorAll(`.mat-mdc-menu-panel .${clase}`)) as HTMLButtonElement[];
@@ -407,23 +405,80 @@ describe('CajaTurboPage', () => {
     expect(t).toContain('$ 340.000');
     expect(t).toContain('Por cobrar');
     expect(t).toContain('$ 200.000');
-    expect(t).toContain('Posición neta');
+    expect(t).toContain('Si cobra y paga todo, quedaría');
     expect(t).toContain('$ 710.000');
+    expect(t).not.toContain('Posición neta');
   });
 
-  it('las cifras: la caja con su fecha de corte, la deuda y lo por cobrar sin renglón, la posición neta con su cuenta', async () => {
+  /** Los títulos de las cuatro cifras, en el orden en que se leen. */
+  const titulosDeLasCifras = (): string[] =>
+    (Array.from(fixture.nativeElement.querySelectorAll('.kpi-grid .total-card .titulo')) as HTMLElement[]).map(
+      (p) => limpio(p.textContent),
+    );
+  const lineaDeCorte = (): string => limpio(fixture.nativeElement.querySelector('.corte-kpi')?.textContent ?? null);
+
+  it('las cuatro cifras van en el orden de la cuenta: caja + por cobrar − lo que debe = lo que quedaría', async () => {
+    await armar();
+    expect(titulosDeLasCifras()).toEqual([
+      'Caja de la turbo',
+      'Por cobrar',
+      'Debe la turbo',
+      'Si cobra y paga todo, quedaría',
+    ]);
+  });
+
+  it('la tabla «Lo que debe la turbo» va justo debajo de las cifras, antes de «Cómo se movió la caja»', async () => {
+    await armar();
+    const kpis = fixture.nativeElement.querySelector('.kpi-grid') as HTMLElement;
+    expect((kpis.nextElementSibling as HTMLElement).classList).toContain('deudas-card');
+    const deudas = fixture.nativeElement.querySelector('.deudas-card') as HTMLElement;
+    expect((deudas.nextElementSibling as HTMLElement).classList).toContain('fila-flujo');
+  });
+
+  it('con la fecha final antes de hoy, la línea de las cifras dice a qué fecha son y que no es hoy', async () => {
+    await armar(); // la caja de prueba va hasta el 31/03/2026, antes de hoy
+    expect(lineaDeCorte()).toBe(
+      'Cómo estaba la turbo al 31/03/2026 — no es hoy: para ver hoy, ponga la fecha final en hoy.',
+    );
+    // La línea va antes de las cifras, y la tarjeta de la caja ya no repite la fecha.
+    expect((fixture.nativeElement.querySelector('.corte-kpi') as HTMLElement).nextElementSibling?.classList).toContain(
+      'kpi-grid',
+    );
+    expect(subDe('Caja de la turbo')).toBeNull();
+  });
+
+  it('con la fecha final en hoy, la línea de las cifras no dice «no es hoy»', async () => {
+    const hoy = dateToIso(hoyDate());
+    await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, YOJAN, PEDRO], { hasta: hoy }))));
+    expect(lineaDeCorte()).toBe(`Cómo está la turbo hoy, ${comoFecha(hoy)}`);
+    expect(texto()).not.toContain('no es hoy');
+  });
+
+  it('con la fecha final después de hoy, la línea no dice «estaba» (esa fecha aún no llega) y avisa que no es hoy', async () => {
+    const manana = hoyDate();
+    manana.setDate(manana.getDate() + 1);
+    const iso = dateToIso(manana) as string;
+    await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, YOJAN, PEDRO], { hasta: iso }))));
+    expect(lineaDeCorte()).toBe(
+      `Cómo quedaría la turbo al ${comoFecha(iso)}, según lo anotado — no es hoy: para ver hoy, ponga la fecha final en hoy.`,
+    );
+    expect(lineaDeCorte()).not.toContain('estaba');
+  });
+
+  it('las cifras: la deuda sin renglón, lo por cobrar lleva a la cartera y «Si cobra y paga todo» con su cuenta', async () => {
     await armar();
     expect(valorDe('Caja de la turbo')).toBe('$ 850.000');
-    expect(subDe('Caja de la turbo')).toBe('al 31/03/2026');
-    // El detalle por persona está en la tabla de abajo; lo por cobrar, en la cartera (la tarjeta lleva allá).
+    // La fecha de corte va en la línea de encima de las cifras, no en la tarjeta.
+    expect(subDe('Caja de la turbo')).toBeNull();
+    // El detalle por persona está en la tabla de abajo; lo por cobrar, en la cartera (la tarjeta lleva allá y lo dice).
     expect(subDe('Debe la turbo')).toBeNull();
-    expect(subDe('Por cobrar')).toBeNull();
+    expect(subDe('Por cobrar')).toBe('Ver la cartera →');
     expect(tarjeta('Por cobrar').closest('a.kpi-enlace')?.getAttribute('href')).toBe('/transporte/cartera');
-    // La definición de la posición neta es exacta con las otras tres cifras: 850.000 + 200.000 − 340.000.
-    expect(subDe('Posición neta')).toBe('Caja + por cobrar − lo que debe');
+    // La cuenta es exacta con las otras tres cifras: 850.000 + 200.000 − 340.000.
+    expect(subDe('Si cobra y paga todo, quedaría')).toBe('Caja + por cobrar − lo que debe');
     expect(
       aCentavos(valorDe('Caja de la turbo')) + aCentavos(valorDe('Por cobrar')) - aCentavos(valorDe('Debe la turbo')),
-    ).toBe(aCentavos(valorDe('Posición neta')));
+    ).toBe(aCentavos(valorDe('Si cobra y paga todo, quedaría')));
     // Sin iconos de adorno ni un color por tarjeta.
     expect(fixture.nativeElement.querySelector('.kpi-grid .icono')).toBeNull();
     expect(fixture.nativeElement.querySelector('[class*="tono-"]')).toBeNull();
@@ -437,7 +492,7 @@ describe('CajaTurboPage', () => {
     expect(valorDelFlujo('Caja al final')).toBe('$ 850.000');
     // Cada desglose es lo que dice el servidor, sin recalcular nada.
     expect(valorDelFlujo('Cobros de fletes')).toBe('$ 800.000');
-    expect(valorDelFlujo('Pagos de deudas (quesera, administrador, choferes y fiados)')).toBe('$ 50.000');
+    expect(valorDelFlujo('Pagos de deudas (quesera, administrador, conductores y fiados)')).toBe('$ 50.000');
     // 100.000 + 1.100.000 − 350.000 = 850.000
     expect(
       aCentavos(valorDelFlujo('Caja al empezar')!) +
@@ -455,14 +510,14 @@ describe('CajaTurboPage', () => {
       'Préstamos recibidos',
       'Total entradas',
       'Salidas',
-      'Gastos del vehículo',
+      'Gastos del vehículo (los que pagó la caja)',
       'Pago a conductores',
-      'Pagos de deudas (quesera, administrador, choferes y fiados)',
+      'Pagos de deudas (quesera, administrador, conductores y fiados)',
       'Total salidas',
       'Caja al final',
     ]);
     // Aportes, mantenimientos, documentos y retiros venían en $0: no se pintan…
-    for (const rotulo of ['Aportes (plata que no se devuelve)', 'Mantenimientos', 'Documentos', 'Retiros de utilidades']) {
+    for (const rotulo of ['Aportes (plata que no se devuelve)', 'Mantenimientos', 'Documentos', 'Retiros']) {
       expect(valorDelFlujo(rotulo)).withContext(rotulo).toBeNull();
     }
     // …y lo que queda sigue sumando exacto el total del servidor.
@@ -486,9 +541,9 @@ describe('CajaTurboPage', () => {
       'Caja al empezar',
       'Total entradas',
       'Salidas',
-      'Gastos del vehículo',
+      'Gastos del vehículo (los que pagó la caja)',
       'Pago a conductores',
-      'Pagos de deudas (quesera, administrador, choferes y fiados)',
+      'Pagos de deudas (quesera, administrador, conductores y fiados)',
       'Total salidas',
       'Caja al final',
     ]);
@@ -516,7 +571,7 @@ describe('CajaTurboPage', () => {
     expect(sueltos.map((p) => limpio(p.textContent))).toEqual(['Del 01/03/2026 al 31/03/2026']);
   });
 
-  it('con la caja en rojo la explicación plegada dice por qué, y la tarjeta sigue con su fecha', async () => {
+  it('con la caja en rojo la explicación plegada dice por qué, y la línea de las cifras sigue con su fecha', async () => {
     await armar((s) => {
       const base = cajaCon([QUESERA]);
       s.respuestaCaja = of({
@@ -526,7 +581,7 @@ describe('CajaTurboPage', () => {
       });
     });
     expect(tarjeta('Caja de la turbo').querySelector('.valor')!.classList).toContain('negativa');
-    expect(subDe('Caja de la turbo')).toBe('al 31/03/2026');
+    expect(lineaDeCorte()).toContain('Cómo estaba la turbo al 31/03/2026');
     const plegada = fixture.nativeElement.querySelector('.flujo-card details.explicacion') as HTMLElement;
     expect(limpio(plegada.textContent)).toContain('En rojo: la turbo ha pagado más de lo que le ha entrado.');
   });
@@ -540,13 +595,13 @@ describe('CajaTurboPage', () => {
     await armar();
     // Con gastos, la tarjeta aclara qué cuenta como gasto.
     expect(limpio(fixture.nativeElement.querySelector('.pagadores-card .chart-sub')?.textContent ?? null)).toBe(
-      'Gastos, conductores, mantenimientos y documentos del período',
+      'Gastos, pago a conductores, mantenimientos y documentos del período',
     );
     expect(valorDelFlujo('La caja de la turbo')).toBe('$ 300.000');
-    expect(valorDelFlujo('Los choferes, de su bolsillo')).toBe('$ 120.000');
+    expect(valorDelFlujo('Los conductores, de su bolsillo')).toBe('$ 120.000');
     // La quesera no puso nada y nada quedó fiado (un servidor de antes de lo fiado ni lo manda): no se pintan.
     expect(valorDelFlujo('La quesera')).toBeNull();
-    expect(valorDelFlujo('Quedó debiendo (fiado)')).toBeNull();
+    expect(valorDelFlujo('Quedó fiado')).toBeNull();
     expect(valorDelFlujo('Total de gastos')).toBe('$ 420.000');
     // 300.000 + 120.000 = 420.000
     expect(centavosDePagadores()).toBe(aCentavos(valorDelFlujo('Total de gastos')!));
@@ -604,9 +659,9 @@ describe('CajaTurboPage', () => {
     it('dice cuánto quedó fiado entre quién puso la plata de los gastos, y el total cuadra', async () => {
       await armar((s) => (s.respuestaCaja = of(CON_FIADO)));
       expect(valorDelFlujo('La caja de la turbo')).toBe('$ 300.000');
-      expect(valorDelFlujo('Los choferes, de su bolsillo')).toBe('$ 120.000');
+      expect(valorDelFlujo('Los conductores, de su bolsillo')).toBe('$ 120.000');
       expect(valorDelFlujo('La quesera')).toBeNull(); // $ 0: no se pinta
-      expect(valorDelFlujo('Quedó debiendo (fiado)')).toBe('$ 80.000');
+      expect(valorDelFlujo('Quedó fiado')).toBe('$ 80.000');
       expect(valorDelFlujo('Total de gastos')).toBe('$ 500.000');
       // 300.000 + 120.000 + 80.000 = 500.000
       expect(centavosDePagadores()).toBe(50000000);
@@ -787,32 +842,35 @@ describe('CajaTurboPage', () => {
       expect(rellenos[0].classList).toContain('accion-principal');
     });
 
-    it('al lado solo van «Pagar deuda» y el menú «⋮»: «Cuadrar con el banco» y «Otros movimientos» ya no son botones', async () => {
+    it('al lado solo van «Pagar deuda» y el botón «Más»: «Cuadrar con el banco» y «Otros movimientos» ya no son botones', async () => {
       await armar();
       const rotulos = (
         Array.from(fixture.nativeElement.querySelectorAll('app-page-header button')) as HTMLButtonElement[]
       ).map((b) => limpio(b.querySelector('.mdc-button__label')?.textContent ?? null));
-      expect(rotulos).toEqual(['Registrar préstamo', 'Pagar deuda', '']);
-      // El «⋮» es solo un icono (sin borde, como en Viajes): su nombre lo lleva el aria-label.
-      const menu = fixture.nativeElement.querySelector('button[aria-label="Más acciones"]') as HTMLButtonElement;
-      expect(menu).not.toBeNull();
-      expect(menu.classList).toContain('mat-mdc-icon-button');
-      expect(limpio(menu.textContent)).toBe('more_vert');
+      expect(rotulos).toEqual(['Registrar préstamo', 'Pagar deuda', 'Más']);
+      // «Más» es un botón con borde y con texto: su nombre es lo que se lee, sin aria-label aparte.
+      const menu = botonDelEncabezado('Más')!;
+      expect(menu).toBeDefined();
+      expect(menu.classList).toContain('mat-mdc-outlined-button');
+      expect(menu.classList).toContain('boton-mas');
+      expect(menu.hasAttribute('aria-label')).toBeFalse();
+      expect(limpio(menu.querySelector('mat-icon')?.textContent ?? null)).toBe('more_vert');
+      expect(fixture.nativeElement.querySelector('button[aria-label="Más acciones"]')).toBeNull();
       expect(fixture.nativeElement.querySelector('button[aria-label="Otros movimientos"]')).toBeNull();
       expect(fixture.nativeElement.querySelector('button.boton-cuadrar')).toBeNull();
     });
 
-    it('el menú «Más acciones» trae aporte, retiro y «Cuadrar con el banco», y cada uno abre lo de siempre', async () => {
+    it('el menú «Más» trae aporte, retiro y «Cuadrar con el banco», y cada uno abre lo de siempre', async () => {
       await armar();
       const aporte = await opcionDelMenu('item-aporte');
-      // El menú se anuncia con su nombre, como su botón (lector de pantalla).
+      // El menú se anuncia con su nombre (lector de pantalla).
       expect(overlay().querySelector('.mat-mdc-menu-panel')?.getAttribute('aria-label')).toBe('Más acciones');
       const rotulos = (Array.from(overlay().querySelectorAll('.mat-mdc-menu-item')) as HTMLElement[]).map((b) =>
         limpio(b.querySelector('.mat-mdc-menu-item-text')?.textContent ?? b.textContent),
       );
       expect(rotulos).toEqual([
-        'Puse plata que no se devuelve',
-        'Saqué utilidades de la caja',
+        'Aporte: puse plata que no se devuelve',
+        'Retiro: saqué plata de la caja',
         'Cuadrar con el banco',
       ]);
       aporte.click();
@@ -1016,7 +1074,8 @@ describe('CajaTurboPage', () => {
     const t = texto();
     expect(t).toContain('No se pudo cargar la caja de la turbo');
     expect(t).toContain('Esto no quiere decir que la caja esté en cero');
-    expect(t).not.toContain('Posición neta');
+    expect(t).not.toContain('Si cobra y paga todo');
+    expect(fixture.nativeElement.querySelector('.corte-kpi')).toBeNull();
     expect(componente.caja()).toBeNull();
   });
 
@@ -1096,6 +1155,25 @@ describe('CajaTurboPage', () => {
     expect(fila).toContain('Yojan Pérez');
     expect(fila).toContain('$ 120.000');
     expect(fila).toContain('Arreglo de la llanta');
+    // El método se lee en palabras, con mayúscula: «Efectivo», no «efectivo».
+    expect(limpio(fixture.nativeElement.querySelector('.mov-card td.mov-metodo')?.textContent ?? null)).toBe('Efectivo');
+  });
+
+  it('la lista se llama con las palabras de todos los días y sus filtros también', async () => {
+    await armar();
+    expect(limpio(fixture.nativeElement.querySelector('h2.titulo-seccion')?.textContent ?? null)).toBe(
+      'Préstamos, pagos, aportes, retiros y cuadres con el banco',
+    );
+    const buscador = fixture.nativeElement.querySelector('.campo-buscar input') as HTMLInputElement;
+    expect(buscador.placeholder).toBe('Concepto, conductor o proveedor…');
+    componente.contraparte.setValue('conductor');
+    await estabilizar();
+    const elegidos = (
+      Array.from(fixture.nativeElement.querySelectorAll('#filtros-movimientos .mat-mdc-select-value-text')) as HTMLElement[]
+    ).map((e) => limpio(e.textContent));
+    expect(elegidos).toContain('Conductores');
+    expect(servicio.movimientos.calls.mostRecent().args[0].contraparte).toBe('conductor');
+    expect(texto()).not.toContain('hofer');
   });
 
   it('si ninguna fila tiene concepto, la columna «Concepto» no se pinta; con uno, vuelve', async () => {
@@ -1215,7 +1293,7 @@ describe('CajaTurboPage', () => {
       componente.eliminar({ ...MOVIMIENTO, tipo, contraparte: 'quesera', contraparte_nombre: null });
       await estabilizar();
       const mensaje = limpio(dialogoAbierto.calls.mostRecent().args[1].data.mensaje);
-      expect(mensaje).toContain(`Se borrará el ${tipo} de $ 120.000 del 02/03/2026 (La quesera).`);
+      expect(mensaje).toContain(`Se borrará el ${tipo} de $ 120.000 del 02/03/2026. Con quién: La quesera.`);
       expect(mensaje).toContain('Esto cambia la caja; no cambia lo que debe la turbo.');
       expect(mensaje).not.toContain('y lo que debe la turbo');
     }
@@ -1288,18 +1366,18 @@ describe('CajaTurboPage', () => {
 
     it('un servidor de antes del cuadre (sin «ajustes»): el flujo es el de siempre y cuadra', async () => {
       await armar();
-      expect(valoresDelFlujo('Ajustes para cuadrar con el banco')).toEqual([]);
+      expect(valoresDelFlujo('Cuadres con el banco')).toEqual([]);
       expect(valorDelFlujo('Total entradas')).toBe('+ $ 1.100.000');
       expect(valorDelFlujo('Total salidas')).toBe('− $ 350.000');
       expect(centavosDelGrupo('Entradas')).toBe(110000000);
       expect(centavosDelGrupo('Salidas')).toBe(35000000);
       expect(texto()).not.toContain('No cuadra');
-      expect(texto()).not.toContain('Los ajustes para cuadrar con el banco solo mueven la caja');
+      expect(texto()).not.toContain('Los cuadres con el banco solo mueven la caja');
     });
 
     it('con ajustes: un renglón en entradas y otro en salidas, y cada lado suma exacto su total', async () => {
       await armar((s) => (s.respuestaCaja = of(CON_AJUSTES)));
-      expect(valoresDelFlujo('Ajustes para cuadrar con el banco')).toEqual(['$ 20.000,50', '$ 70.000']);
+      expect(valoresDelFlujo('Cuadres con el banco')).toEqual(['$ 20.000,50', '$ 70.000']);
       expect(valorDelFlujo('Total entradas')).toBe('+ $ 1.120.000,50');
       expect(valorDelFlujo('Total salidas')).toBe('− $ 420.000');
       expect(centavosDelGrupo('Entradas')).toBe(112000050);
@@ -1308,7 +1386,7 @@ describe('CajaTurboPage', () => {
       expect(valorDelFlujo('Caja al final')).toBe('$ 800.000,50');
       expect(texto()).not.toContain('No cuadra');
       expect(texto()).toContain(
-        'Los ajustes para cuadrar con el banco solo mueven la caja: no cuentan en la utilidad de los viajes ni en lo que debe la turbo.',
+        'Los cuadres con el banco solo mueven la caja: no cuentan en la utilidad de los viajes ni en lo que debe la turbo.',
       );
     });
 
@@ -1321,8 +1399,8 @@ describe('CajaTurboPage', () => {
           salidas: { ...base.salidas, ajustes: '0.00' },
         });
       });
-      expect(valoresDelFlujo('Ajustes para cuadrar con el banco')).toEqual([]);
-      expect(texto()).not.toContain('Los ajustes para cuadrar con el banco solo mueven la caja');
+      expect(valoresDelFlujo('Cuadres con el banco')).toEqual([]);
+      expect(texto()).not.toContain('Los cuadres con el banco solo mueven la caja');
       expect(texto()).not.toContain('No cuadra');
     });
 
@@ -1356,14 +1434,15 @@ describe('CajaTurboPage', () => {
       expect(texto()).toContain(
         'La caja es lo que debería haber según lo registrado. Si en el banco hay otra cifra, falta registrar algo',
       );
-      expect(texto()).toContain('se puede «Cuadrar con el banco» (en el menú ⋮ de arriba)');
+      expect(texto()).toContain('se puede «Cuadrar con el banco» (en el botón «Más» de arriba)');
     });
 
     it('a quien solo consulta no le aconseja registrar ni cuadrar: no tiene esos botones', async () => {
       puedeCrear = false;
       await armar();
       const t = texto();
-      expect(fixture.nativeElement.querySelector('button[aria-label="Más acciones"]')).toBeNull();
+      expect(botonDelEncabezado('Más')).toBeUndefined();
+      expect(fixture.nativeElement.querySelector('button.boton-mas')).toBeNull();
       expect(fixture.nativeElement.querySelector('.mat-mdc-unelevated-button')).toBeNull();
       expect(botonDelEncabezado('Pagar deuda')).toBeUndefined();
       expect(t).toContain(
@@ -1374,7 +1453,7 @@ describe('CajaTurboPage', () => {
       expect(t).not.toContain('(un gasto, un préstamo, un retiro)');
     });
 
-    it('«Cuadrar con el banco» (menú «⋮») abre el diálogo con el vehículo del filtro; al guardar avisa y recarga', async () => {
+    it('«Cuadrar con el banco» (menú «Más») abre el diálogo con el vehículo del filtro; al guardar avisa y recarga', async () => {
       await armar();
       componente.vehiculoId.setValue('veh-1');
       await estabilizar();
@@ -1394,7 +1473,7 @@ describe('CajaTurboPage', () => {
       expect(cual).toBe(CuadreCajaDialog);
       expect(config.data).toEqual({ vehiculoId: 'veh-1' });
       expect(limpio(avisar.calls.mostRecent().args[0])).toBe(
-        `Ajuste anotado: la caja de ABC123 quedó en $ 450.000 al ${comoFecha(dateToIso(hoyDate()))}.`,
+        `Cuadre anotado: la caja de ABC123 quedó en $ 450.000 al ${comoFecha(dateToIso(hoyDate()))}.`,
       );
       expect(servicio.caja.calls.count()).toBe(consultasAntes + 1);
     });
@@ -1415,7 +1494,7 @@ describe('CajaTurboPage', () => {
       await estabilizar();
       expect(dateToIso(componente.desde.value)).toBe('2026-03-02');
       expect(avisar.calls.mostRecent().args[0]).toBe(
-        'Ajuste anotado con fecha 02/03/2026: se amplió el período para que lo vea.',
+        'Cuadre anotado con fecha 02/03/2026: se amplió el período para que lo vea.',
       );
     });
 
@@ -1436,7 +1515,7 @@ describe('CajaTurboPage', () => {
       await estabilizar();
       expect(dateToIso(componente.desde.value)).toBe('2026-03-02');
       expect(avisar.calls.mostRecent().args[0]).toBe(
-        'Ajuste anotado con fecha 02/03/2026: se amplió el período, pero los filtros de la lista lo esconden.',
+        'Cuadre anotado con fecha 02/03/2026: se amplió el período, pero los filtros de la lista lo esconden.',
       );
     });
 
@@ -1449,33 +1528,38 @@ describe('CajaTurboPage', () => {
       expect(servicio.caja.calls.count()).toBe(consultasAntes);
     });
 
-    it('la lista dice qué fue cada ajuste, si entra o sale de la caja, y «—» en con quién', async () => {
+    it('la lista dice qué fue cada cuadre, si entra o sale de la caja, y «—» en con quién y en el método', async () => {
       await armar((s) => (s.respuestaMovimientos = of(pagina([AJUSTE_ENTRA, AJUSTE_SALE]))));
       const filas = (
         Array.from(fixture.nativeElement.querySelectorAll('.alto-limitado tr.mat-mdc-row')) as HTMLElement[]
       ).map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => limpio(td.textContent)));
 
-      expect(filas[0][1]).toBe('Ajuste: sobraba en el banco Entra a la caja');
+      expect(filas[0][1]).toBe('Cuadre con el banco (sobraba) Entra a la caja');
       expect(filas[0][2]).toBe('—');
       expect(filas[0][4]).toBe('$ 20.000,50');
-      expect(filas[1][1]).toBe('Ajuste: faltaba en el banco Sale de la caja');
+      expect(filas[1][1]).toBe('Cuadre con el banco (faltaba) Sale de la caja');
       expect(filas[1][2]).toBe('—');
       expect(filas[1][4]).toBe('$ 70.000');
+      // Un cuadre no se pagó de ninguna forma: el método dice «—», no la palabra interna «ajuste».
+      const metodos = (Array.from(fixture.nativeElement.querySelectorAll('.mov-card td.mov-metodo')) as HTMLElement[]).map(
+        (td) => limpio(td.textContent),
+      );
+      expect(metodos).toEqual(['—', '—']);
       // Nunca «La quesera»: un ajuste no es de nadie.
       expect(filas.flat().join(' ')).not.toContain('La quesera');
     });
 
-    it('«Qué fue» tiene «Ajustes con el banco», que pide los dos ajustes juntos', async () => {
+    it('«Qué fue» tiene «Cuadres con el banco», que pide los dos juntos', async () => {
       await armar();
       componente.tipo.setValue('ajuste');
       await estabilizar();
       expect(servicio.movimientos.calls.mostRecent().args[0].tipo).toBe('ajuste');
       const elegido = fixture.nativeElement.querySelector('#filtros-movimientos .mat-mdc-select-value-text');
-      expect(limpio((elegido as HTMLElement).textContent)).toBe('Ajustes con el banco');
+      expect(limpio((elegido as HTMLElement).textContent)).toBe('Cuadres con el banco');
       expect(componente.contarFiltros()).toBe(1);
     });
 
-    it('borrar un ajuste dice que la caja vuelve a quedar como antes y no habla de deudas que no toca', async () => {
+    it('borrar un cuadre dice que la caja vuelve a quedar como antes y no habla de deudas que no toca', async () => {
       await armar();
       const consultasAntes = servicio.caja.calls.count();
       componente.eliminar(AJUSTE_ENTRA);
@@ -1483,11 +1567,12 @@ describe('CajaTurboPage', () => {
 
       const [cual, config] = dialogoAbierto.calls.mostRecent().args;
       expect(cual).toBe(ConfirmDialog);
-      expect(config.data.titulo).toBe('Eliminar ajuste');
+      expect(config.data.titulo).toBe('Eliminar cuadre con el banco');
       const mensaje = limpio(config.data.mensaje);
       expect(mensaje).toContain('$ 20.000,50');
       expect(mensaje).toContain('02/03/2026');
-      expect(mensaje).toContain('La caja vuelve a quedar como antes del ajuste');
+      expect(mensaje).toContain('Se borrará el cuadre con el banco de');
+      expect(mensaje).toContain('La caja vuelve a quedar como antes del cuadre');
       expect(mensaje).not.toContain('La quesera');
       expect(servicio.eliminarMovimiento).toHaveBeenCalledOnceWith('mov-entra');
       expect(servicio.caja.calls.count()).toBe(consultasAntes + 1);

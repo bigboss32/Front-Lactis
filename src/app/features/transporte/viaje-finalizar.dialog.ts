@@ -23,8 +23,8 @@ import { ViajesService } from './viajes.service';
  * calcular los kilómetros. La fecha es obligatoria (arranca en hoy); el
  * odómetro es opcional. Cierra devolviendo el detalle actualizado del viaje.
  *
- * Lo que pasa al finalizar (qué se bloquea, que se puede reabrir) va plegado debajo de los
- * campos: no hace falta leerlo cada vez, pero sigue ahí para quien lo busque.
+ * Lo que pasa al finalizar (qué se bloquea, que se puede reabrir) va a la vista debajo de los
+ * campos, y si el viaje no tiene pago al conductor anotado se avisa (sin impedir finalizar).
  */
 @Component({
   selector: 'app-viaje-finalizar',
@@ -71,13 +71,15 @@ import { ViajesService } from './viajes.service';
           }
         </mat-form-field>
       </form>
-      <details class="explicacion">
-        <summary>¿Qué pasa al finalizar?</summary>
-        <p>
-          Los fletes y los gastos del viaje quedan bloqueados (se puede reabrir para corregir). Los
-          abonos de cartera se pueden seguir registrando.
+      <p class="aviso-finalizar">
+        Después de finalizar, los fletes y los gastos quedan bloqueados; para corregirlos hay que
+        reabrir el viaje. Los abonos se pueden seguir anotando.
+      </p>
+      @if (sinPagoConductor) {
+        <p class="aviso-finalizar">
+          Este viaje no tiene pago al conductor anotado. Si se le pagó, cancele y anótelo con «Editar».
         </p>
-      </details>
+      }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button mat-dialog-close type="button">Cancelar</button>
@@ -95,6 +97,13 @@ import { ViajesService } from './viajes.service';
       </button>
     </mat-dialog-actions>
   `,
+  styles: `
+    .aviso-finalizar {
+      margin: 8px 0 0;
+      font-size: 0.88rem;
+      color: var(--mat-sys-on-surface-variant);
+    }
+  `,
 })
 export class ViajeFinalizarDialog {
   private readonly fb = inject(FormBuilder).nonNullable;
@@ -104,6 +113,8 @@ export class ViajeFinalizarDialog {
 
   readonly data = inject<{ viaje: ViajeDetalle }>(MAT_DIALOG_DATA);
   readonly guardando = signal(false);
+  /** Aviso, no bloqueo: un viaje puede no llevar pago al conductor, pero conviene notarlo antes de cerrar. */
+  readonly sinPagoConductor = Number(this.data.viaje.pago_conductor ?? 0) <= 0;
 
   readonly form = this.fb.group({
     // Obligatoria: si se borra, el botón no deja finalizar (antes se mandaba null y el servidor

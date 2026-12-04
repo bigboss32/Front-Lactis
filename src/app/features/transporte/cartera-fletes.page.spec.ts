@@ -19,9 +19,10 @@ import { ViajesService } from './viajes.service';
  * cifra se muestra con ellos y el Total es la suma exacta de los saldos que se ven: redondeando cada
  * renglón al peso, tres saldos de «$ 1» daban un Total de «$ 2».
  *
- * Y la pantalla limpia: sin subtítulo, las tres cifras sin icono ni color ni línea de relleno, el
- * ocasional marcado con texto, y en el detalle del cliente lo que debe primero, sin ceros que no
- * dicen nada y con «Abonar» a la vista (lo demás en el menú «⋮», sin perder ninguna acción).
+ * Y la pantalla limpia: un subtítulo que dice el siguiente paso, las tres cifras sin icono ni color
+ * ni línea de relleno, el ocasional marcado con texto, y en el detalle del cliente lo por cobrar
+ * primero, sin ceros que no dicen nada y con «Abonar» a la vista (lo demás en el menú «⋮», sin
+ * perder ninguna acción). Las palabras son las del negocio: valor, cobrado y por cobrar.
  */
 
 function cliente(nombre: string, extra: Partial<CarteraFleteCliente> = {}): CarteraFleteCliente {
@@ -134,10 +135,19 @@ describe('CarteraFletesPage: a la vista solo lo que dice algo', () => {
     saldo: '50000',
   });
 
-  it('sin subtítulo: el título basta', async () => {
+  it('el subtítulo dice el siguiente paso: abrir un cliente', async () => {
     await armar([ELSA, FABIO]);
     expect(limpio(raiz().querySelector('app-page-header h1')?.textContent)).toBe('Cartera de fletes');
+    expect(limpio(raiz().querySelector('app-page-header p')?.textContent)).toBe(
+      'Abra un cliente para ver sus fletes por cobrar',
+    );
+  });
+
+  it('sin clientes que deban no invita a abrir ninguno, y lo dice con palabras de todos los días', async () => {
+    await armar([]);
     expect(raiz().querySelector('app-page-header p')).toBeNull();
+    expect(limpio(raiz().querySelector('.empty-state')?.textContent)).toContain('Ningún cliente debe fletes');
+    expect(raiz().querySelector('.total-card')).toBeNull();
   });
 
   it('las tres cifras solo con su etiqueta y su valor: sin icono, sin color por tipo y sin línea debajo', async () => {
@@ -145,9 +155,9 @@ describe('CarteraFletesPage: a la vista solo lo que dice algo', () => {
     const tarjetas = Array.from(raiz().querySelectorAll<HTMLElement>('.total-card'));
 
     expect(tarjetas.map((t) => limpio(t.querySelector('.titulo')?.textContent))).toEqual([
-      'Por cobrar', 'Clientes con saldo', 'Fletes pendientes',
+      'Por cobrar', 'Clientes que deben', 'Fletes por cobrar',
     ]);
-    // «Por cobrar» sigue siendo la suma exacta de la columna Saldo (y del Total del pie).
+    // «Por cobrar» sigue siendo la suma exacta de la columna «Por cobrar» (y del Total del pie).
     expect(tarjetas.map((t) => limpio(t.querySelector('.valor')?.textContent))).toEqual([
       '$ 250.000', '2', '3',
     ]);
@@ -167,7 +177,7 @@ describe('CarteraFletesPage: a la vista solo lo que dice algo', () => {
     expect(nombres.some((td) => td.querySelector('mat-icon'))).toBeFalse();
   });
 
-  it('«Abonado $ 0» no se pinta en la ficha del celular, pero la columna y el Total no cambian', async () => {
+  it('«Cobrado $ 0» no se pinta en la ficha del celular, pero la columna y el Total no cambian', async () => {
     await armar([ELSA, FABIO]);
     const abonados = Array.from(
       raiz().querySelectorAll<HTMLElement>('td.mat-mdc-cell.mat-column-total_abonado'),
@@ -193,6 +203,52 @@ describe('CarteraFletesPage: a la vista solo lo que dice algo', () => {
     expect(config.width).toBe('900px');
     expect(config.panelClass).toBe('dialogo-detalle');
     expect(config.autoFocus).toBe('dialog');
+  });
+
+  it('las columnas dicen Fletes por cobrar, Valor, Cobrado y Por cobrar, igual en la ficha del celular', async () => {
+    await armar([ELSA, FABIO]);
+    const encabezados = Array.from(raiz().querySelectorAll<HTMLElement>('th.mat-mdc-header-cell')).map((th) =>
+      limpio(th.textContent),
+    );
+    expect(encabezados).toEqual(['Cliente', 'Fletes por cobrar', 'Valor', 'Cobrado', 'Por cobrar']);
+    const etiquetas = Array.from(raiz().querySelectorAll<HTMLElement>('tr.mat-mdc-row:first-of-type td')).map((td) =>
+      td.getAttribute('data-label'),
+    );
+    expect(etiquetas).toEqual(encabezados);
+    // Valor − cobrado = por cobrar en cada renglón: 300.000 − 100.000 = 200.000.
+    const elsa = Array.from(raiz().querySelectorAll<HTMLElement>('tr.mat-mdc-row:first-of-type td')).map((td) =>
+      limpio(td.textContent),
+    );
+    expect(elsa.slice(2)).toEqual(['$ 300.000', '$ 100.000', '$ 200.000']);
+    expect(limpio(raiz().textContent)).not.toContain('Facturado');
+    expect(limpio(raiz().textContent)).not.toContain('Abonado');
+    expect(limpio(raiz().textContent)).not.toContain('pendiente');
+  });
+
+  it('cada fila se abre también con Enter, y dice a qué cliente lleva', async () => {
+    await armar([ELSA, FABIO]);
+    const filas = Array.from(raiz().querySelectorAll<HTMLElement>('tr.mat-mdc-row'));
+
+    expect(filas.map((fila) => fila.getAttribute('tabindex'))).toEqual(['0', '0']);
+    expect(filas.map((fila) => fila.getAttribute('aria-label'))).toEqual([
+      'Ver los fletes por cobrar de Elsa',
+      'Ver los fletes por cobrar de Fabio',
+    ]);
+
+    filas[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    fixture.detectChanges();
+
+    expect(abrirDialogo).toHaveBeenCalledTimes(1);
+    const [componente, config] = abrirDialogo.calls.mostRecent().args;
+    expect(componente).toBe(CarteraClienteDetalleDialog);
+    expect(config.data.cliente).toBe(FABIO);
+  });
+
+  it('otra tecla sobre la fila no abre nada', async () => {
+    await armar([ELSA, FABIO]);
+    const fila = raiz().querySelector<HTMLElement>('tr.mat-mdc-row')!;
+    fila.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    expect(abrirDialogo).not.toHaveBeenCalled();
   });
 });
 
@@ -310,16 +366,16 @@ describe('CarteraClienteDetalleDialog: lo que debe primero, sin ceros ni recuadr
     await estabilizar();
   };
 
-  it('primero el saldo pendiente y debajo de dónde sale; facturado − abonado da el saldo exacto', async () => {
+  it('primero lo por cobrar y debajo de dónde sale; valor − cobrado da lo por cobrar exacto', async () => {
     await armar(detalleDe([flete(), PENDIENTE]));
     const resumen = raiz().querySelector('.resumen') as HTMLElement;
 
-    expect(limpio(resumen.querySelector('.etq')?.textContent)).toBe('Saldo pendiente');
+    expect(limpio(resumen.querySelector('.etq')?.textContent)).toBe('Por cobrar');
     expect(limpio(resumen.querySelector('.saldo')?.textContent)).toBe('$ 170.800');
     expect(limpio(resumen.querySelector('.desglose')?.textContent)).toBe(
-      'Facturado $ 220.800 · abonado $ 50.000',
+      'Valor de los fletes $ 220.800 · cobrado $ 50.000',
     );
-    // 220.800 − 50.000 = 170.800, y es la suma de la columna Saldo.
+    // 220.800 − 50.000 = 170.800, y es la suma de la columna «Por cobrar».
     const saldos = Array.from(raiz().querySelectorAll('td.mat-mdc-cell.mat-column-saldo')).map((td) =>
       limpio(td.textContent),
     );
@@ -329,29 +385,29 @@ describe('CarteraClienteDetalleDialog: lo que debe primero, sin ceros ni recuadr
     expect(raiz().querySelector('.con-saldo')).toBeNull();
   });
 
-  it('sin abonos no repite la cifra: ni «abonado $ 0» ni un facturado igual al saldo', async () => {
+  it('sin abonos no repite la cifra: ni «cobrado $ 0» ni un valor igual a lo por cobrar', async () => {
     await armar(detalleDe([PENDIENTE]));
     const resumen = raiz().querySelector('.resumen') as HTMLElement;
 
     // Etiqueta y cifra son dos elementos (Angular no deja espacio entre ellos): se comparan por separado.
-    expect(Array.from(resumen.children).map((parte) => limpio(parte.textContent))).toEqual(['Saldo pendiente', '$ 129.600']);
+    expect(Array.from(resumen.children).map((parte) => limpio(parte.textContent))).toEqual(['Por cobrar', '$ 129.600']);
     expect(resumen.querySelector('.desglose')).toBeNull();
-    // La cifra grande sigue siendo la suma de la columna Saldo.
+    // La cifra grande sigue siendo la suma de la columna «Por cobrar».
     expect(
       Array.from(raiz().querySelectorAll('td.mat-mdc-cell.mat-column-saldo')).map((td) => limpio(td.textContent)),
     ).toEqual(['$ 129.600']);
-    // En la ficha del celular el renglón «Abonado $ 0» tampoco se pinta; en la tabla sí queda.
+    // En la ficha del celular el renglón «Cobrado $ 0» tampoco se pinta; en la tabla sí queda.
     const abonado = raiz().querySelector('td.mat-mdc-cell.mat-column-abonado') as HTMLElement;
     expect(limpio(abonado.textContent)).toBe('$ 0');
     expect(abonado.classList).toContain('f-vacia');
   });
 
-  it('sin fletes pendientes, una sola línea y no tres ceros', async () => {
+  it('sin fletes por cobrar, una sola línea y no tres ceros', async () => {
     await armar(detalleDe([]));
     expect(raiz().querySelector('.resumen')).toBeNull();
     expect(raiz().querySelector('table')).toBeNull();
     expect(limpio(raiz().querySelector('.empty-state')?.textContent)).toContain(
-      'El cliente ya no tiene fletes pendientes',
+      'Este cliente ya no debe fletes',
     );
   });
 
@@ -364,7 +420,27 @@ describe('CarteraClienteDetalleDialog: lo que debe primero, sin ceros ni recuadr
     abonar.click();
     const [componente, config] = abrirDialogo.calls.mostRecent().args;
     expect(componente).toBe(AbonoFleteFormDialog);
-    expect(config.data).toEqual({ servicioId: 'srv-3', titulo: 'Abonar a "Carga de queso"', saldo: '41200' });
+    expect(config.data).toEqual({ servicioId: 'srv-3', titulo: 'Abono al flete "Carga de queso"', saldo: '41200' });
+  });
+
+  it('las columnas de plata dicen Valor, Cobrado y Por cobrar, igual en la ficha del celular', async () => {
+    await armar(detalleDe([flete()]));
+    const encabezados = Array.from(raiz().querySelectorAll<HTMLElement>('th.mat-mdc-header-cell')).map((th) =>
+      limpio(th.textContent),
+    );
+    expect(encabezados.slice(3, 6)).toEqual(['Valor', 'Cobrado', 'Por cobrar']);
+    const etiquetas = Array.from(raiz().querySelectorAll<HTMLElement>('tr.mat-mdc-row td')).map((td) =>
+      td.getAttribute('data-label'),
+    );
+    expect(etiquetas.slice(3, 6)).toEqual(['Valor', 'Cobrado', 'Por cobrar']);
+    // Valor − cobrado = por cobrar: 91.200 − 50.000 = 41.200.
+    const celdas = Array.from(raiz().querySelectorAll<HTMLElement>('tr.mat-mdc-row td')).map((td) =>
+      limpio(td.textContent),
+    );
+    expect(celdas.slice(3, 6)).toEqual(['$ 91.200', '$ 50.000', '$ 41.200']);
+    expect(limpio(raiz().textContent)).not.toContain('Saldo');
+    expect(limpio(raiz().textContent)).not.toContain('Facturado');
+    expect(limpio(raiz().textContent)).not.toContain('Abonado');
   });
 
   it('sin el permiso de crear no hay «Abonar», pero el menú «⋮» sigue ahí', async () => {

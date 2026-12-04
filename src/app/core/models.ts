@@ -1651,7 +1651,7 @@ export interface AlertasTransporte {
 }
 
 // ------------------------------------------- caja y deudas de la turbo (transporte)
-/** Lo que se registra con «Registrar préstamo», «Pagar deuda» y «Otros movimientos». */
+/** Lo que se registra con «Registrar préstamo», «Pagar deuda» y el botón «Más». */
 export type TipoMovimientoTurbo = 'prestamo' | 'pago' | 'aporte' | 'retiro';
 /**
  * Los ajustes para cuadrar la caja con el banco (solo se crean con POST /transporte/caja/cuadre):
