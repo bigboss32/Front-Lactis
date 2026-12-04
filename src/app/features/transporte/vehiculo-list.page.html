@@ -1,8 +1,6 @@
 <div class="page pagina-transporte">
-  <app-page-header
-    titulo="Vehículos"
-    subtitulo="Flota de transporte con su tarifa, odómetro y documentos"
-  >
+  <!-- Sin subtítulo: el título basta y la tabla ya muestra la tarifa, el odómetro y los avisos de documentos. -->
+  <app-page-header titulo="Vehículos">
     <button mat-flat-button class="accion-principal" *hasPermission="'transporte:crear'" (click)="abrirFormulario()">
       <mat-icon>add</mat-icon> Nuevo vehículo
     </button>
@@ -68,9 +66,11 @@
       <div class="zona-tabla">
         <table mat-table [dataSource]="filas()">
           <!-- Las clases f-* acomodan la fila como ficha en el celular (ver _transporte-movil.scss): placa y
-               estado arriba, nombre y marca como renglones pequeños, capacidad/tarifa/odómetro en tres
+               estado arriba, nombre y marca como renglones pequeños, capacidad/tarifa/odómetro en
                casillas, los avisos de documentos solo si hay alguno y, al pie, las acciones. En
-               escritorio no hacen nada. -->
+               escritorio no hacen nada.
+               Marca / línea, Capacidad y Documentos son opcionales: si ningún vehículo de la lista
+               tiene el dato, la columna no sale (ver `columnas` en el .ts), y en la ficha tampoco. -->
           <ng-container matColumnDef="placa">
             <th mat-header-cell *matHeaderCellDef>Placa</th>
             <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Placa'">{{ fila.placa }}</td>
@@ -87,28 +87,38 @@
               mat-cell
               *matCellDef="let fila"
               class="f-sub"
-              [class.f-vacia]="!fila.marca && !fila.linea && !fila.anio"
+              [class.f-vacia]="!tieneMarca(fila)"
               [attr.data-label]="'Marca / línea'"
             >
-              {{ fila.marca ?? '—' }}{{ fila.linea ? ' ' + fila.linea : '' }}{{ fila.anio ? ' (' + fila.anio + ')' : '' }}
+              {{ marcaDe(fila) }}
             </td>
           </ng-container>
 
           <ng-container matColumnDef="capacidad">
             <th mat-header-cell *matHeaderCellDef class="num">Capacidad</th>
-            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Capacidad'">
-              {{ fila.capacidad_kg !== null ? (fila.capacidad_kg | cantidad: 'kg') : '—' }}
+            <td
+              mat-cell
+              *matCellDef="let fila"
+              class="num f-tercio"
+              [class.f-vacia]="!tieneCapacidad(fila)"
+              [attr.data-label]="'Capacidad'"
+            >
+              {{ tieneCapacidad(fila) ? (fila.capacidad_kg | cantidad: 'kg') : '—' }}
             </td>
           </ng-container>
 
+          <!-- En la ficha del vehículo que tiene capacidad, tarifa y odómetro van en tercios a su lado; en la
+               del que no la tiene, en mitades (si no, quedaría un tercio vacío al final). Se decide por
+               vehículo y no por lista: en una lista mixta la casilla de capacidad del que no la tiene no
+               se pinta, y con tercios le quedaba ese hueco. -->
           <ng-container matColumnDef="tarifa_kilo">
             <th mat-header-cell *matHeaderCellDef class="num">Tarifa/kg</th>
-            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Tarifa/kg'">{{ fila.tarifa_kilo | money: true }}</td>
+            <td mat-cell *matCellDef="let fila" class="num" [class.f-tercio]="tieneCapacidad(fila)" [attr.data-label]="'Tarifa/kg'">{{ fila.tarifa_kilo | money: true }}</td>
           </ng-container>
 
           <ng-container matColumnDef="odometro">
             <th mat-header-cell *matHeaderCellDef class="num">Odómetro</th>
-            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Odómetro'">{{ fila.odometro_actual | cantidad: 'km' }}</td>
+            <td mat-cell *matCellDef="let fila" class="num" [class.f-tercio]="tieneCapacidad(fila)" [attr.data-label]="'Odómetro'">{{ fila.odometro_actual | cantidad: 'km' }}</td>
           </ng-container>
 
           <ng-container matColumnDef="documentos">
@@ -141,42 +151,41 @@
             <td mat-cell *matCellDef="let fila" class="f-estado" [attr.data-label]="'Estado'"><app-estado-chip [estado]="fila.estado" /></td>
           </ng-container>
 
+          <!-- A la vista solo «Ver ficha»; editar y eliminar, que se usan poco, van en el menú «⋮»
+               (cada opción con su mismo permiso). El «⋮» sale solo si el usuario puede alguna de las
+               dos: un menú vacío no sirve. -->
           <ng-container matColumnDef="acciones">
             <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
             <td mat-cell *matCellDef="let fila" class="col-acciones">
               <button
                 mat-icon-button
+                type="button"
                 matTooltip="Ver ficha"
                 [attr.aria-label]="'Ver la ficha de ' + fila.placa"
                 (click)="abrirFicha(fila); $event.stopPropagation()"
               >
                 <mat-icon>visibility</mat-icon>
               </button>
-              <button
-                mat-icon-button
-                *hasPermission="'transporte:editar'"
-                matTooltip="Editar"
-                [attr.aria-label]="'Editar el vehículo ' + fila.placa"
-                (click)="abrirFormulario(fila); $event.stopPropagation()"
-              >
-                <mat-icon>edit</mat-icon>
-              </button>
-              <button
-                mat-icon-button
-                *hasPermission="'transporte:eliminar'"
-                matTooltip="Eliminar"
-                [attr.aria-label]="'Eliminar el vehículo ' + fila.placa"
-                (click)="eliminar(fila); $event.stopPropagation()"
-              >
-                <mat-icon>delete</mat-icon>
-              </button>
+              @if (puedeEditarOEliminar()) {
+                <button
+                  mat-icon-button
+                  type="button"
+                  matTooltip="Más acciones"
+                  [attr.aria-label]="'Más acciones del vehículo ' + fila.placa"
+                  [matMenuTriggerFor]="menuVehiculo"
+                  [matMenuTriggerData]="{ fila: fila }"
+                  (click)="$event.stopPropagation()"
+                >
+                  <mat-icon>more_vert</mat-icon>
+                </button>
+              }
             </td>
           </ng-container>
 
-          <tr mat-header-row *matHeaderRowDef="columnas; sticky: true"></tr>
+          <tr mat-header-row *matHeaderRowDef="columnas(); sticky: true"></tr>
           <tr
             mat-row
-            *matRowDef="let fila; columns: columnas"
+            *matRowDef="let fila; columns: columnas()"
             class="fila-click"
             (click)="abrirFicha(fila)"
           ></tr>
@@ -205,20 +214,38 @@
           </button>
         } @else {
           <p>No hay vehículos registrados: cree el primero para empezar a registrar viajes</p>
-          <button mat-flat-button type="button" *hasPermission="'transporte:crear'" (click)="abrirFormulario()">
+          <!-- Con borde y no relleno: el botón relleno de la pantalla es «Nuevo vehículo», arriba. -->
+          <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="abrirFormulario()">
             <mat-icon>add</mat-icon> Agregar el primer vehículo
           </button>
         }
       </div>
     }
 
-    <mat-paginator
-      [length]="total()"
-      [pageIndex]="page() - 1"
-      [pageSize]="pageSize()"
-      [pageSizeOptions]="[10, 20, 50, 100]"
-      (page)="cambiarPagina($event)"
-      showFirstLastButtons
-    />
+    <!-- El paginador solo cuando hay más de una página: con todos los vehículos a la vista solo
+         diría «1 – 1 de 1». -->
+    @if (hayVariasPaginas()) {
+      <mat-paginator
+        [length]="total()"
+        [pageIndex]="page() - 1"
+        [pageSize]="pageSize()"
+        [pageSizeOptions]="[10, 20, 50, 100]"
+        (page)="cambiarPagina($event)"
+        showFirstLastButtons
+      />
+    }
   </mat-card>
+
+  <!-- El menú «⋮» de cada vehículo, a nivel raíz para que su referencia se vea desde la tabla. Cada
+       opción conserva su permiso y hace lo mismo que el icono que reemplaza. -->
+  <mat-menu #menuVehiculo="matMenu" aria-label="Más acciones del vehículo">
+    <ng-template matMenuContent let-fila="fila">
+      <button mat-menu-item type="button" *hasPermission="'transporte:editar'" (click)="abrirFormulario(fila)">
+        <mat-icon>edit</mat-icon> Editar
+      </button>
+      <button mat-menu-item type="button" *hasPermission="'transporte:eliminar'" (click)="eliminar(fila)">
+        <mat-icon>delete</mat-icon> Eliminar
+      </button>
+    </ng-template>
+  </mat-menu>
 </div>

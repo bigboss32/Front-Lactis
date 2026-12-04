@@ -1,6 +1,8 @@
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, input } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { AbstractControl } from '@angular/forms';
 import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/core';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -16,6 +18,7 @@ import {
   MovimientoTurbo,
   Page,
   PuntoCajaTurbo,
+  Vehiculo,
 } from '../../core/models';
 import { AppChart } from '../../shared/chart';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
@@ -31,6 +34,10 @@ import { VehiculosService } from './vehiculos.service';
  * Lo barato de la página «Caja y deudas»: que pinte las cifras tal como las manda el servidor,
  * que el desglose de deudas sume el total, que un saldo negativo se vea (y no se pueda «pagar»),
  * que un fallo de red NO se lea como "caja en cero" y que una respuesta vieja no pise la nueva.
+ *
+ * Y la presentación: lo que no dice nada no se pinta (renglones en $0, columnas vacías, el vehículo
+ * cuando hay uno solo) sin que lo que SE VE deje de sumar exacto la cifra grande, y las acciones
+ * que se movieron al menú «⋮» siguen haciendo lo mismo, con el mismo permiso.
  */
 
 const QUESERA: DeudaTurbo = {
@@ -124,6 +131,25 @@ const MOVIMIENTO: MovimientoTurbo = {
   concepto: 'Arreglo de la llanta',
 };
 
+/** El camión del dueño: el único vehículo activo en la vida real. */
+const VEHICULO: Vehiculo = {
+  id: 'veh-1',
+  empresa_id: 'emp-1',
+  estado: 'activo',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  placa: 'ABC123',
+  nombre: 'La turbo',
+  marca: null,
+  linea: null,
+  anio: null,
+  capacidad_kg: null,
+  tarifa_kilo: '0',
+  odometro_actual: '0',
+  observaciones: null,
+};
+const OTRO_VEHICULO: Vehiculo = { ...VEHICULO, id: 'veh-2', placa: 'XYZ789', nombre: null };
+
 function pagina<T>(items: T[]): Page<T> {
   return { items, total: items.length, page: 1, page_size: 20, pages: 1 };
 }
@@ -160,7 +186,18 @@ describe('CajaTurboPage', () => {
   };
   /** ¿El usuario tiene transporte:crear? (Los demás permisos, siempre.) Se cambia ANTES de `armar`. */
   let puedeCrear: boolean;
-  beforeEach(() => (puedeCrear = true));
+  /**
+   * Los vehículos activos que devuelve el servicio (por omisión ninguno, como antes), o un Error si
+   * la lista no se puede traer. Se cambia ANTES de `armar`.
+   */
+  let vehiculosActivos: Vehiculo[] | Error;
+  /** Los filtros que «recuerda» la sesión: `vincular` los restaura sin avisar, como el de verdad. */
+  let filtrosGuardados: Record<string, unknown>;
+  beforeEach(() => {
+    puedeCrear = true;
+    vehiculosActivos = [];
+    filtrosGuardados = {};
+  });
 
   const armar = async (preparar?: (s: ServicioFalso) => void): Promise<void> => {
     servicio = new ServicioFalso();
@@ -190,11 +227,27 @@ describe('CajaTurboPage', () => {
         { provide: CajaTurboService, useValue: servicio },
         {
           provide: VehiculosService,
-          useValue: { list: () => of({ items: [], total: 0, page: 1, page_size: 100, pages: 1 }) },
+          useValue: {
+            list: () => {
+              const lista = vehiculosActivos;
+              return lista instanceof Error
+                ? throwError(() => lista)
+                : of({ items: lista, total: lista.length, page: 1, page_size: 100, pages: 1 });
+            },
+          },
         },
         { provide: MatDialog, useValue: { open: dialogoAbierto } },
         { provide: MatSnackBar, useValue: { open: avisar } },
-        { provide: EstadoFiltrosService, useValue: { vincular: () => {} } },
+        {
+          provide: EstadoFiltrosService,
+          useValue: {
+            vincular: (_clave: string, controles: Record<string, AbstractControl>) => {
+              for (const [nombre, valor] of Object.entries(filtrosGuardados)) {
+                controles[nombre]?.setValue(valor, { emitEvent: false });
+              }
+            },
+          },
+        },
         {
           provide: AuthService,
           useValue: {
@@ -223,6 +276,24 @@ describe('CajaTurboPage', () => {
 
   const texto = (): string => limpio(fixture.nativeElement.textContent);
 
+  /** De una cifra como se lee («$ 1.100.000», «+ $ 20.000,50», «-$ 30.000») a centavos enteros, con su signo. */
+  const aCentavos = (cifra: string): number =>
+    Math.round(Number(cifra.replace(/[^\d,-]/g, '').replace(',', '.')) * 100);
+
+  /** La tarjeta de cifra con ese título. */
+  const tarjeta = (titulo: string): HTMLElement => {
+    const encontrada = (Array.from(fixture.nativeElement.querySelectorAll('.total-card')) as HTMLElement[]).find(
+      (t) => limpio(t.querySelector('.titulo')?.textContent ?? null) === titulo,
+    );
+    expect(encontrada).withContext(titulo).toBeDefined();
+    return encontrada!;
+  };
+  const valorDe = (titulo: string): string => limpio(tarjeta(titulo).querySelector('.valor')?.textContent ?? null);
+  const subDe = (titulo: string): string | null => {
+    const sub = tarjeta(titulo).querySelector('.sub');
+    return sub ? limpio(sub.textContent) : null;
+  };
+
   /** Las celdas de una fila de la tabla de deudas, como se leen. */
   const filaDeDeuda = (i: number): string[] =>
     Array.from(
@@ -235,7 +306,15 @@ describe('CajaTurboPage', () => {
       fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-footer-row td'),
     ).map((td) => limpio((td as HTMLElement).textContent));
 
-  /** El valor de un renglón de las tablas de flujo, buscado por su rótulo. */
+  /** Lo que suman, en centavos, los saldos de las filas que se ven (solo la cifra, sin su rótulo). */
+  const centavosDeLosSaldos = (): number =>
+    (
+      Array.from(
+        fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-row td.deuda-saldo > span:first-child'),
+      ) as HTMLElement[]
+    ).reduce((suma, span) => suma + aCentavos(limpio(span.textContent)), 0);
+
+  /** El valor de un renglón de las tablas de flujo, buscado por su rótulo (null si no se pinta). */
   const valorDelFlujo = (rotulo: string): string | null => {
     const fila = (
       Array.from(fixture.nativeElement.querySelectorAll('table.flujo tr')) as HTMLElement[]
@@ -243,10 +322,77 @@ describe('CajaTurboPage', () => {
     return fila ? limpio(fila.querySelector('td')?.textContent ?? null) : null;
   };
 
+  /** Los valores de todos los renglones con ese rótulo (las entradas primero, luego las salidas). */
+  const valoresDelFlujo = (rotulo: string): string[] =>
+    (Array.from(fixture.nativeElement.querySelectorAll('table.flujo tr')) as HTMLElement[])
+      .filter((tr) => limpio(tr.querySelector('th')?.textContent ?? null) === rotulo)
+      .map((tr) => limpio(tr.querySelector('td')?.textContent ?? null));
+
+  /** Los rótulos de «Cómo se movió la caja», en el orden en que se leen. */
+  const rotulosDelFlujo = (): string[] =>
+    (
+      Array.from(
+        fixture.nativeElement.querySelectorAll('.flujo-card:not(.pagadores-card) table.flujo tr'),
+      ) as HTMLElement[]
+    )
+      .map((tr) => limpio(tr.querySelector('th')?.textContent ?? null))
+      .filter((rotulo) => rotulo !== '');
+
+  /**
+   * Lo que suman, en centavos, los renglones que SE VEN de un grupo («Entradas» o «Salidas») hasta
+   * su total. Sin el título del grupo (el grupo entero en $0) no hay renglones: 0.
+   */
+  const centavosDelGrupo = (grupo: string): number => {
+    const filas = Array.from(fixture.nativeElement.querySelectorAll('table.flujo tr')) as HTMLElement[];
+    const desde = filas.findIndex((tr) => limpio(tr.textContent) === grupo);
+    if (desde < 0) return 0;
+    let suma = 0;
+    for (const tr of filas.slice(desde + 1)) {
+      if (tr.classList.contains('subtotal')) break;
+      suma += aCentavos(limpio(tr.querySelector('td')?.textContent ?? null));
+    }
+    return suma;
+  };
+
+  /** Lo que suman, en centavos, los renglones que se ven de «¿Quién puso la plata de los gastos?» (sin el total). */
+  const centavosDePagadores = (): number =>
+    (
+      Array.from(
+        fixture.nativeElement.querySelectorAll('.pagadores-card table.flujo tr:not(.total)'),
+      ) as HTMLElement[]
+    ).reduce((suma, tr) => suma + aCentavos(limpio(tr.querySelector('td')?.textContent ?? null)), 0);
+
   const botonesPagar = (): HTMLButtonElement[] =>
     (
       Array.from(fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-row button')) as HTMLButtonElement[]
     ).filter((b) => limpio(b.textContent) === 'Pagar');
+
+  /** Un botón del encabezado por su texto (sin el nombre del icono que lo acompaña). */
+  const botonDelEncabezado = (rotulo: string): HTMLButtonElement | undefined =>
+    (Array.from(fixture.nativeElement.querySelectorAll('app-page-header button')) as HTMLButtonElement[]).find(
+      (b) => limpio(b.querySelector('.mdc-button__label')?.textContent ?? null) === rotulo,
+    );
+
+  const overlay = (): HTMLElement => TestBed.inject(OverlayContainer).getContainerElement();
+
+  /** Abre el menú «⋮» del encabezado y devuelve la opción con esa clase (las opciones viven en el overlay). */
+  const opcionDelMenu = async (clase: string): Promise<HTMLButtonElement> => {
+    const disparador = fixture.nativeElement.querySelector(
+      'button[aria-label="Más acciones"]',
+    ) as HTMLButtonElement | null;
+    expect(disparador).withContext('botón «Más acciones»').not.toBeNull();
+    disparador!.click();
+    await estabilizar();
+    const opciones = Array.from(overlay().querySelectorAll(`.mat-mdc-menu-panel .${clase}`)) as HTMLButtonElement[];
+    expect(opciones.length).withContext(clase).toBeGreaterThan(0);
+    return opciones[opciones.length - 1];
+  };
+
+  const campoVehiculo = (): HTMLElement | null => fixture.nativeElement.querySelector('.campo-vehiculo');
+  const encabezadosDeMovimientos = (): string[] =>
+    (Array.from(fixture.nativeElement.querySelectorAll('.mov-card th.mat-mdc-header-cell')) as HTMLElement[]).map(
+      (th) => limpio(th.textContent),
+    );
 
   it('pide la caja del mes en curso y pinta las cifras tal como las manda el servidor', async () => {
     await armar();
@@ -265,6 +411,24 @@ describe('CajaTurboPage', () => {
     expect(t).toContain('$ 710.000');
   });
 
+  it('las cifras: la caja con su fecha de corte, la deuda y lo por cobrar sin renglón, la posición neta con su cuenta', async () => {
+    await armar();
+    expect(valorDe('Caja de la turbo')).toBe('$ 850.000');
+    expect(subDe('Caja de la turbo')).toBe('al 31/03/2026');
+    // El detalle por persona está en la tabla de abajo; lo por cobrar, en la cartera (la tarjeta lleva allá).
+    expect(subDe('Debe la turbo')).toBeNull();
+    expect(subDe('Por cobrar')).toBeNull();
+    expect(tarjeta('Por cobrar').closest('a.kpi-enlace')?.getAttribute('href')).toBe('/transporte/cartera');
+    // La definición de la posición neta es exacta con las otras tres cifras: 850.000 + 200.000 − 340.000.
+    expect(subDe('Posición neta')).toBe('Caja + por cobrar − lo que debe');
+    expect(
+      aCentavos(valorDe('Caja de la turbo')) + aCentavos(valorDe('Por cobrar')) - aCentavos(valorDe('Debe la turbo')),
+    ).toBe(aCentavos(valorDe('Posición neta')));
+    // Sin iconos de adorno ni un color por tarjeta.
+    expect(fixture.nativeElement.querySelector('.kpi-grid .icono')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[class*="tono-"]')).toBeNull();
+  });
+
   it('el flujo se lee de arriba abajo: caja al empezar + entradas − salidas = caja al final', async () => {
     await armar();
     expect(valorDelFlujo('Caja al empezar')).toBe('$ 100.000');
@@ -274,16 +438,150 @@ describe('CajaTurboPage', () => {
     // Cada desglose es lo que dice el servidor, sin recalcular nada.
     expect(valorDelFlujo('Cobros de fletes')).toBe('$ 800.000');
     expect(valorDelFlujo('Pagos de deudas (quesera, administrador, choferes y fiados)')).toBe('$ 50.000');
+    // 100.000 + 1.100.000 − 350.000 = 850.000
+    expect(
+      aCentavos(valorDelFlujo('Caja al empezar')!) +
+        aCentavos(valorDelFlujo('Total entradas')!) -
+        aCentavos(valorDelFlujo('Total salidas')!),
+    ).toBe(aCentavos(valorDelFlujo('Caja al final')!));
   });
 
-  it('dice quién puso la plata de los gastos y el total cuadra', async () => {
+  it('el flujo esconde los renglones en $0 y lo que se ve suma exacto cada total', async () => {
     await armar();
+    expect(rotulosDelFlujo()).toEqual([
+      'Caja al empezar',
+      'Entradas',
+      'Cobros de fletes',
+      'Préstamos recibidos',
+      'Total entradas',
+      'Salidas',
+      'Gastos del vehículo',
+      'Pago a conductores',
+      'Pagos de deudas (quesera, administrador, choferes y fiados)',
+      'Total salidas',
+      'Caja al final',
+    ]);
+    // Aportes, mantenimientos, documentos y retiros venían en $0: no se pintan…
+    for (const rotulo of ['Aportes (plata que no se devuelve)', 'Mantenimientos', 'Documentos', 'Retiros de utilidades']) {
+      expect(valorDelFlujo(rotulo)).withContext(rotulo).toBeNull();
+    }
+    // …y lo que queda sigue sumando exacto el total del servidor.
+    expect(centavosDelGrupo('Entradas')).toBe(aCentavos(valorDelFlujo('Total entradas')!));
+    expect(centavosDelGrupo('Salidas')).toBe(aCentavos(valorDelFlujo('Total salidas')!));
+    expect(texto()).not.toContain('No cuadra');
+  });
+
+  it('si un grupo entero está en $0 queda solo su total (sin título ni renglones en cero)', async () => {
+    await armar((s) => {
+      s.respuestaCaja = of(
+        cajaCon([QUESERA], {
+          caja_inicial: '600000',
+          entradas: { cobros_fletes: '0', prestamos: '0', aportes: '0', ajustes: '0', total: '0' },
+          variacion: '-350000',
+          caja_final: '250000',
+        }),
+      );
+    });
+    expect(rotulosDelFlujo()).toEqual([
+      'Caja al empezar',
+      'Total entradas',
+      'Salidas',
+      'Gastos del vehículo',
+      'Pago a conductores',
+      'Pagos de deudas (quesera, administrador, choferes y fiados)',
+      'Total salidas',
+      'Caja al final',
+    ]);
+    expect(valorDelFlujo('Total entradas')).toBe('+ $ 0');
+    expect(centavosDelGrupo('Entradas')).toBe(0);
+    expect(centavosDelGrupo('Salidas')).toBe(35000000);
+    // 600.000 + 0 − 350.000 = 250.000
+    expect(valorDelFlujo('Caja al final')).toBe('$ 250.000');
+    expect(texto()).not.toContain('No cuadra');
+  });
+
+  it('las explicaciones del flujo van plegadas («¿Cómo se calcula?») y siguen en la página', async () => {
+    await armar();
+    const plegada = fixture.nativeElement.querySelector(
+      '.flujo-card:not(.pagadores-card) details.explicacion',
+    ) as HTMLDetailsElement | null;
+    expect(plegada).not.toBeNull();
+    expect(plegada!.open).toBeFalse();
+    expect(limpio(plegada!.querySelector('summary')!.textContent)).toBe('¿Cómo se calcula?');
+    expect(limpio(plegada!.textContent)).toContain('Caja al final = caja al empezar + entradas − salidas.');
+    // A la vista, fuera del plegado, solo queda la línea del período.
+    const sueltos = Array.from(
+      fixture.nativeElement.querySelectorAll('.flujo-card:not(.pagadores-card) > p'),
+    ) as HTMLElement[];
+    expect(sueltos.map((p) => limpio(p.textContent))).toEqual(['Del 01/03/2026 al 31/03/2026']);
+  });
+
+  it('con la caja en rojo la explicación plegada dice por qué, y la tarjeta sigue con su fecha', async () => {
+    await armar((s) => {
+      const base = cajaCon([QUESERA]);
+      s.respuestaCaja = of({
+        ...base,
+        caja_final: '-50000',
+        estado: { ...base.estado, caja: '-50000', posicion_neta: '-190000' },
+      });
+    });
+    expect(tarjeta('Caja de la turbo').querySelector('.valor')!.classList).toContain('negativa');
+    expect(subDe('Caja de la turbo')).toBe('al 31/03/2026');
+    const plegada = fixture.nativeElement.querySelector('.flujo-card details.explicacion') as HTMLElement;
+    expect(limpio(plegada.textContent)).toContain('En rojo: la turbo ha pagado más de lo que le ha entrado.');
+  });
+
+  it('con la caja en positivo no habla de rojo', async () => {
+    await armar();
+    expect(texto()).not.toContain('En rojo');
+  });
+
+  it('dice quién puso la plata de los gastos: solo quien puso algo, y el total cuadra', async () => {
+    await armar();
+    // Con gastos, la tarjeta aclara qué cuenta como gasto.
+    expect(limpio(fixture.nativeElement.querySelector('.pagadores-card .chart-sub')?.textContent ?? null)).toBe(
+      'Gastos, conductores, mantenimientos y documentos del período',
+    );
     expect(valorDelFlujo('La caja de la turbo')).toBe('$ 300.000');
     expect(valorDelFlujo('Los choferes, de su bolsillo')).toBe('$ 120.000');
-    expect(valorDelFlujo('La quesera')).toBe('$ 0');
-    // Un servidor de antes de lo fiado no manda «proveedor»: se lee 0 y la cuenta sigue cuadrando.
-    expect(valorDelFlujo('Quedó debiendo (fiado)')).toBe('$ 0');
+    // La quesera no puso nada y nada quedó fiado (un servidor de antes de lo fiado ni lo manda): no se pintan.
+    expect(valorDelFlujo('La quesera')).toBeNull();
+    expect(valorDelFlujo('Quedó debiendo (fiado)')).toBeNull();
     expect(valorDelFlujo('Total de gastos')).toBe('$ 420.000');
+    // 300.000 + 120.000 = 420.000
+    expect(centavosDePagadores()).toBe(aCentavos(valorDelFlujo('Total de gastos')!));
+  });
+
+  it('sin gastos en el período, una sola línea en vez de cuatro renglones en $0', async () => {
+    await armar((s) => {
+      s.respuestaCaja = of(
+        cajaCon([QUESERA], {
+          egresos_por_pagador: { caja: '0', conductor: '0', quesera: '0', proveedor: '0', total: '0' },
+        }),
+      );
+    });
+    const tarjetaPagadores = fixture.nativeElement.querySelector('.pagadores-card') as HTMLElement;
+    // El título y una sola línea: ni la tabla de ceros ni la aclaración de qué cuenta como gasto.
+    expect(
+      (Array.from(tarjetaPagadores.querySelectorAll('p')) as HTMLElement[]).map((p) => limpio(p.textContent)),
+    ).toEqual(['Sin gastos en el período']);
+    expect(tarjetaPagadores.querySelector('table')).toBeNull();
+    expect(tarjetaPagadores.querySelector('.chart-sub')).toBeNull();
+    expect(valorDelFlujo('La caja de la turbo')).toBeNull();
+    expect(valorDelFlujo('Total de gastos')).toBeNull();
+  });
+
+  it('con renglones en cero pero un total de gastos distinto de cero, NO dice «Sin gastos»: se ve el total', async () => {
+    await armar((s) => {
+      s.respuestaCaja = of(
+        cajaCon([QUESERA], {
+          egresos_por_pagador: { caja: '0', conductor: '0', quesera: '0', total: '90000' },
+        }),
+      );
+    });
+    const tarjetaPagadores = fixture.nativeElement.querySelector('.pagadores-card') as HTMLElement;
+    expect(limpio(tarjetaPagadores.textContent)).not.toContain('Sin gastos en el período');
+    expect(valorDelFlujo('Total de gastos')).toBe('$ 90.000');
   });
 
   describe('lo fiado', () => {
@@ -307,9 +605,11 @@ describe('CajaTurboPage', () => {
       await armar((s) => (s.respuestaCaja = of(CON_FIADO)));
       expect(valorDelFlujo('La caja de la turbo')).toBe('$ 300.000');
       expect(valorDelFlujo('Los choferes, de su bolsillo')).toBe('$ 120.000');
-      expect(valorDelFlujo('La quesera')).toBe('$ 0');
+      expect(valorDelFlujo('La quesera')).toBeNull(); // $ 0: no se pinta
       expect(valorDelFlujo('Quedó debiendo (fiado)')).toBe('$ 80.000');
       expect(valorDelFlujo('Total de gastos')).toBe('$ 500.000');
+      // 300.000 + 120.000 + 80.000 = 500.000
+      expect(centavosDePagadores()).toBe(50000000);
       expect(texto()).toContain('y lo que quedó fiado, no sale de la caja');
     });
 
@@ -319,9 +619,9 @@ describe('CajaTurboPage', () => {
         'Bomba Texaco (fiado)', '$ 0', '$ 80.000', '$ 0', '$ 80.000',
       ]);
       expect(pieDeDeudas()[4]).toBe('$ 450.000');
-      // 250.000 + 120.000 + 80.000 = 450.000
-      expect(texto()).toContain('A la quesera $ 250.000 · a choferes $ 120.000 · por lo fiado $ 80.000');
-      expect(componente.deudas().total).toBe(450000);
+      // 250.000 + 120.000 + 80.000 = 450.000: las filas, el pie y la tarjeta dicen lo mismo.
+      expect(centavosDeLosSaldos()).toBe(45000000);
+      expect(valorDe('Debe la turbo')).toBe('$ 450.000');
     });
 
     it('«Pagar» del proveedor abre el pago de esa deuda, con su nombre y lo que se le debe', async () => {
@@ -337,11 +637,6 @@ describe('CajaTurboPage', () => {
         contraparteNombre: 'Bomba Texaco',
         valor: 80000,
       });
-    });
-
-    it('sin nada fiado no lo menciona en el desglose de la deuda', async () => {
-      await armar();
-      expect(texto()).not.toContain('por lo fiado');
     });
 
     it('el pago a un proveedor se lista con su nombre, y se pueden filtrar los fiados', async () => {
@@ -363,6 +658,15 @@ describe('CajaTurboPage', () => {
     });
   });
 
+  it('«Debe la turbo» va sin desglose debajo: el detalle por persona es la tabla, que suma exacto la cifra', async () => {
+    await armar();
+    expect(subDe('Debe la turbo')).toBeNull();
+    expect(texto()).not.toContain('A la quesera $');
+    expect(texto()).not.toContain('por lo fiado');
+    // 250.000 + 120.000 − 30.000 = 340.000
+    expect(centavosDeLosSaldos()).toBe(aCentavos(valorDe('Debe la turbo')));
+  });
+
   it('la tabla de deudas suma por columna y el pie es el total de deuda del servidor', async () => {
     await armar();
     expect(filaDeDeuda(0).slice(0, 5)).toEqual([
@@ -372,9 +676,64 @@ describe('CajaTurboPage', () => {
     expect(pieDeDeudas().slice(0, 5)).toEqual([
       'Total', '$ 300.000', '$ 130.000', '$ 90.000', '$ 340.000',
     ]);
-    // Y el desglose del KPI suma lo mismo: quesera 250.000 + choferes 90.000.
-    expect(texto()).toContain('A la quesera $ 250.000');
-    expect(texto()).toContain('a choferes $ 90.000');
+    // Los saldos de las filas suman el pie: quesera 250.000 + Yojan 120.000 − Pedro 30.000.
+    expect(centavosDeLosSaldos()).toBe(aCentavos(pieDeDeudas()[4]));
+  });
+
+  it('una deuda en cero en todo no se pinta y el pie no cambia', async () => {
+    const CERO: DeudaTurbo = {
+      contraparte: 'admin', nombre: null, prestado: '0', gastos_pagados: '0', pagado: '0', saldo: '0.00',
+    };
+    await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, CERO, YOJAN, PEDRO]))));
+    const nombres = (
+      Array.from(fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-row')) as HTMLElement[]
+    ).map((tr) => limpio(tr.querySelector('td')!.textContent));
+    expect(nombres).toEqual(['La quesera', 'Yojan Pérez', 'Pedro']);
+    expect(pieDeDeudas().slice(0, 5)).toEqual([
+      'Total', '$ 300.000', '$ 130.000', '$ 90.000', '$ 340.000',
+    ]);
+    expect(centavosDeLosSaldos()).toBe(aCentavos(pieDeDeudas()[4]));
+  });
+
+  it('una deuda saldada (saldo en cero, con plata que fue y volvió) sí se ve: sus cifras están en el pie', async () => {
+    const AL_DIA: DeudaTurbo = {
+      contraparte: 'conductor', nombre: 'Don Luis', prestado: '0', gastos_pagados: '76000', pagado: '76000', saldo: '0',
+    };
+    await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, AL_DIA]))));
+    expect(filaDeDeuda(1).slice(0, 5)).toEqual(['Don Luis', '$ 0', '$ 76.000', '$ 76.000', '$ 0']);
+    // Sin deuda no hay «Pagar»: solo el de la quesera.
+    expect(botonesPagar().length).toBe(1);
+  });
+
+  it('en el celular, los renglones en $0 de cada ficha llevan la clase que los esconde; el saldo nunca', async () => {
+    const AL_DIA: DeudaTurbo = {
+      contraparte: 'conductor', nombre: 'Don Luis', prestado: '0', gastos_pagados: '76000', pagado: '76000', saldo: '0',
+    };
+    await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, AL_DIA]))));
+    const ceros = (i: number): boolean[] =>
+      Array.from(
+        (fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-row')[i] as HTMLElement).querySelectorAll(
+          'td.deuda-linea',
+        ),
+      ).map((td) => td.classList.contains('cero'));
+    // Prestó, gastos, ya se le pagó.
+    expect(ceros(0)).toEqual([false, true, false]); // la quesera no puso gastos
+    expect(ceros(1)).toEqual([true, false, false]); // Don Luis no prestó
+    // El saldo (aunque sea $ 0) y los totales del pie siempre se ven.
+    expect(fixture.nativeElement.querySelector('.deudas-card td.deuda-saldo.cero')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.deudas-card td.mat-mdc-footer-cell.cero')).toBeNull();
+  });
+
+  it('la fórmula del saldo va plegada bajo la tabla de deudas, no como subtítulo', async () => {
+    await armar();
+    const deudas = fixture.nativeElement.querySelector('.deudas-card') as HTMLElement;
+    expect(deudas.querySelector('.chart-sub')).toBeNull();
+    const plegada = deudas.querySelector('details.explicacion') as HTMLDetailsElement;
+    expect(plegada.open).toBeFalse();
+    expect(limpio(plegada.querySelector('summary')!.textContent)).toBe('¿Cómo se calcula el saldo?');
+    expect(limpio(plegada.textContent)).toContain(
+      'Saldo = lo que prestó + los gastos que puso de su bolsillo o le fió a la turbo − lo que ya se le pagó.',
+    );
   });
 
   it('un saldo negativo se muestra tal cual, rotulado a favor de la turbo, y no ofrece «Pagar»', async () => {
@@ -407,11 +766,79 @@ describe('CajaTurboPage', () => {
 
   it('«Pagar deuda» del encabezado abre el pago sin deuda elegida', async () => {
     await armar();
-    componente.pagarDeuda();
-    const config = dialogoAbierto.calls.mostRecent().args[1];
+    botonDelEncabezado('Pagar deuda')!.click();
+    const [cual, config] = dialogoAbierto.calls.mostRecent().args;
+    expect(cual).toBe(MovimientoFormDialog);
     expect(config.data.tipo).toBe('pago');
     expect(config.data.contraparte).toBeUndefined();
     expect(config.data.valor).toBeNull();
+  });
+
+  describe('encabezado', () => {
+    it('sin subtítulo y con un solo botón relleno: «Registrar préstamo»', async () => {
+      await armar();
+      expect(fixture.nativeElement.querySelector('app-page-header .titulos p')).toBeNull();
+      expect(texto()).not.toContain('La plata de la turbo: lo que hay en caja');
+      const rellenos = Array.from(
+        fixture.nativeElement.querySelectorAll('.mat-mdc-unelevated-button'),
+      ) as HTMLButtonElement[];
+      expect(rellenos.length).toBe(1);
+      expect(limpio(rellenos[0].textContent)).toContain('Registrar préstamo');
+      expect(rellenos[0].classList).toContain('accion-principal');
+    });
+
+    it('al lado solo van «Pagar deuda» y el menú «⋮»: «Cuadrar con el banco» y «Otros movimientos» ya no son botones', async () => {
+      await armar();
+      const rotulos = (
+        Array.from(fixture.nativeElement.querySelectorAll('app-page-header button')) as HTMLButtonElement[]
+      ).map((b) => limpio(b.querySelector('.mdc-button__label')?.textContent ?? null));
+      expect(rotulos).toEqual(['Registrar préstamo', 'Pagar deuda', '']);
+      // El «⋮» es solo un icono (sin borde, como en Viajes): su nombre lo lleva el aria-label.
+      const menu = fixture.nativeElement.querySelector('button[aria-label="Más acciones"]') as HTMLButtonElement;
+      expect(menu).not.toBeNull();
+      expect(menu.classList).toContain('mat-mdc-icon-button');
+      expect(limpio(menu.textContent)).toBe('more_vert');
+      expect(fixture.nativeElement.querySelector('button[aria-label="Otros movimientos"]')).toBeNull();
+      expect(fixture.nativeElement.querySelector('button.boton-cuadrar')).toBeNull();
+    });
+
+    it('el menú «Más acciones» trae aporte, retiro y «Cuadrar con el banco», y cada uno abre lo de siempre', async () => {
+      await armar();
+      const aporte = await opcionDelMenu('item-aporte');
+      // El menú se anuncia con su nombre, como su botón (lector de pantalla).
+      expect(overlay().querySelector('.mat-mdc-menu-panel')?.getAttribute('aria-label')).toBe('Más acciones');
+      const rotulos = (Array.from(overlay().querySelectorAll('.mat-mdc-menu-item')) as HTMLElement[]).map((b) =>
+        limpio(b.querySelector('.mat-mdc-menu-item-text')?.textContent ?? b.textContent),
+      );
+      expect(rotulos).toEqual([
+        'Puse plata que no se devuelve',
+        'Saqué utilidades de la caja',
+        'Cuadrar con el banco',
+      ]);
+      aporte.click();
+      await estabilizar();
+      expect(dialogoAbierto.calls.mostRecent().args[0]).toBe(MovimientoFormDialog);
+      expect(dialogoAbierto.calls.mostRecent().args[1].data).toEqual({ tipo: 'aporte', vehiculoId: null });
+
+      (await opcionDelMenu('item-retiro')).click();
+      await estabilizar();
+      expect(dialogoAbierto.calls.mostRecent().args[0]).toBe(MovimientoFormDialog);
+      expect(dialogoAbierto.calls.mostRecent().args[1].data).toEqual({ tipo: 'retiro', vehiculoId: null });
+
+      (await opcionDelMenu('item-cuadrar')).click();
+      await estabilizar();
+      expect(dialogoAbierto.calls.mostRecent().args[0]).toBe(CuadreCajaDialog);
+      expect(dialogoAbierto.calls.mostRecent().args[1].data).toEqual({ vehiculoId: null });
+    });
+
+    it('el menú lleva el vehículo del filtro a lo que abre', async () => {
+      await armar();
+      componente.vehiculoId.setValue('veh-1');
+      await estabilizar();
+      (await opcionDelMenu('item-aporte')).click();
+      await estabilizar();
+      expect(dialogoAbierto.calls.mostRecent().args[1].data).toEqual({ tipo: 'aporte', vehiculoId: 'veh-1' });
+    });
   });
 
   it('al registrar un movimiento avisa y vuelve a consultar la caja', async () => {
@@ -566,10 +993,20 @@ describe('CajaTurboPage', () => {
 
   it('sin deudas dice que la turbo no le debe nada a nadie', async () => {
     await armar((s) => {
-      s.respuestaCaja = of(cajaCon([], { serie: [] }));
+      const base = cajaCon([], { serie: [] });
+      s.respuestaCaja = of({ ...base, estado: { ...base.estado, total_deuda: '0', posicion_neta: '1050000' } });
     });
     expect(texto()).toContain('La turbo no le debe nada a nadie');
     expect(fixture.nativeElement.querySelector('.deudas-card table')).toBeNull();
+  });
+
+  it('sin filas pero con un total de deuda distinto de cero NO dice que no le debe nada a nadie', async () => {
+    await armar((s) => {
+      s.respuestaCaja = of(cajaCon([], { serie: [] })); // total_deuda 340.000 sin filas: no cuadra
+    });
+    expect(texto()).not.toContain('La turbo no le debe nada a nadie');
+    expect(fixture.nativeElement.querySelector('.deudas-card table')).not.toBeNull();
+    expect(pieDeDeudas()[4]).toBe('$ 340.000');
   });
 
   it('un fallo de red NO se lee como caja en cero: no pinta cifras y dice que es la consulta', async () => {
@@ -659,6 +1096,80 @@ describe('CajaTurboPage', () => {
     expect(fila).toContain('Yojan Pérez');
     expect(fila).toContain('$ 120.000');
     expect(fila).toContain('Arreglo de la llanta');
+  });
+
+  it('si ninguna fila tiene concepto, la columna «Concepto» no se pinta; con uno, vuelve', async () => {
+    await armar((s) => {
+      s.respuestaMovimientos = of(
+        pagina([{ ...MOVIMIENTO, concepto: null }, { ...MOVIMIENTO, id: 'mov-2', concepto: '   ' }]),
+      );
+    });
+    expect(encabezadosDeMovimientos()).not.toContain('Concepto');
+    expect(fixture.nativeElement.querySelector('.mov-card td.mov-concepto')).toBeNull();
+    // Las columnas de plata, fecha, identificación y acciones siguen ahí.
+    expect(encabezadosDeMovimientos()).toEqual(['Fecha', 'Qué fue', 'Con quién', 'Vehículo', 'Valor', 'Método', '']);
+
+    servicio.respuestaMovimientos = of(pagina([{ ...MOVIMIENTO, concepto: null }, MOVIMIENTO]));
+    componente.recargarMovimientos();
+    await estabilizar();
+    expect(encabezadosDeMovimientos()).toContain('Concepto');
+    const conceptos = (
+      Array.from(fixture.nativeElement.querySelectorAll('.mov-card td.mov-concepto')) as HTMLElement[]
+    ).map((td) => limpio(td.textContent));
+    expect(conceptos).toEqual(['—', 'Arreglo de la llanta']);
+  });
+
+  describe('un solo vehículo', () => {
+    it('con un solo vehículo y todas las filas suyas, no hay filtro ni columna «Vehículo»', async () => {
+      vehiculosActivos = [VEHICULO];
+      await armar();
+      expect(campoVehiculo()).toBeNull();
+      expect(encabezadosDeMovimientos()).not.toContain('Vehículo');
+      expect(fixture.nativeElement.querySelector('.mov-card td.mov-vehiculo')).toBeNull();
+      // Las fechas siguen mandando sobre toda la pantalla.
+      expect(fixture.nativeElement.querySelector('.page-toolbar app-rango-de-fechas')).not.toBeNull();
+      // Y la consulta sigue siendo de todos (el único).
+      expect(servicio.caja.calls.mostRecent().args[2]).toBeNull();
+    });
+
+    it('con dos vehículos vuelven el filtro y la columna', async () => {
+      vehiculosActivos = [VEHICULO, OTRO_VEHICULO];
+      await armar();
+      expect(campoVehiculo()).not.toBeNull();
+      expect(encabezadosDeMovimientos()).toContain('Vehículo');
+    });
+
+    it('con un solo vehículo activo pero una fila de otro (uno ya inactivo), se ven', async () => {
+      vehiculosActivos = [VEHICULO];
+      await armar((s) => {
+        s.respuestaMovimientos = of(
+          pagina([MOVIMIENTO, { ...MOVIMIENTO, id: 'mov-9', vehiculo_id: 'veh-9', vehiculo_placa: 'OLD001' }]),
+        );
+      });
+      expect(campoVehiculo()).not.toBeNull();
+      expect(encabezadosDeMovimientos()).toContain('Vehículo');
+      expect(limpio(fixture.nativeElement.querySelector('.mov-card').textContent)).toContain('OLD001');
+    });
+
+    it('un filtro de vehículo puesto (restaurado de la sesión) nunca queda escondido', async () => {
+      vehiculosActivos = [VEHICULO];
+      filtrosGuardados = { vehiculoId: 'veh-1' };
+      await armar();
+      expect(servicio.caja.calls.mostRecent().args[2]).toBe('veh-1');
+      expect(campoVehiculo()).not.toBeNull();
+
+      // Vuelto a «Todos», con un solo camión ya no hay a qué cambiar: se esconde.
+      componente.vehiculoId.setValue(null);
+      await estabilizar();
+      expect(campoVehiculo()).toBeNull();
+    });
+
+    it('si la lista de vehículos no se puede traer, el filtro se queda (como antes)', async () => {
+      vehiculosActivos = new Error('sin red');
+      await armar();
+      expect(campoVehiculo()).not.toBeNull();
+      expect(encabezadosDeMovimientos()).toContain('Vehículo');
+    });
   });
 
   it('si los movimientos no cargan lo dice, sin tabla vacía que parezca "no hay movimientos"', async () => {
@@ -775,27 +1286,6 @@ describe('CajaTurboPage', () => {
       caja_final: '800000.50',
     });
 
-    /** Los valores de todos los renglones con ese rótulo (las entradas primero, luego las salidas). */
-    const valoresDelFlujo = (rotulo: string): string[] =>
-      (Array.from(fixture.nativeElement.querySelectorAll('table.flujo tr')) as HTMLElement[])
-        .filter((tr) => limpio(tr.querySelector('th')?.textContent ?? null) === rotulo)
-        .map((tr) => limpio(tr.querySelector('td')?.textContent ?? null));
-
-    /** Los valores de los renglones de un grupo («Entradas» o «Salidas») hasta su total, en centavos. */
-    const centavosDelGrupo = (grupo: string): number => {
-      const filas = Array.from(fixture.nativeElement.querySelectorAll('table.flujo tr')) as HTMLElement[];
-      const desde = filas.findIndex((tr) => limpio(tr.textContent) === grupo);
-      let suma = 0;
-      for (const tr of filas.slice(desde + 1)) {
-        if (tr.classList.contains('subtotal')) break;
-        const valor = limpio(tr.querySelector('td')?.textContent ?? null)
-          .replace(/[^\d,-]/g, '')
-          .replace(',', '.');
-        suma += Math.round(Number(valor) * 100);
-      }
-      return suma;
-    };
-
     it('un servidor de antes del cuadre (sin «ajustes»): el flujo es el de siempre y cuadra', async () => {
       await armar();
       expect(valoresDelFlujo('Ajustes para cuadrar con el banco')).toEqual([]);
@@ -844,22 +1334,38 @@ describe('CajaTurboPage', () => {
       });
       expect(texto()).toContain('No cuadra: los renglones de las entradas no suman el total.');
       expect(texto()).not.toContain('No cuadra: los renglones de las salidas');
+      // El aviso se ve, no está plegado.
+      expect(fixture.nativeElement.querySelector('details tr.no-cuadra')).toBeNull();
+      expect(fixture.nativeElement.querySelector('table.flujo tr.no-cuadra td[role="alert"]')).not.toBeNull();
     });
 
-    it('el supuesto de la pantalla dice que, si el banco dice otra cosa, se puede cuadrar', async () => {
+    it('si TODOS los renglones vienen en cero pero el total no, también lo dice', async () => {
+      await armar((s) => {
+        const base = cajaCon([QUESERA]);
+        s.respuestaCaja = of({
+          ...base,
+          entradas: { cobros_fletes: '0', prestamos: '0', aportes: '0', total: '50000' },
+        });
+      });
+      expect(texto()).toContain('No cuadra: los renglones de las entradas no suman el total.');
+      expect(valorDelFlujo('Total entradas')).toBe('+ $ 50.000');
+    });
+
+    it('el supuesto de la pantalla dice que, si el banco dice otra cosa, se puede cuadrar (y dónde)', async () => {
       await armar();
       expect(texto()).toContain(
         'La caja es lo que debería haber según lo registrado. Si en el banco hay otra cifra, falta registrar algo',
       );
-      expect(texto()).toContain('se puede «Cuadrar con el banco»');
+      expect(texto()).toContain('se puede «Cuadrar con el banco» (en el menú ⋮ de arriba)');
     });
 
     it('a quien solo consulta no le aconseja registrar ni cuadrar: no tiene esos botones', async () => {
       puedeCrear = false;
       await armar();
       const t = texto();
-      expect(fixture.nativeElement.querySelector('button.boton-cuadrar')).toBeNull();
-      expect(fixture.nativeElement.querySelector('button[aria-label="Otros movimientos"]')).toBeNull();
+      expect(fixture.nativeElement.querySelector('button[aria-label="Más acciones"]')).toBeNull();
+      expect(fixture.nativeElement.querySelector('.mat-mdc-unelevated-button')).toBeNull();
+      expect(botonDelEncabezado('Pagar deuda')).toBeUndefined();
       expect(t).toContain(
         'La caja es lo que debería haber según lo registrado. Si en el banco hay otra cifra, falta ' +
           'registrar algo: avísele a quien registra los movimientos de la turbo.',
@@ -868,7 +1374,7 @@ describe('CajaTurboPage', () => {
       expect(t).not.toContain('(un gasto, un préstamo, un retiro)');
     });
 
-    it('«Cuadrar con el banco» abre el diálogo con el vehículo del filtro; al guardar avisa y recarga', async () => {
+    it('«Cuadrar con el banco» (menú «⋮») abre el diálogo con el vehículo del filtro; al guardar avisa y recarga', async () => {
       await armar();
       componente.vehiculoId.setValue('veh-1');
       await estabilizar();
@@ -881,7 +1387,7 @@ describe('CajaTurboPage', () => {
         caja_despues: '450000.00',
       };
 
-      (fixture.nativeElement.querySelector('button.boton-cuadrar') as HTMLButtonElement).click();
+      (await opcionDelMenu('item-cuadrar')).click();
       await estabilizar();
 
       const [cual, config] = dialogoAbierto.calls.mostRecent().args;
@@ -941,18 +1447,6 @@ describe('CajaTurboPage', () => {
       await estabilizar();
       expect(avisar).not.toHaveBeenCalled();
       expect(servicio.caja.calls.count()).toBe(consultasAntes);
-    });
-
-    it('el menú «Otros movimientos» también trae «Cuadrar con el banco» (en el celular es la única entrada)', async () => {
-      await armar();
-      (fixture.nativeElement.querySelector('button[aria-label="Otros movimientos"]') as HTMLButtonElement).click();
-      await estabilizar();
-      const item = document.querySelector('.item-cuadrar') as HTMLButtonElement | null;
-      expect(item).not.toBeNull();
-      expect(limpio(item!.textContent)).toContain('Cuadrar con el banco');
-      item!.click();
-      await estabilizar();
-      expect(dialogoAbierto.calls.mostRecent().args[0]).toBe(CuadreCajaDialog);
     });
 
     it('la lista dice qué fue cada ajuste, si entra o sale de la caja, y «—» en con quién', async () => {

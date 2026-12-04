@@ -35,10 +35,7 @@ import {
   MAX_VIAJES_EN_GRAFICA,
   aNumero,
   centavos,
-  datosCajaYDeuda,
   datosClientes,
-  datosEgresosPorRubro,
-  datosEntradasSalidas,
   datosUtilidadPorRuta,
   datosUtilidadPorViaje,
   indicadoresDeTransporte,
@@ -46,11 +43,10 @@ import {
   opcionesDePesos,
   sumarMontos,
   textoPorcentaje,
-  totalEgresosDe,
   utilidadPorRuta,
   viajesSinOdometro,
 } from './caja-calculos';
-import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS } from './estilos-transporte';
+import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { CajaTurboService } from './caja.service';
 import { ETIQUETAS_CATEGORIA_GASTO } from './transporte-gastos.service';
 import { VehiculosService } from './vehiculos.service';
@@ -62,7 +58,29 @@ function primerDiaDelMes(): Date {
   return new Date(hoy.getFullYear(), hoy.getMonth(), 1);
 }
 
-/** Tablero de rentabilidad del transporte: tarjetas del período, caja de la turbo y gráficas. */
+/** Un rubro del desglose de «Gastos del período». */
+export interface RubroDeGasto {
+  etiqueta: string;
+  valor: number;
+}
+
+/** Un renglón de la lista de indicadores: «nombre …… valor» y, si no hay cifra, por qué. */
+export interface FilaIndicador {
+  nombre: string;
+  /** Ya formateado: «25,6 %», «$ 1.500», o «—» cuando no se puede calcular. */
+  valor: string;
+  negativo: boolean;
+  /** Por qué el valor es «—» (corto y siempre cierto); null si hay cifra. */
+  motivo: string | null;
+}
+
+/**
+ * Tablero de rentabilidad del transporte: las cifras del período, cómo está la turbo al final del
+ * rango, los indicadores y las gráficas por mes, por categoría, por viaje, por ruta y por cliente.
+ *
+ * Lo que ya tiene su pantalla (el detalle de la caja y las deudas con sus gráficas, la cartera) se
+ * enlaza en vez de copiarse.
+ */
 @Component({
   selector: 'app-transporte-resumen',
   imports: [
@@ -74,26 +92,26 @@ function primerDiaDelMes(): Date {
   ],
   template: `
     <div class="page pagina-transporte">
-      <app-page-header
-        titulo="Resumen de transporte"
-        subtitulo="Rentabilidad de los viajes de la turbo en el período"
-      />
+      <app-page-header titulo="Resumen de transporte" />
 
       <!-- En el celular: Vehículo a ancho completo, Desde/Hasta de a dos y los rangos rápidos en una
            fila que se desliza (ver _transporte-movil.scss). Cada fecha abre su calendario al tocar el
-           campo (el icono del calendario se oculta allí, por eso el (click) del input es obligatorio). -->
-      <div class="page-toolbar">
-        <mat-form-field subscriptSizing="dynamic">
-          <mat-label>Vehículo</mat-label>
-          <mat-select [formControl]="vehiculoId">
-            <mat-option [value]="null">Todos</mat-option>
-            @for (vehiculo of vehiculos(); track vehiculo.id) {
-              <mat-option [value]="vehiculo.id">
-                {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
-              </mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
+           campo (el icono del calendario se oculta allí, por eso el (click) del input es obligatorio).
+           Con un solo vehículo el filtro «Vehículo» no se pinta: no hay nada que elegir. -->
+      <div class="page-toolbar" [class.sin-vehiculo]="!mostrarFiltroVehiculo()">
+        @if (mostrarFiltroVehiculo()) {
+          <mat-form-field subscriptSizing="dynamic">
+            <mat-label>Vehículo</mat-label>
+            <mat-select [formControl]="vehiculoId">
+              <mat-option [value]="null">Todos</mat-option>
+              @for (vehiculo of vehiculos(); track vehiculo.id) {
+                <mat-option [value]="vehiculo.id">
+                  {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
+                </mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        }
         <mat-form-field subscriptSizing="dynamic">
           <mat-label>Desde</mat-label>
           <input matInput [matDatepicker]="pDesde" (click)="pDesde.open()" [formControl]="desde" />
@@ -124,110 +142,87 @@ function primerDiaDelMes(): Date {
       }
 
       @if (resumen(); as r) {
-        <!-- Cifras del período. En el celular se reordenan sin tocar el escritorio: primero la utilidad
-             neta (a ancho completo), luego ingresos y queso propio, los gastos con su desglose, y al
-             final por cobrar y viajes (kpi-primero / kpi-al-final, ver los estilos de abajo). -->
-        <div class="kpi-grid">
-          <mat-card class="total-card tono-dato kpi-al-final">
-            <mat-icon class="icono" aria-hidden="true">local_shipping</mat-icon>
+        <!-- ------------------------------------------------ rentabilidad del período -->
+        <!-- En el escritorio, en el orden de la cuenta: ingresos + queso propio − gastos = utilidad.
+             En el celular primero la utilidad neta (a ancho completo), luego ingresos y queso propio,
+             los gastos con su desglose y al final los viajes (kpi-primero / kpi-al-final, ver los
+             estilos de abajo). Las cifras van con sus centavos si los tienen (money: true): así las
+             cuatro de plata cuadran entre sí y el desglose de los gastos suma exacto su total. -->
+        <h2 class="titulo-seccion">Rentabilidad del período</h2>
+        <div class="kpi-grid cifras">
+          <mat-card class="total-card kpi-ancho kpi-al-final">
             <p class="titulo">Viajes realizados</p>
             <p class="valor">{{ r.viajes_realizados }}</p>
-            <p class="sub">
-              {{ r.kilos_transportados | cantidad: 'kg' : 2 }} transportados ·
-              {{ kilometros(r.kilometros) }} recorridos
-            </p>
+            @if (cargaYRecorrido()) {
+              <p class="sub">{{ cargaYRecorrido() }}</p>
+            }
           </mat-card>
 
-          <mat-card class="total-card tono-ingreso">
-            <mat-icon class="icono" aria-hidden="true">trending_up</mat-icon>
+          <mat-card class="total-card">
             <p class="titulo">Ingresos de terceros</p>
-            <p class="valor">{{ r.ingresos_terceros | money }}</p>
-            <p class="sub">Fletes cobrados a clientes</p>
+            <p class="valor">{{ r.ingresos_terceros | money: true }}</p>
           </mat-card>
 
-          <mat-card class="total-card tono-neto">
-            <mat-icon class="icono" aria-hidden="true">inventory_2</mat-icon>
+          <mat-card class="total-card">
             <p class="titulo">Queso propio (interno)</p>
-            <p class="valor">{{ r.ingresos_internos | money }}</p>
-            <p class="sub">Valorado a tarifa por kilo; no genera cartera</p>
+            <p class="valor">{{ r.ingresos_internos | money: true }}</p>
+            <p class="sub">Valor de referencia; no se cobra</p>
           </mat-card>
 
-          <mat-card class="total-card tono-gasto kpi-ancho">
-            <mat-icon class="icono" aria-hidden="true">receipt_long</mat-icon>
+          <!-- Solo los rubros con plata: un «Documentos $ 0» no dice nada. El total sale de esos
+               mismos rubros, así que lo que se lee abajo suma exacto la cifra grande. -->
+          <mat-card class="total-card kpi-ancho">
             <p class="titulo">Gastos del período</p>
-            <p class="valor">{{ totalEgresos(r) | money }}</p>
-            <p class="sub">
-              Vehículo {{ r.total_gastos | money }} ·
-              Conductores {{ r.total_pago_conductores | money }} ·
-              Mantenimientos {{ r.total_mantenimientos | money }} ·
-              Documentos {{ r.total_documentos | money }}
-            </p>
+            <p class="valor">{{ gastos().total | money: true }}</p>
+            @if (gastos().rubros.length > 0) {
+              <p class="sub desglose-gastos">
+                @for (rubro of gastos().rubros; track rubro.etiqueta; let ultimo = $last) {
+                  <span class="rubro">{{ rubro.etiqueta }} {{ rubro.valor | money: true }}</span>{{ ultimo ? '' : ' · ' }}
+                }
+              </p>
+            }
           </mat-card>
 
-          <mat-card class="total-card tono-caja kpi-primero kpi-ancho">
-            <mat-icon class="icono" aria-hidden="true">savings</mat-icon>
+          <mat-card class="total-card kpi-primero kpi-ancho">
             <p class="titulo">Utilidad neta</p>
             <p class="valor" [class.negativa]="negativo(r.utilidad_neta)">
-              {{ r.utilidad_neta | money }}
-            </p>
-            <p class="sub">
-              Operativa {{ r.utilidad_operativa | money }}, menos mantenimientos y documentos
+              {{ r.utilidad_neta | money: true }}
             </p>
           </mat-card>
+        </div>
+        <details class="explicacion explicacion-cifras">
+          <summary>¿Cómo se calcula?</summary>
+          <p>
+            Utilidad neta = ingresos de terceros + queso propio − gastos del período. Los gastos suman
+            los del vehículo, el pago a los conductores, los mantenimientos y los documentos.
+          </p>
+          <p>
+            El queso propio se valora a la tarifa por kilo para medir la rentabilidad, pero nadie lo
+            paga ni queda en la cartera.
+          </p>
+          <p>
+            Antes de mantenimientos y documentos (utilidad operativa):
+            {{ r.utilidad_operativa | money: true }}.
+          </p>
+        </details>
 
-          <a class="kpi-enlace kpi-al-final" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
-            <mat-card class="total-card tono-cobrar">
-              <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
-              <p class="titulo">Por cobrar hoy</p>
-              <p class="valor">{{ r.por_cobrar | money: true }}</p>
-              <p class="sub">Cartera total de fletes, no solo del rango</p>
-            </mat-card>
+        <!-- ------------------------------------------------ la caja de la turbo -->
+        <!-- Las cifras de la posición neta, TODAS al final del rango: caja + por cobrar − lo que
+             debe. El detalle (préstamos, pagos, la deuda con cada persona y las gráficas de cómo se
+             movió la caja) vive en Caja y deudas: aquí se enlaza, no se copia. -->
+        <div class="seccion-header">
+          <h2 class="titulo-seccion">
+            La caja de la turbo
+            @if (caja(); as c) {
+              al {{ c.hasta | date: 'dd/MM/yyyy' }}
+            }
+          </h2>
+          <a mat-button class="enlace-seccion" routerLink="/transporte/caja">
+            Ver caja y deudas <mat-icon iconPositionEnd>arrow_forward</mat-icon>
           </a>
         </div>
 
-        <!-- ------------------------------------------------ la caja de la turbo -->
-        <h2 class="titulo-seccion">La caja de la turbo</h2>
-        <!-- Las tres cifras de la posición neta, a la vista: caja + por cobrar − lo que debe, TODAS al
-             final del rango. El «Por cobrar hoy» de arriba es la cartera de hoy: si el rango termina
-             antes y después se cobró o se facturó algo, no es la que suma la posición neta. -->
-        @if (caja(); as c) {
-          <div class="kpi-grid">
-            <mat-card class="total-card tono-caja kpi-ancho">
-              <mat-icon class="icono" aria-hidden="true">account_balance_wallet</mat-icon>
-              <p class="titulo">Caja de la turbo</p>
-              <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
-              <p class="sub">Efectivo que debería haber al final del rango</p>
-            </mat-card>
-            <mat-card class="total-card tono-cobrar">
-              <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
-              <p class="titulo">Por cobrar al {{ c.hasta | date: 'dd/MM/yyyy' }}</p>
-              <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
-              <p class="sub">Cartera de fletes a esa fecha: la que suma la posición neta</p>
-            </mat-card>
-            <mat-card class="total-card tono-deuda">
-              <mat-icon class="icono" aria-hidden="true">money_off</mat-icon>
-              <p class="titulo">Debe la turbo</p>
-              <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
-              <p class="sub">Lo que aún debe de lo que le prestaron, le pusieron o le fiaron</p>
-            </mat-card>
-            <mat-card class="total-card tono-neto kpi-ancho">
-              <mat-icon class="icono" aria-hidden="true">account_balance</mat-icon>
-              <p class="titulo">Posición neta</p>
-              <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
-                {{ c.estado.posicion_neta | money: true }}
-              </p>
-              <p class="sub">Caja + por cobrar al {{ c.hasta | date: 'dd/MM/yyyy' }} − lo que debe la turbo</p>
-            </mat-card>
-            <a class="kpi-enlace kpi-ancho" routerLink="/transporte/caja" matTooltip="Abrir caja y deudas">
-              <mat-card class="total-card tono-dato">
-                <mat-icon class="icono" aria-hidden="true">swap_horiz</mat-icon>
-                <p class="titulo">Caja y deudas</p>
-                <p class="valor enlace-valor">Ver el detalle <mat-icon>arrow_forward</mat-icon></p>
-                <p class="sub">Préstamos, pagos y deudas con cada persona</p>
-              </mat-card>
-            </a>
-          </div>
-        } @else if (errorCaja(); as error) {
+        @if (errorCaja(); as error) {
           <div class="aviso-seccion" role="alert">
             <mat-icon aria-hidden="true">cloud_off</mat-icon>
             <span>{{ error }}</span>
@@ -237,113 +232,152 @@ function primerDiaDelMes(): Date {
           </div>
         }
 
-        <!-- ------------------------------------------------------- indicadores -->
-        @if (indicadores(); as ind) {
-          <h2 class="titulo-seccion">Indicadores del período</h2>
-          <div class="kpi-grid">
-            <mat-card class="total-card tono-neto kpi-primero">
-              <mat-icon class="icono" aria-hidden="true">percent</mat-icon>
-              <p class="titulo">Margen</p>
-              <p class="valor" [class.negativa]="ind.margenPct !== null && ind.margenPct < 0">{{ porcentaje(ind.margenPct) }}</p>
-              <p class="sub">Utilidad neta ÷ ingresos{{ ind.margenPct === null ? ' · sin ingresos en el período' : '' }}</p>
-            </mat-card>
-            <mat-card class="total-card tono-ingreso">
-              <mat-icon class="icono" aria-hidden="true">trending_up</mat-icon>
-              <p class="titulo">Ingreso por km</p>
-              <p class="valor">{{ ind.ingresoPorKm | money: true }}</p>
-              <p class="sub">Ingresos ÷ kilómetros recorridos{{ ind.ingresoPorKm === null ? ' · sin kilómetros registrados' : '' }}</p>
-            </mat-card>
-            <mat-card class="total-card tono-gasto">
-              <mat-icon class="icono" aria-hidden="true">local_gas_station</mat-icon>
-              <p class="titulo">Costo por km</p>
-              <p class="valor">{{ ind.costoPorKm | money: true }}</p>
-              <p class="sub">Gastos de todo tipo ÷ kilómetros{{ ind.costoPorKm === null ? ' · sin kilómetros registrados' : '' }}</p>
-            </mat-card>
-            <mat-card class="total-card tono-ingreso">
-              <mat-icon class="icono" aria-hidden="true">scale</mat-icon>
-              <p class="titulo">Ingreso por kilo</p>
-              <p class="valor">{{ ind.ingresoPorKilo | money: true }}</p>
-              <p class="sub">Ingresos ÷ kilos transportados{{ ind.porKiloNoAplica ? ' · no se calcula: hay fletes sin kilos (cajas, otras unidades o precio fijo sin kilos)' : (ind.ingresoPorKilo === null ? ' · sin kilos en el período' : '') }}</p>
-            </mat-card>
-            <mat-card class="total-card tono-gasto">
-              <mat-icon class="icono" aria-hidden="true">scale</mat-icon>
-              <p class="titulo">Costo por kilo</p>
-              <p class="valor">{{ ind.costoPorKilo | money: true }}</p>
-              <p class="sub">Gastos de todo tipo ÷ kilos transportados{{ ind.porKiloNoAplica ? ' · no se calcula: hay fletes sin kilos (cajas, otras unidades o precio fijo sin kilos)' : (ind.costoPorKilo === null ? ' · sin kilos en el período' : '') }}</p>
-            </mat-card>
-            <mat-card class="total-card tono-caja kpi-segundo">
-              <mat-icon class="icono" aria-hidden="true">functions</mat-icon>
-              <p class="titulo">Utilidad promedio por viaje</p>
-              <p class="valor" [class.negativa]="ind.utilidadPorViaje !== null && ind.utilidadPorViaje < 0">{{ ind.utilidadPorViaje | money }}</p>
-              <p class="sub">Utilidad neta ÷ viajes realizados{{ ind.utilidadPorViaje === null ? ' · sin viajes en el período' : '' }}</p>
-            </mat-card>
-          </div>
-          @if (sinOdometro() > 0) {
-            <p class="aviso-indicadores" role="status">
-              <mat-icon aria-hidden="true">info</mat-icon>
-              {{ sinOdometro() }} de {{ totalViajes() }} viajes no tienen los dos odómetros: los valores «por km»
-              salen más altos de lo real, porque los ingresos y gastos son de todos los viajes.
-            </p>
-          }
-        }
-
-        <div class="chart-grid">
-          <mat-card class="chart-card">
-            <h3>Ingresos, gastos y utilidad por mes</h3>
-            <p class="chart-sub">Meses del rango consultado</p>
-            @if (r.serie_mensual.length > 0) {
-              <app-chart type="bar" [data]="serieChart()" [options]="opcionesSerie" />
-            } @else {
-              <p class="sin-datos">Sin movimientos en el período</p>
-            }
-          </mat-card>
-
-          <mat-card class="chart-card">
-            <h3>Gastos del vehículo por categoría</h3>
-            <p class="chart-sub">No incluye conductores, mantenimientos ni documentos</p>
-            @if (categoriasConGasto().length > 0) {
-              <app-chart type="doughnut" [data]="gastosChart()" [options]="opcionesDona" [style.--alto-grafica]="altoDona()" />
-            } @else {
-              <p class="sin-datos">Sin gastos del vehículo en el período</p>
-            }
-          </mat-card>
-        </div>
-
-        <!-- --------------------------------------------- gráficas de la caja -->
-        @if (caja(); as c) {
-          @if (c.serie.length > 0) {
-            <h2 class="titulo-seccion">Cómo se mueve la plata</h2>
-            <div class="chart-grid">
-              <mat-card class="chart-card">
-                <h3>Caja de la turbo y lo que debe</h3>
-                <p class="chart-sub">Al cierre de cada {{ tramo(c) }}</p>
-                <div role="img" aria-label="Línea de la caja de la turbo y línea de lo que debe, al cierre de cada tramo del rango">
-                  <app-chart type="line" [data]="cajaChart()" [options]="opcionesLinea" />
-                </div>
+        <!-- «Por cobrar» sale de dos consultas que miden cosas distintas: la de la caja es la
+             cartera AL CORTE (fletes de viajes que ya habían salido, menos lo abonado hasta esa
+             fecha: es la que suma la posición neta) y la del resumen es la cartera de HOY (toda,
+             también los fletes de viajes que salen después). Si dan lo mismo va UNA sola tarjeta,
+             que abre la cartera; si no, dos, cada título dice a qué fecha es y la posición neta
+             dice cuál de las dos suma. -->
+        @if (caja() || porCobrarHoyAparte()) {
+          <div class="kpi-grid cifras">
+            @if (caja(); as c) {
+              <mat-card class="total-card kpi-ancho">
+                <p class="titulo">Caja de la turbo</p>
+                <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
+                <p class="sub">Efectivo que debería haber</p>
               </mat-card>
 
-              <mat-card class="chart-card">
-                <h3>Entradas y salidas de la caja</h3>
-                <p class="chart-sub">Por cada {{ tramo(c) }}</p>
-                <div role="img" aria-label="Barras de lo que entró y lo que salió de la caja en cada tramo del rango">
-                  <app-chart type="bar" [data]="flujoChart()" [options]="opcionesBarras" />
-                </div>
-              </mat-card>
-
-              @if (rubrosChart().datasets.length > 0) {
-                <mat-card class="chart-card ancho">
-                  <h3>Gastos por rubro</h3>
-                  <p class="chart-sub">
-                    Todo lo que gastó el vehículo en cada {{ tramo(c) }}, sin importar quién puso la plata
-                  </p>
-                  <div role="img" aria-label="Barras apiladas de los gastos por rubro en cada tramo del rango">
-                    <app-chart type="bar" [data]="rubrosChart()" [options]="opcionesApiladas" />
-                  </div>
+              @if (porCobrarHoyAparte()) {
+                <mat-card class="total-card">
+                  <p class="titulo">Por cobrar al {{ c.hasta | date: 'dd/MM/yyyy' }}</p>
+                  <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
                 </mat-card>
+              } @else {
+                <a class="kpi-enlace" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
+                  <mat-card class="total-card">
+                    <p class="titulo">Por cobrar</p>
+                    <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
+                  </mat-card>
+                </a>
               }
-            </div>
-          }
+
+              <mat-card class="total-card">
+                <p class="titulo">Debe la turbo</p>
+                <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
+              </mat-card>
+
+              <mat-card class="total-card kpi-ancho">
+                <p class="titulo">Posición neta</p>
+                <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
+                  {{ c.estado.posicion_neta | money: true }}
+                </p>
+                <p class="sub">
+                  @if (porCobrarHoyAparte()) {
+                    Caja + por cobrar al {{ c.hasta | date: 'dd/MM/yyyy' }} − lo que debe
+                  } @else {
+                    Caja + por cobrar − lo que debe
+                  }
+                </p>
+              </mat-card>
+            }
+
+            @if (porCobrarHoyAparte()) {
+              <a class="kpi-enlace kpi-ancho" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
+                <mat-card class="total-card">
+                  <p class="titulo">Por cobrar hoy</p>
+                  <p class="valor">{{ r.por_cobrar | money: true }}</p>
+                  <p class="sub">{{ subPorCobrarHoy() }}</p>
+                </mat-card>
+              </a>
+            }
+          </div>
         }
+
+        <!-- ------------------------------------------------------- indicadores -->
+        <!-- Una sola tarjeta con la lista «indicador …… valor». En el escritorio, tres columnas de a
+             dos (margen y utilidad por viaje · lo «por km» · lo «por kilo»); en la tableta, dos por
+             renglón; en el celular, uno. Cuando un valor es «—» se dice por qué, debajo. -->
+        @if (indicadores()) {
+          <h2 class="titulo-seccion">Indicadores del período</h2>
+          <mat-card class="indicadores-card">
+            @if (indicadoresVacios()) {
+              <p class="sin-indicadores">Sin viajes ni ingresos en el período: no hay indicadores que calcular.</p>
+            } @else {
+              <dl class="lista-indicadores">
+                @for (fila of filasIndicadores(); track fila.nombre) {
+                  <div class="indicador">
+                    <dt>{{ fila.nombre }}</dt>
+                    <dd class="valor-indicador" [class.negativa]="fila.negativo">{{ fila.valor }}</dd>
+                    @if (fila.motivo) {
+                      <dd class="motivo">{{ fila.motivo }}</dd>
+                    }
+                  </div>
+                }
+              </dl>
+              @if (avisoOdometro()) {
+                <p class="aviso-indicadores" role="status">
+                  <mat-icon aria-hidden="true">info</mat-icon>
+                  <span>
+                    {{ sinOdometro() }} de {{ totalViajes() }} viajes
+                    {{ sinOdometro() === 1 ? 'no tiene' : 'no tienen' }} los dos odómetros: los valores
+                    «por km» salen más altos de lo real.
+                  </span>
+                </p>
+              }
+              <details class="explicacion">
+                <summary>¿Cómo se calcula?</summary>
+                <ul>
+                  <li>Margen: utilidad neta ÷ ingresos.</li>
+                  <li>Utilidad promedio por viaje: utilidad neta ÷ viajes realizados.</li>
+                  <li>
+                    Por km: ingresos o gastos ÷ kilómetros recorridos. Los kilómetros solo cuentan los
+                    viajes con los dos odómetros; si a alguno le faltan, lo «por km» sale más alto de lo
+                    real, porque los ingresos y los gastos sí son de todos los viajes.
+                  </li>
+                  <li>
+                    Por kilo: ingresos o gastos ÷ kilos transportados. No se calcula si hay fletes que no
+                    se miden en kilos (cajas, bultos…): su plata cuenta, pero su peso no se sabe.
+                  </li>
+                  <li>
+                    Los ingresos incluyen el queso propio, y los gastos son de todo tipo: vehículo,
+                    conductores, mantenimientos y documentos.
+                  </li>
+                </ul>
+              </details>
+            }
+          </mat-card>
+        }
+
+        <!-- --------------------------------------------------- gráficas del período -->
+        <!-- Una gráfica sin nada que dibujar dice que no hay datos en vez de pintar ejes vacíos de
+             $ 0 a $ 1. Sin ingresos ni gastos tampoco hay gastos del vehículo: queda una sola
+             tarjeta a lo ancho en vez de dos que dicen lo mismo. -->
+        <div class="chart-grid">
+          <mat-card class="chart-card" [class.ancho]="!mostrarDona()">
+            <h3>Ingresos, gastos y utilidad por mes</h3>
+            @if (serieConDatos()) {
+              <div role="img" aria-label="Barras de cada mes con los ingresos, los gastos y la utilidad">
+                <app-chart type="bar" [data]="serieChart()" [options]="opcionesSerie" />
+              </div>
+            } @else {
+              <p class="sin-datos">Sin ingresos ni gastos en el período</p>
+            }
+          </mat-card>
+
+          @if (mostrarDona()) {
+            <mat-card class="chart-card">
+              <h3>Gastos del vehículo por categoría</h3>
+              <p class="chart-sub">No incluye conductores, mantenimientos ni documentos</p>
+              @if (categoriasConGasto().length > 0) {
+                <div role="img" aria-label="Dona con los gastos del vehículo repartidos por categoría">
+                  <app-chart type="doughnut" [data]="gastosChart()" [options]="opcionesDona" [style.--alto-grafica]="altoDona()" />
+                </div>
+              } @else {
+                <p class="sin-datos">Sin gastos del vehículo en el período</p>
+              }
+            </mat-card>
+          }
+        </div>
 
         <!-- ------------------------------------------- por viaje, ruta y cliente -->
         @if (analisis(); as a) {
@@ -364,9 +398,11 @@ function primerDiaDelMes(): Date {
                 </div>
               </mat-card>
 
-              <mat-card class="chart-card">
+              <!-- Sin la gráfica de clientes (solo hubo queso propio) la de rutas no deja medio
+                   renglón vacío a su lado: toma el ancho. -->
+              <mat-card class="chart-card" [class.ancho]="!hayGraficaClientes()">
                 <h3>Utilidad por ruta</h3>
-                <p class="chart-sub">Suma de la utilidad de los viajes de cada origen → destino</p>
+                <p class="chart-sub">Suma de los viajes de cada ruta</p>
                 <div role="img" aria-label="Barras horizontales con la utilidad de cada ruta">
                   <app-chart type="bar" [data]="rutasChart()" [options]="opcionesRutas" [style.--alto-grafica]="altoRutas()" />
                 </div>
@@ -378,7 +414,7 @@ function primerDiaDelMes(): Date {
               </mat-card>
             }
 
-            @if (clientesChart().labels?.length) {
+            @if (hayGraficaClientes()) {
               <mat-card class="chart-card">
                 <h3>Lo que debe y lo que ya pagó cada cliente</h3>
                 <p class="chart-sub">Fletes del período; la barra completa es lo facturado</p>
@@ -395,10 +431,10 @@ function primerDiaDelMes(): Date {
                  Tabla de clientes: en el celular cada cliente es una ficha (nombre y nº de fletes arriba,
                  kilos y facturado, y lo que ya pagó / lo que aún debe); el queso propio no muestra los
                  «—» de pagó/debe. El total queda como franja resumen. En escritorio las clases f-* no
-                 hacen nada. -->
+                 hacen nada. Que el queso propio no se cobra ya lo dicen su fila («valor de referencia»,
+                 sin pagó ni debe) y la nota del total: no hace falta repetirlo arriba de la tabla. -->
             <mat-card class="table-card fichas clientes-card">
               <h3>Clientes del período</h3>
-              <p class="chart-sub">El queso propio no se cobra: su valor es solo una referencia para medir la rentabilidad</p>
               <table mat-table [dataSource]="a.clientes">
                 <ng-container matColumnDef="cliente">
                   <th mat-header-cell *matHeaderCellDef>Cliente</th>
@@ -463,16 +499,57 @@ function primerDiaDelMes(): Date {
         }
       } @else if (!cargando() && !errorCarga()) {
         <div class="empty-state">
-          <mat-icon>insights</mat-icon>
+          <mat-icon aria-hidden="true">insights</mat-icon>
           <p>Seleccione el rango de fechas para consultar el resumen</p>
         </div>
       }
     </div>
   `,
-  styles: [ESTILOS_CIFRAS, ESTILOS_BARRA_FILTROS, `
+  styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, `
     .barra-carga { margin-bottom: 16px; }
 
     .titulo-seccion { margin: 8px 0 12px; font-size: 1.1rem; font-weight: 500; }
+
+    // Título de sección con su enlace a la derecha («Ver caja y deudas →»): un enlace en vez de una
+    // tarjeta más que no es una cifra. Si el título no deja sitio (celular), el enlace baja al
+    // renglón de abajo, pero sigue a la derecha.
+    .seccion-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 12px;
+      margin: 8px 0 12px;
+
+      .titulo-seccion { flex: 1 1 auto; margin: 0; }
+      .enlace-seccion { margin-left: auto; }
+    }
+
+    // Cifras en pantallas anchas: cada grupo cabe en un renglón y se lee como la cuenta que es
+    // (ingresos + queso propio − gastos = utilidad; caja + por cobrar − lo que debe = posición
+    // neta). «grid-auto-flow: column» reparte el renglón entre las tarjetas que haya (cuatro o
+    // cinco), sin dejar un hueco al final. En la tableta, de a tres o cuatro por renglón (la regla
+    // global las pondría de a una, más largas que en el celular); en el celular mandan las reglas
+    // de _transporte-movil.scss.
+    // La cifra se achica con el ancho de SU tarjeta (13,5 % del ancho, sin pasar del tamaño
+    // normal): una cifra de ocho dígitos con centavos no se sale de una tarjeta angosta.
+    @media (min-width: 1180px) {
+      .kpi-grid.cifras {
+        grid-template-columns: none;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
+      }
+    }
+    @media (min-width: 701px) and (max-width: 900px) {
+      .kpi-grid.cifras { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+    }
+    @media (min-width: 701px) {
+      .kpi-grid.cifras .total-card { container-type: inline-size; }
+      .kpi-grid.cifras .total-card .valor { font-size: min(1.5rem, 13.5cqi); }
+    }
+    .desglose-gastos .rubro { white-space: nowrap; }
+
+    // La explicación plegada de las cifras, pegada a ellas (la cuadrícula deja 24 px debajo).
+    .explicacion-cifras { margin: -16px 0 20px; }
 
     // El aviso de una sección que no se pudo consultar: el resto del tablero sigue en pie.
     .aviso-seccion {
@@ -488,23 +565,93 @@ function primerDiaDelMes(): Date {
       color: var(--mat-sys-on-error-container);
     }
 
+    // Tarjetas de contenido (indicadores, gráficas, clientes): borde fino, sin sombra y la misma
+    // esquina (12 px) que las de las cifras y las de Caja y deudas.
+    .indicadores-card,
+    .chart-card {
+      padding: 16px 18px;
+      border-radius: 12px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      box-shadow: none;
+    }
+
+    // ------------------------------------------------------------ indicadores
+    .indicadores-card { margin-bottom: 24px; }
+
+    // Tres columnas de a dos renglones, llenadas de arriba abajo: cada columna junta su par
+    // (margen y utilidad por viaje · ingreso y costo por km · ingreso y costo por kilo).
+    .lista-indicadores {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-rows: repeat(2, auto);
+      grid-auto-flow: column;
+      gap: 4px 32px;
+      margin: 0;
+    }
+    // «Indicador …… valor»: los puntos son un ::before de la propia fila (dentro de un <dl> no
+    // cabe otro elemento que dt/dd).
+    .indicador {
+      display: grid;
+      grid-template-columns: minmax(0, max-content) minmax(16px, 1fr) max-content;
+      align-items: baseline;
+      column-gap: 8px;
+      padding: 6px 0;
+
+      &::before {
+        content: '';
+        grid-column: 2;
+        grid-row: 1;
+        align-self: end;
+        margin-bottom: 0.35em;
+        border-bottom: 1px dotted var(--mat-sys-outline-variant);
+      }
+
+      dt {
+        grid-column: 1;
+        grid-row: 1;
+        font-size: 0.88rem;
+        color: var(--mat-sys-on-surface-variant);
+      }
+      dd { margin: 0; }
+      .valor-indicador {
+        grid-column: 3;
+        grid-row: 1;
+        font-size: 1rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .motivo {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        font-size: 0.76rem;
+        line-height: 1.3;
+        color: var(--mat-sys-on-surface-variant);
+      }
+    }
+    .sin-indicadores {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--mat-sys-on-surface-variant);
+    }
     .aviso-indicadores {
       display: flex;
       align-items: flex-start;
       gap: 8px;
-      margin: -12px 0 24px;
+      margin: 10px 0 0;
       font-size: 0.8rem;
       color: var(--mat-sys-on-surface-variant);
 
       mat-icon { flex-shrink: 0; width: 18px; height: 18px; font-size: 18px; }
     }
 
+    // ---------------------------------------------------------------- gráficas
     .chart-grid { margin-bottom: 24px; }
 
     .chart-card {
-      padding: 16px;
-
-      h3 { margin: 0; font-size: 0.95rem; font-weight: 500; }
+      h3 { margin: 0 0 12px; font-size: 0.95rem; font-weight: 500; }
+      // Con subtítulo, el hueco va debajo del subtítulo.
+      h3:has(+ .chart-sub) { margin-bottom: 0; }
 
       .chart-sub {
         margin: 2px 0 12px;
@@ -514,20 +661,24 @@ function primerDiaDelMes(): Date {
 
       .sin-datos {
         margin: 0;
-        padding: 48px 0;
+        padding: 40px 0;
         text-align: center;
         color: var(--mat-sys-on-surface-variant);
       }
     }
-    // Las gráficas con muchas barras ocupan todo el ancho.
+    // Las gráficas con muchas barras (y la única que queda cuando no hay datos) ocupan todo el ancho.
     .chart-card.ancho { grid-column: 1 / -1; }
 
+    // ---------------------------------------------------------------- clientes
+    // La tabla va sobre el fondo de su tarjeta: con el suyo propio (otro tono) se leía como una
+    // caja dentro de otra.
     .clientes-card {
       padding: 16px;
       margin-bottom: 24px;
+      border-radius: 12px;
 
-      h3 { margin: 0; font-size: 0.95rem; font-weight: 500; }
-      .chart-sub { margin: 2px 0 12px; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+      h3 { margin: 0 0 12px; font-size: 0.95rem; font-weight: 500; }
+      .mat-mdc-table { background: transparent; }
     }
     td.mat-mdc-footer-cell { font-weight: 600; }
     .nota-total {
@@ -535,6 +686,15 @@ function primerDiaDelMes(): Date {
       font-size: 0.72rem;
       font-weight: 400;
       color: var(--mat-sys-on-surface-variant);
+    }
+
+    // Tableta y escritorio angosto: los indicadores de a dos por renglón, cada renglón con su par.
+    @media (max-width: 1179.98px) {
+      .lista-indicadores {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: none;
+        grid-auto-flow: row;
+      }
     }
 
     // ------------------------------------------------------------------- celular
@@ -546,17 +706,19 @@ function primerDiaDelMes(): Date {
       // La tarjeta de filtros trae relleno de escritorio (14 16 6): con la cuadrícula del celular el
       // borde de abajo quedaba más corto que los demás.
       .page-toolbar { padding: 12px; }
+      // Sin el filtro «Vehículo», «Desde» es el primer campo y la regla común lo pondría a ancho
+      // completo: aquí va de a dos con «Hasta».
+      .page-toolbar.sin-vehiculo > .mat-mdc-form-field:first-child { grid-column: auto; }
 
       // Orden de las cifras en el celular (en escritorio siguen en el orden del HTML): lo más
       // importante arriba. Se usa «order» en vez de mover el HTML para no alterar el escritorio.
       .kpi-primero { order: -2; }
-      .kpi-segundo { order: -1; }
       .kpi-al-final { order: 1; }
 
       // Las cifras que ocupan el ancho completo se leen más grandes que las de media fila.
-      .kpi-grid .kpi-ancho .valor:not(.enlace-valor) { font-size: 1.5rem; }
-      // El texto de apoyo de cada cifra se lee completo (el desglose de los gastos, el «sin
-      // kilómetros registrados»…): ya no se corta a tres renglones.
+      .kpi-grid .kpi-ancho .valor { font-size: 1.5rem; }
+      // El texto de apoyo de cada cifra se lee completo (el desglose de los gastos): ya no se
+      // corta a dos renglones.
       .kpi-grid .total-card .titulo { font-size: 0.7rem; }
       .kpi-grid .total-card .sub {
         display: block;
@@ -564,14 +726,19 @@ function primerDiaDelMes(): Date {
         -webkit-line-clamp: unset;
         font-size: 0.75rem;
       }
+      .desglose-gastos .rubro { white-space: normal; }
+      .explicacion-cifras { margin: -8px 0 16px; }
       // Sin «hover» pegado en pantalla táctil: el toque se nota con :active.
       @media (hover: none) {
-        .kpi-enlace:hover .total-card,
-        .kpi-enlace:focus-visible .total-card { transform: none; box-shadow: none; }
         .kpi-enlace:active .total-card { transform: scale(0.985); }
       }
 
       .titulo-seccion { margin: 20px 0 10px; font-size: 1.05rem; }
+      .seccion-header {
+        margin: 20px 0 10px;
+        .titulo-seccion { margin: 0; }
+        .enlace-seccion { min-height: 44px; }
+      }
 
       .aviso-seccion {
         margin-bottom: 16px;
@@ -581,7 +748,10 @@ function primerDiaDelMes(): Date {
         span { flex: 1 1 0; min-width: 0; }
         button { flex: 1 1 100%; min-height: 44px; }
       }
-      .aviso-indicadores { margin: -6px 0 16px; }
+
+      .indicadores-card { padding: 4px 14px 12px; margin-bottom: 16px; }
+      .lista-indicadores { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      .indicador { padding: 9px 0; }
 
       // Gráficas: una por fila y sin dejar que el lienzo ensanche la columna (con «1fr» el mínimo es
       // el ancho del canvas y la tarjeta se salía de la pantalla).
@@ -591,7 +761,7 @@ function primerDiaDelMes(): Date {
         padding: 12px;
 
         .chart-sub { margin-bottom: 8px; font-size: 0.8rem; }
-        .sin-datos { padding: 32px 0; }
+        .sin-datos { padding: 28px 0; }
       }
 
       // Clientes: las fichas son las tarjetas, así que la tarjeta contenedora no lleva relleno.
@@ -599,8 +769,7 @@ function primerDiaDelMes(): Date {
         padding: 0;
         margin: 20px 0 16px;
 
-        h3 { margin: 0 2px; font-size: 1.05rem; }
-        .chart-sub { margin: 2px 2px 12px; font-size: 0.8rem; }
+        h3 { margin: 0 2px 12px; font-size: 1.05rem; }
 
         // El nº de fletes, pegado al borde derecho de la ficha, frente al nombre.
         td.mat-mdc-cell.f-meta { align-items: flex-end; justify-self: end; text-align: right; }
@@ -618,6 +787,10 @@ function primerDiaDelMes(): Date {
         }
       }
     }
+
+    @media (prefers-reduced-motion: reduce) {
+      .kpi-enlace:active .total-card { transform: none; }
+    }
   `],
 })
 export class TransporteResumenPage implements OnInit {
@@ -626,6 +799,10 @@ export class TransporteResumenPage implements OnInit {
   private readonly vehiculosService = inject(VehiculosService);
   private readonly estadoFiltros = inject(EstadoFiltrosService);
   private readonly destroyRef = inject(DestroyRef);
+
+  /** Los mismos formatos de los pipes, para los textos que se arman aquí (indicadores, viajes). */
+  private readonly pesos = new MoneyPipe();
+  private readonly cantidad = new CantidadPipe();
 
   readonly resumen = signal<ResumenTransporte | null>(null);
   readonly cargando = signal(false);
@@ -650,6 +827,12 @@ export class TransporteResumenPage implements OnInit {
   readonly vehiculoId = new FormControl<string | null>(null);
   readonly desde = new FormControl<Date | null>(primerDiaDelMes());
   readonly hasta = new FormControl<Date | null>(hoyDate());
+
+  /**
+   * El vehículo del filtro, como señal: el FormControl no lo es, y el filtro guardado de la sesión
+   * se restaura sin avisar (emitEvent: false). Se copia en cada consulta.
+   */
+  private readonly vehiculoElegido = signal<string | null>(null);
 
   readonly maxViajes = MAX_VIAJES_EN_GRAFICA;
   readonly columnasClientes = ['cliente', 'servicios', 'kilos', 'facturado', 'abonado', 'saldo'];
@@ -683,6 +866,7 @@ export class TransporteResumenPage implements OnInit {
 
   /** El resumen, la caja y el análisis del rango: tres consultas que fallan cada una por su lado. */
   async cargar(): Promise<void> {
+    this.vehiculoElegido.set(this.vehiculoId.value);
     const desde = dateToIso(this.desde.value);
     const hasta = dateToIso(this.hasta.value);
     // El backend exige el rango completo: sin él no hay nada que consultar.
@@ -798,27 +982,100 @@ export class TransporteResumenPage implements OnInit {
     return centavos(aNumero(valor)) < 0;
   }
 
-  /** Todos los egresos del período: gastos + conductores + mantenimientos + documentos. */
-  totalEgresos(r: ResumenTransporte): number {
-    return totalEgresosDe(r);
-  }
-
-  kilometros(valor: Monto): string {
-    return `${Number(valor).toLocaleString('es-CO')} km`;
-  }
-
-  porcentaje(valor: number | null): string {
-    return textoPorcentaje(valor);
-  }
-
   nombreCliente(cliente: ClienteAnalisis): string {
     return nombreDelCliente(cliente);
   }
 
-  /** Qué es cada punto de las gráficas de caja, según lo que decidió el servidor. */
-  tramo(c: CajaTurbo): string {
-    return { dia: 'día', semana: 'semana', mes: 'mes' }[c.granularidad];
-  }
+  // ------------------------------------------------------------------- filtros
+  /**
+   * El filtro «Vehículo» solo se pinta si hay algo que elegir. Con un solo vehículo (el dueño tiene
+   * un camión) «Todos» y ese vehículo dan lo mismo, así que sobra. Vuelve a verse:
+   *  - con dos o más vehículos;
+   *  - si quedó un vehículo elegido (el filtro guardado de la sesión): un filtro puesto que no se
+   *    ve haría leer como de «Todos» unas cifras que no lo son, y hay que poder quitarlo;
+   *  - si en el rango hay viajes de otro vehículo (uno inactivo, que la lista no trae).
+   * Mientras la lista de vehículos llega no se pinta, salvo que haya un vehículo elegido.
+   */
+  readonly mostrarFiltroVehiculo = computed(() => {
+    const lista = this.vehiculos();
+    if (lista.length > 1 || this.vehiculoElegido() !== null) return true;
+    if (lista.length === 0) return false;
+    const unico = lista[0];
+    return (this.analisis()?.viajes ?? []).some(
+      (viaje) => viaje.vehiculo_placa !== null && viaje.vehiculo_placa !== unico.placa,
+    );
+  });
+
+  // -------------------------------------------------------------------- cifras
+  /** «979 kg transportados · 1.140 km recorridos», sin las partes en cero (un «0 km» no dice nada). */
+  readonly cargaYRecorrido = computed(() => {
+    const r = this.resumen();
+    if (!r) return '';
+    const partes: string[] = [];
+    if (centavos(aNumero(r.kilos_transportados)) !== 0) {
+      partes.push(`${this.cantidad.transform(r.kilos_transportados, 'kg', 2)} transportados`);
+    }
+    if (aNumero(r.kilometros) !== 0) {
+      partes.push(`${aNumero(r.kilometros).toLocaleString('es-CO')} km recorridos`);
+    }
+    return partes.join(' · ');
+  });
+
+  /**
+   * «Gastos del período» y su desglose: vehículo + conductores + mantenimientos + documentos. Solo
+   * se nombran los rubros con plata, y el total se suma en centavos de esos mismos cuatro: ocultar
+   * un rubro en $ 0 no cambia la suma, así que lo que se lee debajo suma EXACTO la cifra grande.
+   */
+  readonly gastos = computed<{ total: number; rubros: RubroDeGasto[] }>(() => {
+    const r = this.resumen();
+    if (!r) return { total: 0, rubros: [] };
+    const todos: RubroDeGasto[] = [
+      { etiqueta: 'Vehículo', valor: aNumero(r.total_gastos) },
+      { etiqueta: 'Conductores', valor: aNumero(r.total_pago_conductores) },
+      { etiqueta: 'Mantenimientos', valor: aNumero(r.total_mantenimientos) },
+      { etiqueta: 'Documentos', valor: aNumero(r.total_documentos) },
+    ];
+    return {
+      total: sumarMontos(todos.map((rubro) => rubro.valor)),
+      rubros: todos.filter((rubro) => centavos(rubro.valor) !== 0),
+    };
+  });
+
+  /**
+   * ¿La cartera de HOY (del resumen) es otra cifra que la del corte (de la caja, la que suma la
+   * posición neta)? No basta con que «hasta» sea hoy: la de hoy cuenta también los fletes de viajes
+   * con salida posterior. Con la misma cifra queda una sola tarjeta. Si la caja no se pudo consultar
+   * no hay con qué comparar, y la de hoy se muestra sola para no perderla.
+   */
+  readonly porCobrarHoyAparte = computed(() => {
+    const r = this.resumen();
+    if (!r) return false;
+    const c = this.caja();
+    if (c) return centavos(aNumero(r.por_cobrar)) !== centavos(aNumero(c.estado.por_cobrar));
+    return this.errorCaja() !== null;
+  });
+
+  /**
+   * La línea bajo «Por cobrar hoy», cierta en todos los casos. Con el corte en hoy (o después) las
+   * dos tarjetas hablan del mismo día, y si la de hoy es MAYOR la diferencia solo puede venir de
+   * fletes de viajes que salen después del corte (un abono no puede tener fecha futura: hasta el
+   * corte ya están todos). Eso es lo que hay que decir, porque es lo que se pregunta quien ve dos
+   * cifras «de hoy». Con un corte anterior la diferencia también es lo cobrado o facturado después,
+   * así que solo se dice qué es la cifra.
+   */
+  readonly subPorCobrarHoy = computed(() => {
+    const r = this.resumen();
+    const c = this.caja();
+    if (
+      r &&
+      c &&
+      c.hasta >= dateToIso(hoyDate()) &&
+      centavos(aNumero(r.por_cobrar)) > centavos(aNumero(c.estado.por_cobrar))
+    ) {
+      return 'Incluye viajes que aún no salen';
+    }
+    return 'Toda la cartera de fletes';
+  });
 
   // ------------------------------------------------------ indicadores y tablas
   /** Indicadores derivados del resumen; null mientras no hay resumen. */
@@ -827,9 +1084,66 @@ export class TransporteResumenPage implements OnInit {
     return r ? indicadoresDeTransporte(r) : null;
   });
 
+  /** Sin ninguna cifra que calcular (no hubo viajes ni ingresos): una línea en vez de seis «—». */
+  readonly indicadoresVacios = computed(() => {
+    const i = this.indicadores();
+    return (
+      i !== null &&
+      [i.margenPct, i.utilidadPorViaje, i.ingresoPorKm, i.costoPorKm, i.ingresoPorKilo, i.costoPorKilo].every(
+        (valor) => valor === null,
+      )
+    );
+  });
+
+  /**
+   * Los seis indicadores, en el orden en que se leen por columnas. Cada «—» lleva su motivo, y el
+   * motivo es la condición exacta que deja el valor sin calcular (divisor en cero, o fletes que no
+   * se miden en kilos).
+   */
+  readonly filasIndicadores = computed<FilaIndicador[]>(() => {
+    const ind = this.indicadores();
+    if (!ind) return [];
+    const sinKm = 'sin kilómetros registrados';
+    const sinKilos = ind.porKiloNoAplica ? 'hay fletes que no se miden en kilos' : 'sin kilos en el período';
+    const fila = (
+      nombre: string,
+      valor: number | null,
+      texto: string,
+      motivo: string,
+      puedeSerNegativo = false,
+    ): FilaIndicador => ({
+      nombre,
+      valor: texto,
+      negativo: puedeSerNegativo && valor !== null && valor < 0,
+      motivo: valor === null ? motivo : null,
+    });
+    return [
+      fila('Margen', ind.margenPct, textoPorcentaje(ind.margenPct), 'sin ingresos en el período', true),
+      fila(
+        'Utilidad promedio por viaje',
+        ind.utilidadPorViaje,
+        this.pesos.transform(ind.utilidadPorViaje),
+        'sin viajes en el período',
+        true,
+      ),
+      fila('Ingreso por km', ind.ingresoPorKm, this.pesos.transform(ind.ingresoPorKm, true), sinKm),
+      fila('Costo por km', ind.costoPorKm, this.pesos.transform(ind.costoPorKm, true), sinKm),
+      fila('Ingreso por kilo', ind.ingresoPorKilo, this.pesos.transform(ind.ingresoPorKilo, true), sinKilos),
+      fila('Costo por kilo', ind.costoPorKilo, this.pesos.transform(ind.costoPorKilo, true), sinKilos),
+    ];
+  });
+
   /** Viajes del rango sin los dos odómetros (hacen que lo «por km» salga más alto de lo real). */
   readonly sinOdometro = computed(() => viajesSinOdometro(this.analisis()?.viajes ?? []));
   readonly totalViajes = computed(() => this.analisis()?.viajes.length ?? 0);
+
+  /**
+   * El aviso de los odómetros solo cuando hay valores «por km» que leer: si ningún viaje tiene los
+   * dos odómetros, lo «por km» ya sale «—» con su motivo, y decir que «sale más alto» sería falso.
+   */
+  readonly avisoOdometro = computed(
+    () => this.sinOdometro() > 0 && (this.indicadores()?.ingresoPorKm ?? null) !== null,
+  );
 
   /** ¿Hay la fila del queso propio? Su valor de referencia cuenta en el total, pero no se cobra. */
   readonly hayQuesoPropio = computed(() => (this.analisis()?.clientes ?? []).some((c) => c.es_interno));
@@ -852,6 +1166,19 @@ export class TransporteResumenPage implements OnInit {
   private etiquetaMes(mes: string): string {
     return `${mes.slice(5, 7)}/${mes.slice(0, 4)}`;
   }
+
+  /**
+   * ¿La serie mensual tiene algo que dibujar? El servidor manda todos los meses del rango, también
+   * los vacíos: con todo en $ 0 la gráfica solo pintaba ejes de $ 0 a $ 1.
+   */
+  readonly serieConDatos = computed(() =>
+    (this.resumen()?.serie_mensual ?? []).some(
+      (punto) =>
+        centavos(aNumero(punto.ingresos)) !== 0 ||
+        centavos(aNumero(punto.gastos)) !== 0 ||
+        centavos(aNumero(punto.utilidad)) !== 0,
+    ),
+  );
 
   /** Barras mensuales: la serie usa los mismos buckets de la utilidad neta. */
   readonly serieChart = computed<ChartData<'bar'>>(() => {
@@ -885,6 +1212,12 @@ export class TransporteResumenPage implements OnInit {
     ),
   );
 
+  /**
+   * La dona va al lado de la serie mensual. Si el período no tiene ni ingresos ni gastos, tampoco
+   * hay gastos del vehículo: se deja solo el «Sin ingresos ni gastos» a lo ancho.
+   */
+  readonly mostrarDona = computed(() => this.serieConDatos() || this.categoriasConGasto().length > 0);
+
   readonly gastosChart = computed<ChartData<'doughnut'>>(() => {
     const filas = this.categoriasConGasto();
     return {
@@ -898,28 +1231,16 @@ export class TransporteResumenPage implements OnInit {
     };
   });
 
-  // Caja de la turbo
-  readonly cajaChart = computed(() => {
-    const c = this.caja();
-    return datosCajaYDeuda(c?.serie ?? [], c?.granularidad ?? 'dia');
-  });
-  readonly flujoChart = computed(() => {
-    const c = this.caja();
-    return datosEntradasSalidas(c?.serie ?? [], c?.granularidad ?? 'dia');
-  });
-  readonly rubrosChart = computed(() => {
-    const c = this.caja();
-    return datosEgresosPorRubro(c?.serie ?? [], c?.granularidad ?? 'dia');
-  });
-
   // Por viaje, ruta y cliente
   readonly utilidadViajes = computed(() => datosUtilidadPorViaje(this.analisis()?.viajes ?? []));
   readonly rutasChart = computed(() =>
     datosUtilidadPorRuta(utilidadPorRuta(this.analisis()?.viajes ?? [])),
   );
   readonly clientesChart = computed(() => datosClientes(this.analisis()?.clientes ?? []));
+  /** La gráfica de clientes solo tiene barras con clientes de verdad (el queso propio no se cobra). */
+  readonly hayGraficaClientes = computed(() => (this.clientesChart().labels?.length ?? 0) > 0);
 
-  private readonly pesos = new Intl.NumberFormat('es-CO', {
+  private readonly pesosCompactos = new Intl.NumberFormat('es-CO', {
     notation: 'compact',
     maximumFractionDigits: 1,
   });
@@ -935,7 +1256,7 @@ export class TransporteResumenPage implements OnInit {
     },
     scales: {
       y: {
-        ticks: { callback: (v) => '$ ' + this.pesos.format(Number(v)) },
+        ticks: { callback: (v) => '$ ' + this.pesosCompactos.format(Number(v)) },
       },
     },
   };
@@ -951,9 +1272,6 @@ export class TransporteResumenPage implements OnInit {
     },
   };
 
-  readonly opcionesLinea = opcionesDePesos();
-  readonly opcionesBarras = opcionesDePesos();
-  readonly opcionesApiladas = opcionesDePesos({ apilado: true });
   readonly opcionesClientes = renglonesEnCelular(opcionesDePesos({ apilado: true, horizontal: true }));
   // Una sola serie: la leyenda sobra (los colores se explican en el subtítulo de la gráfica).
   readonly opcionesUtilidad = sinLeyenda(opcionesDePesos());

@@ -1,0 +1,88 @@
+// ============================================================================
+//  TRANSPORTE: PIEZAS COMUNES (en cualquier ancho)
+//
+//  - Filtros compactos: 44 px de alto en vez de 56.
+//  - «¿Cómo se calcula?»: las explicaciones largas van plegadas en un <details class="explicacion">.
+//    No hace falta leerlas cada vez que se abre la pantalla, pero siguen ahí para quien las busque.
+//
+//  Todo cuelga de `.pagina-transporte` (la raíz de cada pantalla del módulo) o de `.dlg-transporte`
+//  (sus diálogos), así que no toca a ningún otro módulo.
+// ============================================================================
+@use '@angular/material' as mat;
+
+// Filtros compactos: la densidad -3 de Material, solo para los campos de la barra de filtros. Sigue
+// siendo un blanco cómodo para el dedo.
+.pagina-transporte .page-toolbar {
+  @include mat.form-field-overrides((
+    container-height: 44px,
+    container-vertical-padding: 10px,
+  ));
+}
+
+// La explicación plegada. Es un <details> nativo: se abre con el dedo, con el mouse y con el teclado,
+// y el texto sigue en la página (lector de pantalla, Ctrl+F). Uso:
+//   <details class="explicacion">
+//     <summary>¿Cómo se calcula?</summary>
+//     <p>…</p>
+//   </details>
+.pagina-transporte,
+.dlg-transporte {
+  details.explicacion {
+    margin-top: 8px;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: var(--mat-sys-on-surface-variant);
+
+    > summary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 32px;
+      cursor: pointer;
+      color: var(--mat-sys-primary);
+      font-weight: 500;
+      list-style: none;
+      border-radius: 6px;
+      user-select: none;
+
+      &::-webkit-details-marker { display: none; }
+
+      // La flechita: a la derecha cerrada, hacia abajo abierta.
+      &::before {
+        content: '';
+        width: 0;
+        height: 0;
+        border-style: solid;
+        border-width: 4px 0 4px 6px;
+        border-color: transparent transparent transparent currentColor;
+        transition: transform 0.15s ease;
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--mat-sys-primary);
+        outline-offset: 2px;
+      }
+    }
+
+    &[open] > summary::before { transform: rotate(90deg); }
+
+    > :not(summary) { margin: 4px 0 0; }
+    p { margin: 4px 0 0; }
+    ul { padding-left: 18px; }
+    // Un enlace dentro de la explicación, con el color del tema (el azul del navegador casi no se lee en
+    // el tema oscuro).
+    a { color: var(--mat-sys-primary); }
+  }
+}
+
+@media (max-width: 700px) {
+  .pagina-transporte,
+  .dlg-transporte {
+    details.explicacion > summary { min-height: 40px; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pagina-transporte details.explicacion > summary::before,
+  .dlg-transporte details.explicacion > summary::before { transition: none; }
+}

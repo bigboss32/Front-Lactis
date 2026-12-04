@@ -3,7 +3,7 @@
     [titulo]="viaje() ? 'Viaje Nº ' + viaje()!.numero : 'Viaje'"
     [subtitulo]="viaje() ? viaje()!.origen + ' → ' + viaje()!.destino : ''"
   >
-    <a mat-stroked-button class="accion-volver" routerLink="/transporte/viajes" aria-label="Volver a viajes">
+    <a mat-button class="accion-volver" routerLink="/transporte/viajes" aria-label="Volver a viajes">
       <mat-icon>arrow_back</mat-icon> Volver a viajes
     </a>
     @if (viaje(); as v) {
@@ -11,7 +11,13 @@
         <button mat-stroked-button type="button" *hasPermission="'transporte:editar'" (click)="editar()">
           <mat-icon>edit</mat-icon> Editar
         </button>
-        <button mat-flat-button type="button" *hasPermission="'transporte:editar'" (click)="finalizar()">
+        <!-- El único botón relleno de la pantalla: cerrar el viaje. Los «Agregar…» van con borde. En
+             el celular el relleno es el botón flotante (agregar en lo que se está viendo), así que
+             ahí «Finalizar viaje» va con borde: dos botones rellenos competirían por el pulgar. -->
+        <button mat-flat-button type="button" class="solo-escritorio" *hasPermission="'transporte:editar'" (click)="finalizar()">
+          <mat-icon>flag</mat-icon> Finalizar viaje
+        </button>
+        <button mat-stroked-button type="button" class="solo-celular" *hasPermission="'transporte:editar'" (click)="finalizar()">
           <mat-icon>flag</mat-icon> Finalizar viaje
         </button>
       }
@@ -57,7 +63,7 @@
     @if (v.estado === 'finalizado') {
       <div class="aviso-estado" role="status">
         <mat-icon aria-hidden="true">lock</mat-icon>
-        <p>Viaje finalizado: los fletes y los gastos quedaron cerrados; para corregir algo hay que reabrirlo. Los abonos se pueden seguir registrando.</p>
+        <p>Viaje finalizado: para corregir fletes o gastos hay que reabrirlo. Los abonos se pueden seguir registrando.</p>
       </div>
     } @else if (v.estado === 'anulado') {
       <div class="aviso-estado anulado" role="status">
@@ -67,7 +73,9 @@
     }
 
     <!-- ------------------------------------------------------- datos del viaje -->
-    <mat-card class="ficha">
+    <!-- Una franja sin caja: son los datos del viaje, no una cifra más. El pago del conductor no va
+         aquí: ya está en los gastos del viaje. -->
+    <section class="datos-viaje" aria-label="Datos del viaje">
       <div class="info-grid">
         <div>
           <span class="etq">Estado</span>
@@ -77,83 +85,74 @@
           <span class="etq">Vehículo</span>
           <span>{{ v.vehiculo_placa ?? '—' }}{{ v.vehiculo_nombre ? ' — ' + v.vehiculo_nombre : '' }}</span>
         </div>
-        <div>
-          <span class="etq">Salida → regreso</span>
-          <span>{{ v.fecha_salida | date: 'dd/MM/yyyy' }} → {{ v.fecha_regreso ? (v.fecha_regreso | date: 'dd/MM/yyyy') : '—' }}</span>
+        <!-- Sin fecha de regreso (el viaje va en camino) se dice solo la salida: «→ —» no dice nada.
+             Con las dos fechas, en el celular el dato toma el renglón entero para no partirse. -->
+        <div [class.dato-ancho]="!!v.fecha_regreso">
+          @if (v.fecha_regreso) {
+            <span class="etq">Salida → regreso</span>
+            <span>{{ v.fecha_salida | date: 'dd/MM/yyyy' }} → {{ v.fecha_regreso | date: 'dd/MM/yyyy' }}</span>
+          } @else {
+            <span class="etq">Salida</span>
+            <span>{{ v.fecha_salida | date: 'dd/MM/yyyy' }}</span>
+          }
         </div>
         <div>
           <span class="etq">Conductor</span>
           <span>{{ v.conductor_nombre ?? '—' }}</span>
-          <span class="dato-sub">Pago {{ v.pago_conductor | money: true }}</span>
         </div>
-        <div>
-          <span class="etq">Odómetro</span>
-          <span>{{ v.odometro_salida !== null ? (v.odometro_salida | cantidad: 'km') : '—' }} → {{ v.odometro_regreso !== null ? (v.odometro_regreso | cantidad: 'km') : '—' }}</span>
-          @if (kmRecorridos(); as km) {
-            <span class="dato-sub">{{ km | cantidad: 'km' }} recorridos</span>
-          }
-        </div>
+        <!-- Lo mismo con el odómetro: sin ninguna lectura no sale, y con una sola se dice cuál es. -->
+        @if (hayOdometro()) {
+          <div>
+            @if (hayValor(v.odometro_salida) && hayValor(v.odometro_regreso)) {
+              <span class="etq">Odómetro</span>
+              <span>{{ v.odometro_salida | cantidad: 'km' }} → {{ v.odometro_regreso | cantidad: 'km' }}</span>
+              @if (kmRecorridos(); as km) {
+                <span class="dato-sub">{{ km | cantidad: 'km' }} recorridos</span>
+              }
+            } @else if (hayValor(v.odometro_salida)) {
+              <span class="etq">Odómetro al salir</span>
+              <span>{{ v.odometro_salida | cantidad: 'km' }}</span>
+            } @else {
+              <span class="etq">Odómetro al regresar</span>
+              <span>{{ v.odometro_regreso | cantidad: 'km' }}</span>
+            }
+          </div>
+        }
       </div>
       @if (v.observaciones) {
         <p class="observaciones">{{ v.observaciones }}</p>
       }
-    </mat-card>
+    </section>
 
     <!-- ------------------------------------------------- totales del viaje -->
-    <!-- Cada tarjeta escribe su cuenta. Si el reparto no da la cifra del servidor, lo dice y no lo muestra. -->
+    <!-- La cifra grande sola: su cuenta se ve abajo (ida y regreso, el pie de gastos). Debajo solo
+         sale un aviso si el reparto no da la cifra del servidor, y lo que explica un $ 0 por cobrar. -->
     <div class="kpi-grid cifras-viaje">
-      <mat-card class="total-card tono-ingreso">
-        <mat-icon class="icono" aria-hidden="true">trending_up</mat-icon>
+      <mat-card class="total-card">
         <p class="titulo">Ingresos</p>
         <p class="valor">{{ v.total_ingresos | money: true }}</p>
-        @if (c.ingresos) {
-          <p class="sub">Ida {{ pesos(ida().valorCts) | money: true }} + regreso {{ pesos(regreso().valorCts) | money: true }}</p>
-        } @else {
+        @if (!c.ingresos) {
           <p class="sub aviso-cuadre" role="alert">No cuadra: los fletes de la lista suman {{ pesos(ida().valorCts + regreso().valorCts) | money: true }} y el total dice {{ v.total_ingresos | money: true }}. Recargue la página; si sigue igual, avise.</p>
         }
-        <!-- Cifras del servidor (ingresos_terceros = total_ingresos − ingresos_internos): suman
-             exacto el total y salen aunque el reparto por sentido no cuadre. Sin queso propio,
-             «Terceros» es la cifra grande y no hace falta repetirla. -->
-        @if (positivo(v.ingresos_internos)) {
-          <p class="sub solo-escritorio">Terceros {{ v.ingresos_terceros | money: true }} + queso propio {{ v.ingresos_internos | money: true }}, que no se cobra</p>
-        }
       </mat-card>
-      <mat-card class="total-card tono-gasto">
-        <mat-icon class="icono" aria-hidden="true">receipt_long</mat-icon>
+      <mat-card class="total-card">
         <p class="titulo">Gastos</p>
         <p class="valor">{{ v.total_gastos_viaje | money: true }}</p>
-        @if (!c.gastos) {
-          <p class="sub">Incluye pago del conductor ({{ v.pago_conductor | money: true }})</p>
-        } @else if (v.gastos.length > 0) {
-          <p class="sub">{{ v.gastos.length }} {{ plural(v.gastos.length, 'gasto', 'gastos') }} {{ pesos(gastosFilasCts()) | money: true }} + conductor {{ v.pago_conductor | money: true }}</p>
-        } @else if (positivo(v.pago_conductor)) {
-          <p class="sub">Solo el pago del conductor</p>
-        } @else {
-          <p class="sub">Sin gastos registrados</p>
-        }
       </mat-card>
-      <mat-card class="total-card tono-caja">
-        <mat-icon class="icono" aria-hidden="true">savings</mat-icon>
+      <mat-card class="total-card">
         <p class="titulo">Utilidad</p>
         <p class="valor" [class.negativa]="negativo(v.utilidad)">{{ v.utilidad | money: true }}</p>
-        @if (c.utilidad) {
-          <p class="sub">{{ v.total_ingresos | money: true }} − {{ v.total_gastos_viaje | money: true }}</p>
-        } @else {
-          <p class="sub">Ingresos menos gastos del viaje</p>
+        @if (!c.utilidad) {
+          <p class="sub aviso-cuadre" role="alert">No cuadra: los ingresos menos los gastos dan {{ pesos(utilidadCalculadaCts()) | money: true }} y la utilidad dice {{ v.utilidad | money: true }}. Recargue la página; si sigue igual, avise.</p>
         }
       </mat-card>
-      <mat-card class="total-card tono-cobrar">
-        <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
+      <mat-card class="total-card">
         <p class="titulo">Por cobrar</p>
         <p class="valor">{{ v.saldo_cartera | money: true }}</p>
         @if (!c.porCobrar) {
           <p class="sub aviso-cuadre" role="alert">No cuadra: los fletes de la lista suman {{ pesos(ida().porCobrarCts + regreso().porCobrarCts) | money: true }} por cobrar. Recargue la página; si sigue igual, avise.</p>
-        } @else if (positivo(v.saldo_cartera)) {
-          <p class="sub">Ida {{ pesos(ida().porCobrarCts) | money: true }} + regreso {{ pesos(regreso().porCobrarCts) | money: true }}</p>
-        } @else if (hayTerceros()) {
-          <p class="sub">Todos los fletes de terceros están pagados</p>
-        } @else {
-          <p class="sub">No hay fletes de terceros que cobrar</p>
+        } @else if (nadaPorCobrar()) {
+          <p class="sub">{{ hayTerceros() ? 'Todos los fletes de terceros están pagados' : 'No hay fletes de terceros que cobrar' }}</p>
         }
       </mat-card>
     </div>
@@ -174,10 +173,8 @@
     </div>
 
     <!-- ------------------------------------------------------------- fletes -->
-    <div class="seccion-header encabezado-fletes solo-escritorio">
+    <div class="seccion-header solo-escritorio">
       <h2>Fletes del viaje</h2>
-      <span class="spacer"></span>
-      <span class="leyenda">«—» = no entra en la suma</span>
     </div>
 
     <!-- Una tarjeta por sentido, las dos siempre en el DOM. El @for sigue a cada sentido por su
@@ -190,14 +187,11 @@
         [class.fuera-de-vista]="vista() !== g.sentido"
         [attr.aria-label]="'Fletes de ' + nombreSentido(g.sentido)"
       >
-        <mat-card class="table-card fichas fletes tarjeta-sentido" [class.es-regreso]="g.sentido === 'regreso'">
+        <mat-card class="table-card fichas fletes tarjeta-sentido" [class.sin-fletes]="g.filas.length === 0">
           <header class="cabeza-sentido">
-            <div class="titulos-sentido">
-              <h3><span class="marca-sentido">{{ tituloSentido(g.sentido) }}</span> <span class="ruta">{{ ruta(v, g.sentido) }}</span></h3>
-              <p class="meta">{{ metaSentido(g) }}</p>
-            </div>
+            <h3>{{ tituloSentido(g.sentido) }} <span class="ruta">{{ ruta(v, g.sentido) }}</span></h3>
             @if (v.estado === 'en_curso' && g.filas.length > 0) {
-              <button mat-flat-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarServicio(g.sentido)">
+              <button mat-stroked-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarServicio(g.sentido)">
                 <mat-icon>add</mat-icon> Agregar flete de {{ nombreSentido(g.sentido) }}
               </button>
             }
@@ -256,15 +250,17 @@
                 <td mat-footer-cell *matFooterCellDef class="num c-num" [attr.data-label]="'Valor'">{{ pesos(g.valorCts) | money: true }}</td>
               </ng-container>
 
+              <!-- En la ficha del celular una casilla en $ 0 no sale: el chip ya dice si está pagada o
+                   pendiente. Una cifra distinta de cero sale siempre, así lo que se ve suma el pie. -->
               <ng-container matColumnDef="cobrado">
                 <th mat-header-cell *matHeaderCellDef class="num c-num">Cobrado</th>
-                <td mat-cell *matCellDef="let fila" class="num c-num" [class.f-vacia]="!cuentaEnCobrado(fila)" [attr.data-label]="'Cobrado'">{{ cuentaEnCobrado(fila) ? (fila.abonado | money: true) : '—' }}</td>
+                <td mat-cell *matCellDef="let fila" class="num c-num" [class.f-vacia]="!cuentaEnCobrado(fila) || cero(fila.abonado)" [attr.data-label]="'Cobrado'">{{ cuentaEnCobrado(fila) ? (fila.abonado | money: true) : '—' }}</td>
                 <td mat-footer-cell *matFooterCellDef class="num c-num" [attr.data-label]="'Cobrado'">{{ pesos(g.cobradoCts) | money: true }}</td>
               </ng-container>
 
               <ng-container matColumnDef="porCobrar">
                 <th mat-header-cell *matHeaderCellDef class="num c-num">Por cobrar</th>
-                <td mat-cell *matCellDef="let fila" class="num c-num" [class.f-vacia]="porCobrarDe(fila) === null" [attr.data-label]="'Por cobrar'">
+                <td mat-cell *matCellDef="let fila" class="num c-num" [class.f-vacia]="!porCobrarDe(fila)" [attr.data-label]="'Por cobrar'">
                   @let pc = porCobrarDe(fila);
                   {{ pc === null ? '—' : (pesos(pc) | money: true) }}
                 </td>
@@ -317,10 +313,11 @@
             </table>
           </div>
           @if (g.filas.length === 0) {
-            <div class="vacio-sentido">
+            <!-- En el celular el botón flotante ya agrega en lo que se está viendo. -->
+            <div class="vacio-seccion">
               <p>{{ textoVacio(g.sentido) }}</p>
               @if (v.estado === 'en_curso') {
-                <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="agregarServicio(g.sentido)">
+                <button mat-stroked-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarServicio(g.sentido)">
                   <mat-icon>add</mat-icon> Agregar flete de {{ nombreSentido(g.sentido) }}
                 </button>
               }
@@ -334,18 +331,28 @@
     <section class="seccion-gastos" data-vista="gastos" [class.fuera-de-vista]="vista() !== 'gastos'">
       <div class="seccion-header">
         <h2>Gastos del viaje</h2>
-        <span class="meta">{{ v.gastos.length }} {{ plural(v.gastos.length, 'gasto', 'gastos') }}</span>
         <span class="spacer"></span>
-        @if (v.estado === 'en_curso') {
-          <button mat-flat-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarGasto()">
+        @if (v.estado === 'en_curso' && v.gastos.length > 0) {
+          <button mat-stroked-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarGasto()">
             <mat-icon>add</mat-icon> Agregar gasto
           </button>
         }
       </div>
       <!-- Ficha de gasto en el celular: categoría y valor arriba, el concepto debajo (si lo hay) y,
-           si aplica, quién pagó, el odómetro y el adjunto. «f-vacia» oculta en el celular lo que
-           solo diría «—». -->
+           si aplica, quién pagó, el odómetro y el adjunto. Una columna que no tiene nada que decir
+           en ningún gasto no sale (columnasGastos), y «f-vacia» oculta en el celular la casilla
+           que solo diría «—». -->
       <mat-card class="table-card fichas tabla-seccion gastos">
+        @if (v.gastos.length === 0) {
+          <div class="vacio-seccion">
+            <p>Sin gastos registrados en este viaje.</p>
+            @if (v.estado === 'en_curso') {
+              <button mat-stroked-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarGasto()">
+                <mat-icon>add</mat-icon> Agregar gasto
+              </button>
+            }
+          </div>
+        }
         <div class="zona-tabla">
           <table mat-table [dataSource]="v.gastos">
             <ng-container matColumnDef="fecha">
@@ -362,32 +369,37 @@
 
             <ng-container matColumnDef="concepto">
               <th mat-header-cell *matHeaderCellDef>Concepto</th>
-              <td mat-cell *matCellDef="let fila" class="f-sub" [class.f-vacia]="!fila.concepto" [attr.data-label]="'Concepto'">{{ fila.concepto ?? '—' }}</td>
+              <td mat-cell *matCellDef="let fila" class="f-sub" [class.f-vacia]="!hayTexto(fila.concepto)" [attr.data-label]="'Concepto'">{{ hayTexto(fila.concepto) ? fila.concepto : '—' }}</td>
             </ng-container>
 
+            <!-- «Pagó» es un dato, no un estado: texto pequeño atenuado, sin fondo de chip. Vacío si
+                 lo pagó la caja (lo normal); al pasar el mouse, quién puso la plata o a quién se le debe. -->
             <ng-container matColumnDef="pago">
               <th mat-header-cell *matHeaderCellDef>Pagó</th>
-              <td mat-cell *matCellDef="let fila" class="f-doble" [class.f-vacia]="!pagoAjeno(fila)" [attr.data-label]="'Pagó'">
-                <app-pago-chip [pagadoPor]="fila.pagado_por" [nombre]="fila.pagado_por_nombre" />
+              <td mat-cell *matCellDef="let fila" class="f-doble" [class.f-vacia]="!textoPago(fila)" [attr.data-label]="'Pagó'">
+                @if (textoPago(fila); as pago) {
+                  <span class="pago" [attr.title]="explicacionPago(fila)">{{ pago }}</span>
+                }
               </td>
             </ng-container>
 
             <ng-container matColumnDef="odometro">
               <th mat-header-cell *matHeaderCellDef class="num">Odómetro</th>
-              <td mat-cell *matCellDef="let fila" class="num f-tercio" [class.f-vacia]="fila.odometro === null" [attr.data-label]="'Odómetro'">
-                {{ fila.odometro !== null ? (fila.odometro | cantidad: 'km') : '—' }}
+              <td mat-cell *matCellDef="let fila" class="num f-tercio" [class.f-vacia]="!hayValor(fila.odometro)" [attr.data-label]="'Odómetro'">
+                {{ hayValor(fila.odometro) ? (fila.odometro | cantidad: 'km') : '—' }}
               </td>
             </ng-container>
 
             <ng-container matColumnDef="adjunto">
               <th mat-header-cell *matHeaderCellDef>Adjunto</th>
-              <td mat-cell *matCellDef="let fila" class="f-tercio" [class.f-vacia]="!fila.adjunto_url" [attr.data-label]="'Adjunto'">
-                @if (fila.adjunto_url) {
+              <td mat-cell *matCellDef="let fila" class="f-tercio" [class.f-vacia]="!hayTexto(fila.adjunto_url)" [attr.data-label]="'Adjunto'">
+                @if (hayTexto(fila.adjunto_url)) {
                   <a
                     mat-icon-button
                     [href]="uploadsBase + '/' + fila.adjunto_url"
                     target="_blank"
                     matTooltip="Ver adjunto"
+                    [attr.aria-label]="'Ver el adjunto del gasto de ' + etiquetaCategoria(fila.categoria)"
                   >
                     <mat-icon>attach_file</mat-icon>
                   </a>
@@ -436,7 +448,10 @@
             </ng-container>
 
             <!-- Pie en tres renglones: lo registrado, el pago del conductor (no es una fila de gasto
-                 —se digita en el viaje— pero SÍ está en el total) y el total, que es su suma. -->
+                 —se digita en el viaje— pero SÍ está en el total) y el total, que es su suma. Un
+                 renglón en $ 0 que no es el total no sale (no cambia la suma); si todo es $ 0 basta
+                 con «Sin gastos registrados». Van con [hidden] y no con @if, por lo mismo que el pie
+                 de los fletes. -->
             <ng-container matColumnDef="pieRegEtq">
               <td mat-footer-cell *matFooterCellDef [attr.colspan]="colspanPieGastos()">Gastos registrados ({{ v.gastos.length }})</td>
             </ng-container>
@@ -447,7 +462,7 @@
               <td mat-footer-cell *matFooterCellDef [attr.colspan]="colspanPieGastos()">Pago del conductor{{ v.conductor_nombre ? ' (' + v.conductor_nombre + ')' : '' }}</td>
             </ng-container>
             <ng-container matColumnDef="pieCondValor">
-              <td mat-footer-cell *matFooterCellDef class="num">+ {{ v.pago_conductor | money: true }}</td>
+              <td mat-footer-cell *matFooterCellDef class="num">{{ pieGastos().registrados ? '+ ' : '' }}{{ v.pago_conductor | money: true }}</td>
             </ng-container>
             <ng-container matColumnDef="pieTotalEtq">
               <td mat-footer-cell *matFooterCellDef [attr.colspan]="colspanPieGastos()">Total gastos del viaje</td>
@@ -459,28 +474,13 @@
               <td mat-footer-cell *matFooterCellDef></td>
             </ng-container>
 
-            <tr mat-header-row *matHeaderRowDef="columnasGastos()"></tr>
+            <tr mat-header-row *matHeaderRowDef="columnasGastos()" [hidden]="v.gastos.length === 0"></tr>
             <tr mat-row *matRowDef="let fila; columns: columnasGastos()"></tr>
-            <tr mat-footer-row class="pie-linea" *matFooterRowDef="['pieRegEtq', 'pieRegValor', 'pieRelleno']"></tr>
-            <tr mat-footer-row class="pie-linea" *matFooterRowDef="['pieCondEtq', 'pieCondValor', 'pieRelleno']"></tr>
-            <tr mat-footer-row class="pie-linea pie-total" *matFooterRowDef="['pieTotalEtq', 'pieTotalValor', 'pieRelleno']"></tr>
+            <tr mat-footer-row class="pie-linea" *matFooterRowDef="['pieRegEtq', 'pieRegValor', 'pieRelleno']" [hidden]="!pieGastos().registrados"></tr>
+            <tr mat-footer-row class="pie-linea" *matFooterRowDef="['pieCondEtq', 'pieCondValor', 'pieRelleno']" [hidden]="!pieGastos().conductor"></tr>
+            <tr mat-footer-row class="pie-linea pie-total" *matFooterRowDef="['pieTotalEtq', 'pieTotalValor', 'pieRelleno']" [hidden]="!pieGastos().total"></tr>
           </table>
         </div>
-
-        @if (v.gastos.length === 0) {
-          <div class="empty-state">
-            <mat-icon>receipt_long</mat-icon>
-            <p>Sin gastos registrados en este viaje.</p>
-            @if (positivo(v.pago_conductor)) {
-              <p>El pago del conductor ya cuenta como gasto del viaje.</p>
-            }
-            @if (v.estado === 'en_curso') {
-              <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="agregarGasto()">
-                <mat-icon>add</mat-icon> Agregar un gasto
-              </button>
-            }
-          </div>
-        }
       </mat-card>
       @if (!c.gastos) {
         <p class="aviso-cuadre" role="alert">No cuadra: los gastos de la lista ({{ pesos(gastosFilasCts()) | money: true }}) más el pago del conductor ({{ v.pago_conductor | money: true }}) dan {{ pesos(c.sumaGastosCts) | money: true }}, y el total del viaje dice {{ v.total_gastos_viaje | money: true }}. Recargue la página; si sigue igual, avise.</p>
@@ -489,58 +489,79 @@
 
     <!-- ----------------------------------------------------- plata del viaje -->
     <!-- La utilidad dice si el viaje fue buen negocio; esto dice qué pasó con el EFECTIVO: de quién
-         salió cada gasto (suma exacto los gastos del viaje) y cuánto le dejó el viaje a la caja. -->
+         salió cada gasto (suma exacto los gastos del viaje) y cuánto le dejó el viaje a la caja.
+         Cada cuenta muestra solo los renglones que no son $ 0 (quitar un cero no cambia la suma). -->
     @if (v.gastos_pagados_caja !== undefined) {
       <section class="seccion-plata" data-vista="plata" [class.fuera-de-vista]="vista() !== 'plata'">
-        <mat-card class="plata-card">
+        <div class="seccion-header">
           <h2>Plata del viaje</h2>
-          <p class="plata-sub">La utilidad dice si el viaje fue buen negocio; esto dice qué pasó con el efectivo.</p>
+        </div>
+        <!-- Lo que vale para cualquier viaje va plegado. Igual que las notas de abajo, cada frase
+             sale solo si es cierta en este viaje: un viaje anulado ya no cuenta en las deudas. -->
+        <details class="explicacion">
+          <summary>¿Qué es esto?</summary>
+          <p>La utilidad dice si el viaje fue buen negocio; esto dice qué pasó con el efectivo.</p>
+          @if (v.estado !== 'anulado') {
+            @if (positivo(v.puesto_por_conductor) || positivo(v.puesto_por_quesera)) {
+              <p>Lo que pusieron el chofer o la quesera no salió de la caja: la turbo se lo quedó debiendo. Si ya se les devolvió, se ve en «<a routerLink="/transporte/caja">Caja y deudas</a>».</p>
+            }
+            @if (positivo(v.puesto_por_proveedor)) {
+              <p>Lo que quedó fiado ({{ v.puesto_por_proveedor | money: true }}) no salió de la caja: la turbo se lo quedó debiendo a quien se lo fió. Si ya se le pagó, se ve en «<a routerLink="/transporte/caja">Caja y deudas</a>».</p>
+            }
+          }
+        </details>
+        <mat-card class="plata-card">
           <div class="plata-cuentas">
             <div class="cuenta">
               <h3>¿Quién puso la plata de los gastos?</h3>
-              <table class="plata">
-                <tbody>
-                  <tr><th scope="row">Pago al conductor</th><td class="signo"></td><td class="cifra">{{ v.pago_conductor | money: true }}</td></tr>
-                  <tr><th scope="row">Gastos pagados con la caja</th><td class="signo">+</td><td class="cifra">{{ v.gastos_pagados_caja | money: true }}</td></tr>
-                  <tr><th scope="row">Puestos por el chofer, de su bolsillo</th><td class="signo">+</td><td class="cifra">{{ v.puesto_por_conductor | money: true }}</td></tr>
-                  @if (puedeReintegrar() || (deudaConElChofer() ?? 0) > 0) {
-                    <tr class="fila-accion">
-                      <td colspan="3">
-                        @if (puedeReintegrar()) {
-                          <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="reintegrarAlChofer()">
-                            <mat-icon>undo</mat-icon> Reintegrar al chofer
-                          </button>
-                        }
-                        @if ((deudaConElChofer() ?? 0) > 0) {
-                          <span class="deuda-chofer">Hoy la turbo le debe a {{ choferAReintegrar() ?? 'el chofer' }} {{ deudaConElChofer() | money: true }} en total.</span>
-                        }
-                      </td>
-                    </tr>
-                  }
-                  <tr><th scope="row">Puestos por la quesera</th><td class="signo">+</td><td class="cifra">{{ v.puesto_por_quesera | money: true }}</td></tr>
-                  <!-- Un servidor de antes de lo fiado no manda puesto_por_proveedor: vale 0 (el cuadre también lo toma así). -->
-                  <tr><th scope="row">Quedó debiendo (fiado)</th><td class="signo">+</td><td class="cifra">{{ (v.puesto_por_proveedor ?? 0) | money: true }}</td></tr>
-                  <tr class="total"><th scope="row">Gastos del viaje</th><td class="signo">{{ c.quienPuso === false ? '' : '=' }}</td><td class="cifra">{{ v.total_gastos_viaje | money: true }}</td></tr>
-                </tbody>
-              </table>
+              @if (sinGastos()) {
+                <p class="cuenta-vacia">Sin gastos en este viaje.</p>
+              } @else {
+                <table class="plata">
+                  <tbody>
+                    @for (r of quienPuso(); track r.rotulo) {
+                      <tr><th scope="row">{{ r.rotulo }}</th><td class="signo">{{ r.signo }}</td><td class="cifra">{{ r.valor | money: true }}</td></tr>
+                      @if (r.chofer && (puedeReintegrar() || (deudaConElChofer() ?? 0) > 0)) {
+                        <tr class="fila-accion">
+                          <td colspan="3">
+                            @if (puedeReintegrar()) {
+                              <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="reintegrarAlChofer()">
+                                <mat-icon>undo</mat-icon> Reintegrar al chofer
+                              </button>
+                            }
+                            @if ((deudaConElChofer() ?? 0) > 0) {
+                              <span class="deuda-chofer">Hoy la turbo le debe a {{ choferAReintegrar() ?? 'el chofer' }} {{ deudaConElChofer() | money: true }} en total.</span>
+                            }
+                          </td>
+                        </tr>
+                      }
+                    }
+                    <tr class="total"><th scope="row">Gastos del viaje</th><td class="signo">{{ c.quienPuso === false || quienPuso().length === 0 ? '' : '=' }}</td><td class="cifra">{{ v.total_gastos_viaje | money: true }}</td></tr>
+                  </tbody>
+                </table>
+              }
               @if (c.quienPuso === false) {
-                <p class="aviso-cuadre" role="alert">No cuadra: estas cinco partes suman {{ pesos(c.sumaQuienPusoCts) | money: true }} y los gastos del viaje son {{ v.total_gastos_viaje | money: true }}. Recargue la página; si sigue igual, avise.</p>
+                <p class="aviso-cuadre" role="alert">No cuadra: estas partes suman {{ pesos(c.sumaQuienPusoCts) | money: true }} y los gastos del viaje son {{ v.total_gastos_viaje | money: true }}. Recargue la página; si sigue igual, avise.</p>
               }
             </div>
             <div class="cuenta">
               <h3>¿Cuánto efectivo le dejó el viaje a la caja?</h3>
-              <table class="plata">
-                <tbody>
-                  <tr><th scope="row">Cobrado (lo que ya entró)</th><td class="signo"></td><td class="cifra">{{ v.total_cobrado | money: true }}</td></tr>
-                  <tr><th scope="row">Pago al conductor</th><td class="signo">−</td><td class="cifra">{{ v.pago_conductor | money: true }}</td></tr>
-                  <tr><th scope="row">Gastos pagados con la caja</th><td class="signo">−</td><td class="cifra">{{ v.gastos_pagados_caja | money: true }}</td></tr>
-                  <tr class="total">
-                    <th scope="row">Caja del viaje</th>
-                    <td class="signo">{{ c.caja === false ? '' : '=' }}</td>
-                    <td class="cifra" [class.negativa]="negativo(v.caja_del_viaje ?? 0)">{{ v.caja_del_viaje | money: true }}</td>
-                  </tr>
-                </tbody>
-              </table>
+              @if (sinMovimientoDeCaja()) {
+                <p class="cuenta-vacia">Por este viaje no ha entrado ni salido plata de la caja.</p>
+              } @else {
+                <table class="plata">
+                  <tbody>
+                    @for (r of cuentaCaja(); track r.rotulo) {
+                      <tr><th scope="row">{{ r.rotulo }}</th><td class="signo">{{ r.signo }}</td><td class="cifra">{{ r.valor | money: true }}</td></tr>
+                    }
+                    <tr class="total">
+                      <th scope="row">Caja del viaje</th>
+                      <td class="signo">{{ c.caja === false || cuentaCaja().length === 0 ? '' : '=' }}</td>
+                      <td class="cifra" [class.negativa]="negativo(v.caja_del_viaje ?? 0)">{{ v.caja_del_viaje | money: true }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              }
               @if (c.caja === false) {
                 <p class="aviso-cuadre" role="alert">No cuadra: la cuenta da {{ pesos(c.sumaCajaCts) | money: true }} y la caja del viaje dice {{ v.caja_del_viaje | money: true }}. Recargue la página; si sigue igual, avise.</p>
               }
@@ -549,29 +570,25 @@
               }
             </div>
           </div>
-          <!-- Cada nota afirma algo de ESTE viaje, así que sale solo cuando es cierta. Un viaje anulado
+          <!-- A la vista, solo lo que dice algo de ESTE viaje, y solo cuando es cierto. Un viaje anulado
                no cuenta en la caja ni en las deudas (el servidor lo saca de las dos cuentas), aunque
                sus cifras sigan aquí: ninguna nota de un viaje vivo vale para él. -->
-          <ul class="plata-notas">
-            @if (v.estado === 'anulado') {
-              <li>Viaje anulado: sus gastos y el pago del conductor ya no cuentan en la caja ni en las deudas de la turbo.</li>
-            } @else {
-              @if (positivo(v.puesto_por_conductor) || positivo(v.puesto_por_quesera)) {
-                <li>Lo que pusieron el chofer o la quesera no salió de la caja: la turbo se lo quedó debiendo. Si ya se les devolvió, se ve en «Caja y deudas».</li>
+          @if (v.estado === 'anulado' || positivo(v.saldo_cartera) || negativo(v.caja_del_viaje ?? 0)) {
+            <ul class="plata-notas">
+              @if (v.estado === 'anulado') {
+                <li>Viaje anulado: sus gastos y el pago del conductor ya no cuentan en la caja ni en las deudas de la turbo.</li>
+              } @else {
+                @if (positivo(v.saldo_cartera)) {
+                  <li>Todavía falta por cobrar {{ v.saldo_cartera | money: true }}; esa plata aún no está en la caja.</li>
+                }
+                @if (negativo(v.caja_del_viaje ?? 0)) {
+                  <!-- Solo lo que es cierto: lo que falta por cobrar ya lo dice la nota de arriba, y el
+                       rojo puede venir del queso propio o de una pérdida aunque no falte ningún cobro. -->
+                  <li>En rojo: el viaje ha sacado de la caja más de lo que ha cobrado.@if (positivo(v.ingresos_internos)) { El queso propio ({{ v.ingresos_internos | money: true }}) cuenta en la utilidad pero no entra a la caja.}</li>
+                }
               }
-              @if (positivo(v.puesto_por_proveedor)) {
-                <li>Lo que quedó fiado ({{ v.puesto_por_proveedor | money: true }}) no salió de la caja: la turbo se lo quedó debiendo a quien se lo fió. Si ya se le pagó, se ve en «Caja y deudas».</li>
-              }
-              @if (positivo(v.saldo_cartera)) {
-                <li>Todavía falta por cobrar {{ v.saldo_cartera | money: true }}; esa plata aún no está en la caja.</li>
-              }
-              @if (negativo(v.caja_del_viaje ?? 0)) {
-                <!-- Solo lo que es cierto: lo que falta por cobrar ya lo dice la nota de arriba, y el
-                     rojo puede venir del queso propio o de una pérdida aunque no falte ningún cobro. -->
-                <li>En rojo: el viaje ha sacado de la caja más de lo que ha cobrado.@if (positivo(v.ingresos_internos)) { El queso propio ({{ v.ingresos_internos | money: true }}) cuenta en la utilidad pero no entra a la caja.}</li>
-              }
-            }
-          </ul>
+            </ul>
+          }
         </mat-card>
       </section>
     }
@@ -585,7 +602,7 @@
   }
 
   <!-- Menús a nivel raíz: sus referencias se ven desde el encabezado y desde las tablas. -->
-  <mat-menu #menuViaje="matMenu">
+  <mat-menu #menuViaje="matMenu" aria-label="Más acciones del viaje">
     <button mat-menu-item type="button" [disabled]="cobradoDelViajeCts() > 0" (click)="anular()">
       <mat-icon>block</mat-icon> Anular viaje
     </button>
@@ -594,7 +611,7 @@
       <p class="motivo-menu">Tiene {{ pesos(cobradoDelViajeCts()) | money: true }} cobrados en abonos: para anularlo, primero hay que borrar esos abonos (en «Ver abonos» de cada flete).</p>
     }
   </mat-menu>
-  <mat-menu #menuFlete="matMenu">
+  <mat-menu #menuFlete="matMenu" aria-label="Opciones del flete">
     <ng-template matMenuContent let-fila="fila">
       @let a = accionesFlete(fila);
       @if (a.verAbonos) {

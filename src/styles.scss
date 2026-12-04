@@ -3,6 +3,8 @@
 @use './styles/transporte-movil';
 // Los diálogos de formulario del transporte como «hoja inferior» (clase de host `dlg-transporte`).
 @use './styles/transporte-dialogos';
+// Piezas comunes del transporte en cualquier ancho: filtros compactos y explicaciones plegadas.
+@use './styles/transporte-comun';
 
 html {
   // color-scheme controla claro/oscuro: ThemeService lo alterna en <html>

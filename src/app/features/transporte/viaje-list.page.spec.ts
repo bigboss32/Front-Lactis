@@ -1,9 +1,13 @@
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { AbstractControl } from '@angular/forms';
 import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/core';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { Router, provideRouter } from '@angular/router';
 import { Observable, Subject, of, throwError } from 'rxjs';
@@ -20,8 +24,10 @@ import { ViajeListPage } from './viaje-list.page';
 import { ViajesService } from './viajes.service';
 
 /**
- * La lista de viajes con la plata de la turbo arriba, la columna «Cobrado» y las marcas de "el
- * chofer puso" / "la quesera puso". Lo de siempre (filtros, tabla) no se vuelve a probar aquí.
+ * La lista de viajes con la plata de la turbo arriba, lo que falta cobrar de cada viaje, las notas
+ * de "el chofer puso" / "la quesera puso" y lo que se esconde cuando no dice nada (el vehículo con
+ * un solo camión, el conductor que nadie anotó). Lo de siempre (filtros, tabla) no se vuelve a
+ * probar aquí.
  */
 
 const ESTADO: EstadoCajaTurbo = {
@@ -64,9 +70,13 @@ function viaje(numero: number, extra: Partial<Viaje> = {}): Viaje {
   };
 }
 
-/** Un viaje donde el chofer puso 120.000 y la quesera 30.000 (lo demás salió de la caja). */
+/**
+ * Un viaje donde el chofer puso 120.000 y la quesera 30.000 (lo demás salió de la caja). De sus
+ * 900.000 de fletes se cobraron 800.000: le faltan 100.000 por cobrar.
+ */
 const CON_PLATA_AJENA = viaje(1, {
   total_cobrado: '800000',
+  saldo_cartera: '100000',
   gastos_pagados_caja: '150000',
   puesto_por_conductor: '120000',
   puesto_por_quesera: '30000',
@@ -82,6 +92,10 @@ const TODO_CAJA = viaje(2, {
 });
 /** Un servidor viejo no manda los campos nuevos: la pantalla no se rompe ni inventa nada. */
 const SERVIDOR_VIEJO = viaje(3);
+
+/** El camión de siempre, y un segundo vehículo para las pruebas con varios. */
+const TURBO = { id: 'veh-1', placa: 'ABC123', nombre: 'La turbo' } as Vehiculo;
+const OTRO = { id: 'veh-2', placa: 'XYZ987', nombre: null } as Vehiculo;
 
 function pagina<T>(items: T[]): Page<T> {
   return { items, total: items.length, page: 1, page_size: 20, pages: 1 };
@@ -112,10 +126,16 @@ describe('ViajeListPage: la plata de la turbo', () => {
   /** Lo que responde el diálogo de confirmar: true = el usuario confirma. */
   let confirma = true;
   let tienePermisos = true;
+  /** La lista de vehículos activos (por omisión, dos: la columna y el filtro «Vehículo» a la vista). */
+  let vehiculosActivos: () => Observable<Page<Vehiculo>>;
+  /** Filtros que quedaron puestos de otra visita: los restaura EstadoFiltrosService al entrar. */
+  let filtrosGuardados: Record<string, unknown>;
 
   beforeEach(() => {
     confirma = true;
     tienePermisos = true;
+    vehiculosActivos = () => of(pagina([TURBO, OTRO]));
+    filtrosGuardados = {};
   });
 
   const armar = async (preparar?: (caja: CajaFalsa, viajes: ViajesFalso) => void): Promise<void> => {
@@ -136,21 +156,20 @@ describe('ViajeListPage: la plata de la turbo', () => {
         { provide: MAT_DATE_LOCALE, useValue: 'es-CO' },
         { provide: ViajesService, useValue: viajes },
         { provide: CajaTurboService, useValue: caja },
-        {
-          provide: VehiculosService,
-          useValue: {
-            list: () =>
-              of(
-                pagina([
-                  { id: 'veh-1', placa: 'ABC123', nombre: 'La turbo' } as Vehiculo,
-                  { id: 'veh-2', placa: 'XYZ987', nombre: null } as Vehiculo,
-                ]),
-              ),
-          },
-        },
+        { provide: VehiculosService, useValue: { list: () => vehiculosActivos() } },
         { provide: MatDialog, useValue: { open: dialogoAbierto } },
         { provide: MatSnackBar, useValue: { open: avisar } },
-        { provide: EstadoFiltrosService, useValue: { vincular: () => {} } },
+        {
+          provide: EstadoFiltrosService,
+          useValue: {
+            // Como el de verdad: restaura sin avisar (la pantalla hace su primera carga aparte).
+            vincular: (_clave: string, controles: Record<string, AbstractControl>) => {
+              for (const [nombre, valor] of Object.entries(filtrosGuardados)) {
+                controles[nombre]?.setValue(valor, { emitEvent: false });
+              }
+            },
+          },
+        },
         {
           provide: AuthService,
           useValue: { hasPermission: () => tienePermisos, perfil: () => null, esSuperadmin: () => false },
@@ -191,6 +210,18 @@ describe('ViajeListPage: la plata de la turbo', () => {
     return tr.querySelector(`td[data-label="${etiqueta}"]`) as HTMLElement;
   };
 
+  /** Los títulos de las columnas, en orden (la de las acciones no tiene título). */
+  const encabezados = (): string[] =>
+    (Array.from(fixture.nativeElement.querySelectorAll('.alto-limitado th')) as HTMLElement[]).map((th) =>
+      limpio(th.textContent),
+    );
+
+  /** Los nombres de los filtros de la barra. */
+  const filtros = (): string[] =>
+    (Array.from(fixture.nativeElement.querySelectorAll('.page-toolbar mat-label')) as HTMLElement[]).map((l) =>
+      limpio(l.textContent),
+    );
+
   describe('la franja de la caja', () => {
     it('muestra caja, deuda y por cobrar de HOY, tal como los manda el servidor', async () => {
       await armar();
@@ -211,6 +242,24 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(limpio(enlace.textContent)).toContain('Ver caja y deudas');
     });
 
+    it('va sobria: sin iconos ni colores por tipo de dato en las tres cifras', async () => {
+      await armar();
+      const items = Array.from(fixture.nativeElement.querySelectorAll('.franja-item')) as HTMLElement[];
+      expect(items.length).toBe(3);
+      for (const item of items) {
+        expect(item.querySelector('mat-icon')).toBeNull();
+        expect(item.className).not.toContain('tono-');
+      }
+    });
+
+    it('«Por cobrar» conserva su ayuda: no cuenta los fletes de viajes que todavía no salen', async () => {
+      await armar();
+      const porCobrar = fixture.debugElement.queryAll(By.css('.franja-item'))[2];
+      expect(porCobrar.injector.get(MatTooltip).message).toBe(
+        'Lo que se debe al día de hoy. No cuenta los fletes de viajes con salida después de hoy; la cartera sí los muestra.',
+      );
+    });
+
     it('una caja negativa se pinta en rojo, no como una cifra más', async () => {
       await armar((c) => {
         c.respuesta = of({ ...ESTADO, caja: '-12000' });
@@ -225,6 +274,8 @@ describe('ViajeListPage: la plata de la turbo', () => {
         c.respuesta = throwError(() => new Error('sin red'));
       });
       expect(fixture.nativeElement.querySelector('.franja-item')).toBeNull();
+      const aviso = fixture.nativeElement.querySelector('.franja-aviso') as HTMLElement;
+      expect(aviso.getAttribute('role')).toBe('alert');
       expect(texto()).toContain('No se pudo consultar la caja de la turbo');
       expect(texto()).toContain('Esto no quiere decir que esté en cero');
       // Los viajes se ven igual.
@@ -273,13 +324,54 @@ describe('ViajeListPage: la plata de la turbo', () => {
     });
   });
 
-  describe('botones de la plata', () => {
-    it('«Registrar préstamo» abre el diálogo de préstamo y, si se registra, avisa y recarga la franja', async () => {
+  describe('el encabezado y el menú «Más acciones»', () => {
+    const encabezado = (): HTMLElement => fixture.nativeElement.querySelector('app-page-header') as HTMLElement;
+    const overlay = (): HTMLElement => TestBed.inject(OverlayContainer).getContainerElement();
+    const disparador = (): HTMLButtonElement | null =>
+      fixture.nativeElement.querySelector('button[aria-label="Más acciones"]');
+    const abrirMenu = async (): Promise<void> => {
+      expect(disparador()).withContext('el botón «⋮»').not.toBeNull();
+      disparador()!.click();
+      await estabilizar();
+    };
+    const itemMenu = (t: string): HTMLButtonElement | undefined =>
+      (Array.from(overlay().querySelectorAll('.mat-mdc-menu-item')) as HTMLButtonElement[]).find((b) =>
+        limpio(b.textContent).includes(t),
+      );
+
+    it('solo el título, sin subtítulo, y «Nuevo viaje» como único botón relleno', async () => {
+      await armar();
+      expect(limpio(encabezado().querySelector('h1')?.textContent)).toBe('Viajes');
+      expect(encabezado().querySelector('p')).toBeNull();
+      const rellenos = Array.from(encabezado().querySelectorAll('[mat-flat-button]')) as HTMLElement[];
+      expect(rellenos.length).toBe(1);
+      expect(limpio(rellenos[0].textContent)).toContain('Nuevo viaje');
+      // Préstamo y pago ya no son botones del encabezado: están en el «⋮».
+      expect(limpio(encabezado().textContent)).not.toContain('Registrar préstamo');
+      expect(limpio(encabezado().textContent)).not.toContain('Pagar deuda');
+      expect(disparador()).not.toBeNull();
+    });
+
+    it('el «⋮» trae «Registrar préstamo» y «Pagar deuda»', async () => {
+      await armar();
+      await abrirMenu();
+      const items = (Array.from(overlay().querySelectorAll('.mat-mdc-menu-item')) as HTMLElement[]).map((b) =>
+        limpio(b.textContent),
+      );
+      expect(items.length).toBe(2);
+      expect(items[0]).toContain('Registrar préstamo');
+      expect(items[1]).toContain('Pagar deuda');
+      // El menú también se anuncia con su nombre a un lector de pantalla, no solo el botón.
+      expect(overlay().querySelector('.mat-mdc-menu-panel')?.getAttribute('aria-label')).toBe('Más acciones');
+    });
+
+    it('«Registrar préstamo» desde el menú abre el diálogo de préstamo y, si se registra, avisa y recarga la franja', async () => {
       await armar();
       const antes = caja.estado.calls.count();
       movimientoAlCerrar = { id: 'mov-1' } as MovimientoTurbo;
 
-      componente.registrarPrestamo();
+      await abrirMenu();
+      itemMenu('Registrar préstamo')!.click();
       await estabilizar();
 
       const [cual, config] = dialogoAbierto.calls.mostRecent().args;
@@ -289,12 +381,15 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(caja.estado.calls.count()).toBe(antes + 1);
     });
 
-    it('«Pagar deuda» abre el diálogo de pago con el vehículo filtrado', async () => {
+    it('«Pagar deuda» desde el menú abre el diálogo de pago con el vehículo filtrado', async () => {
       await armar();
       componente.vehiculoId.setValue('veh-1');
       await estabilizar();
-      componente.pagarDeuda();
-      const config = dialogoAbierto.calls.mostRecent().args[1];
+      await abrirMenu();
+      itemMenu('Pagar deuda')!.click();
+      await estabilizar();
+      const [cual, config] = dialogoAbierto.calls.mostRecent().args;
+      expect(cual).toBe(MovimientoFormDialog);
       expect(config.data).toEqual({ tipo: 'pago', vehiculoId: 'veh-1' });
     });
 
@@ -307,10 +402,11 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(caja.estado.calls.count()).toBe(antes);
     });
 
-    it('los dos botones están en el encabezado', async () => {
+    it('sin permiso de crear no hay «⋮» ni «Nuevo viaje»', async () => {
+      tienePermisos = false;
       await armar();
-      expect(texto()).toContain('Registrar préstamo');
-      expect(texto()).toContain('Pagar deuda');
+      expect(disparador()).toBeNull();
+      expect(limpio(encabezado().textContent)).not.toContain('Nuevo viaje');
     });
   });
 
@@ -490,30 +586,108 @@ describe('ViajeListPage: la plata de la turbo', () => {
   });
 
   describe('la tabla de viajes', () => {
-    it('trae la columna «Cobrado» con lo que ya entró en efectivo', async () => {
-      await armar();
-      expect(limpio(celda(0, 'Cobrado').textContent)).toBe('$ 800.000');
-      expect(limpio(celda(1, 'Cobrado').textContent)).toBe('$ 0');
+    it('trae Nº, salida, ruta, vehículo, conductor, las tres cifras y el estado; ya no la columna «Cobrado»', async () => {
+      await armar(); // dos vehículos: «Vehículo» a la vista
+      expect(encabezados()).toEqual([
+        'Nº', 'Salida', 'Ruta', 'Vehículo', 'Conductor', 'Ingresos', 'Gastos', 'Utilidad', 'Estado', '',
+      ]);
+      expect(fixture.nativeElement.querySelector('td[data-label="Cobrado"]')).toBeNull();
     });
 
-    it('un servidor viejo (sin total_cobrado) muestra «—», no 0 inventado', async () => {
+    it('los títulos de las cifras van a la derecha, encima de sus cifras (la flecha de ordenar a su izquierda)', async () => {
       await armar();
-      expect(limpio(celda(2, 'Cobrado').textContent)).toBe('—');
+      const ths = Array.from(fixture.nativeElement.querySelectorAll('.alto-limitado th')) as HTMLElement[];
+      const alaDerecha = ths
+        .filter((th) => th.querySelector('.mat-sort-header-container.mat-sort-header-position-before'))
+        .map((th) => limpio(th.textContent));
+      expect(alaDerecha).toEqual(['Ingresos', 'Gastos', 'Utilidad']);
     });
 
-    it('marca el viaje donde el chofer o la quesera pusieron plata, con cuánto', async () => {
+    it('las notas se parten solo antes de la cifra: «por cobrar» y «chofer puso» no se separan', async () => {
+      await armar();
+      const porCobrar = fixture.nativeElement.querySelector('.nota-por-cobrar') as HTMLElement;
+      expect(porCobrar.textContent).toContain('por\u00a0cobrar');
+      const puso = (Array.from(fixture.nativeElement.querySelectorAll('.nota-puso')) as HTMLElement[]).map(
+        (n) => n.textContent ?? '',
+      );
+      expect(puso[0]).toContain('chofer\u00a0puso');
+      expect(puso[1]).toContain('quesera\u00a0puso');
+    });
+
+    it('bajo Ingresos dice lo que FALTA cobrar del viaje, solo si falta algo', async () => {
+      await armar();
+      expect(limpio(celda(0, 'Ingresos').textContent)).toBe('$ 900.000 por cobrar $ 100.000');
+      // Sin nada por cobrar, solo la cifra: un «por cobrar $ 0» no diría nada.
+      expect(limpio(celda(1, 'Ingresos').textContent)).toBe('$ 900.000');
+      expect(limpio(celda(2, 'Ingresos').textContent)).toBe('$ 900.000');
+      expect(fixture.nativeElement.querySelectorAll('.nota-por-cobrar').length).toBe(1);
+    });
+
+    it('lo por cobrar es el saldo de los fletes, no «ingresos − cobrado»: el queso propio no se cobra', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(
+          pagina([
+            viaje(5, {
+              total_ingresos: '900000',
+              ingresos_terceros: '700000',
+              ingresos_internos: '200000',
+              total_cobrado: '500000',
+              saldo_cartera: '200000',
+            }),
+          ]),
+        );
+      });
+      const ingresos = limpio(celda(0, 'Ingresos').textContent);
+      expect(ingresos).toBe('$ 900.000 por cobrar $ 200.000');
+      expect(ingresos).not.toContain('$ 400.000');
+    });
+
+    it('un viaje anulado no tiene nada por cobrar, y unos centavos pendientes se dicen exactos', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(
+          pagina([
+            viaje(6, {
+              estado: 'anulado',
+              total_ingresos: '0',
+              ingresos_terceros: '0',
+              total_cobrado: '0',
+              saldo_cartera: '0',
+            }),
+            viaje(7, { total_cobrado: '899999.60', saldo_cartera: '0.40' }),
+          ]),
+        );
+      });
+      expect(limpio(celda(0, 'Ingresos').textContent)).toBe('$ 0');
+      // Redondeado diría «por cobrar $ 0», que se lee como «no falta nada».
+      expect(limpio(celda(1, 'Ingresos').textContent)).toBe('$ 900.000 por cobrar $ 0,40');
+    });
+
+    it('dice dónde el chofer o la quesera pusieron plata, con cuánto, como nota bajo los gastos', async () => {
       await armar();
       const gastos = limpio(celda(0, 'Gastos').textContent);
       expect(gastos).toContain('$ 400.000');
-      expect(gastos).toContain('Chofer puso $ 120.000');
-      expect(gastos).toContain('Quesera puso $ 30.000');
+      expect(gastos).toContain('chofer puso $ 120.000');
+      expect(gastos).toContain('quesera puso $ 30.000');
     });
 
     it('no marca el viaje donde todo salió de la caja, ni el de un servidor viejo', async () => {
       await armar();
       expect(limpio(celda(1, 'Gastos').textContent)).not.toContain('puso');
       expect(limpio(celda(2, 'Gastos').textContent)).not.toContain('puso');
-      expect(fixture.nativeElement.querySelectorAll('.chip-puso').length).toBe(2);
+      expect(fixture.nativeElement.querySelectorAll('.nota-puso').length).toBe(2);
+    });
+
+    it('quién puso la plata es una nota sin fondo, no un chip de color (el color queda para los estados), y conserva su ayuda', async () => {
+      await armar();
+      expect(fixture.nativeElement.querySelector('.chip-puso')).toBeNull();
+      const notas = fixture.debugElement.queryAll(By.css('.nota-puso'));
+      for (const nota of notas) {
+        expect(getComputedStyle(nota.nativeElement as HTMLElement).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+      }
+      expect(notas.map((n) => n.injector.get(MatTooltip).message)).toEqual([
+        componente.ayudaQuienPuso(CON_PLATA_AJENA, 'chofer'),
+        componente.ayudaQuienPuso(CON_PLATA_AJENA, 'quesera'),
+      ]);
     });
 
     it('marca lo que quedó fiado en el viaje, con cuánto, sin decir que alguien lo puso', async () => {
@@ -535,16 +709,16 @@ describe('ViajeListPage: la plata de la turbo', () => {
       });
       const gastos = limpio(celda(0, 'Gastos').textContent);
       expect(gastos).toContain('$ 495.000');
-      expect(gastos).toContain('Fiado $ 95.000');
+      expect(gastos).toContain('fiado $ 95.000');
       expect(gastos).not.toContain('puso');
       // El viaje donde todo salió de la caja sigue sin marca (y uno de un servidor viejo tampoco).
-      expect(fixture.nativeElement.querySelectorAll('.chip-puso').length).toBe(1);
+      expect(fixture.nativeElement.querySelectorAll('.nota-puso').length).toBe(1);
     });
 
-    it('la ayuda de los chips no afirma que HOY se deba esa plata (pudo devolverse después)', async () => {
+    it('la ayuda de las notas no afirma que HOY se deba esa plata (pudo devolverse después)', async () => {
       await armar();
-      const chofer = componente.ayudaChip(CON_PLATA_AJENA, 'chofer');
-      const quesera = componente.ayudaChip(CON_PLATA_AJENA, 'quesera');
+      const chofer = componente.ayudaQuienPuso(CON_PLATA_AJENA, 'chofer');
+      const quesera = componente.ayudaQuienPuso(CON_PLATA_AJENA, 'quesera');
       for (const ayuda of [chofer, quesera]) {
         expect(ayuda).not.toContain('se la debe');
         expect(ayuda).toContain('no salió de la caja');
@@ -552,21 +726,112 @@ describe('ViajeListPage: la plata de la turbo', () => {
       }
       expect(chofer).toContain('El chofer puso esta plata de su bolsillo');
       expect(quesera).toContain('La quesera puso esta plata directamente');
-      expect(componente.ayudaChip(CON_PLATA_AJENA, 'fiado')).toContain('Si ya se pagaron, se ve en «Caja y deudas»');
+      expect(componente.ayudaQuienPuso(CON_PLATA_AJENA, 'fiado')).toContain('Si ya se pagaron, se ve en «Caja y deudas»');
     });
 
     it('en un viaje anulado la ayuda dice que esa plata ya no cuenta en las deudas', async () => {
       await armar();
       const anulado = { ...CON_PLATA_AJENA, estado: 'anulado' };
-      expect(componente.ayudaChip(anulado, 'chofer')).toBe(
+      expect(componente.ayudaQuienPuso(anulado, 'chofer')).toBe(
         'Viaje anulado: lo que puso el chofer ya no cuenta en las deudas de la turbo',
       );
-      expect(componente.ayudaChip(anulado, 'quesera')).toBe(
+      expect(componente.ayudaQuienPuso(anulado, 'quesera')).toBe(
         'Viaje anulado: lo que puso la quesera ya no cuenta en las deudas de la turbo',
       );
-      expect(componente.ayudaChip(anulado, 'fiado')).toBe(
+      expect(componente.ayudaQuienPuso(anulado, 'fiado')).toBe(
         'Viaje anulado: lo que quedó fiado ya no cuenta en las deudas de la turbo',
       );
+    });
+
+    it('la utilidad negativa va en rojo', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(pagina([viaje(1, { utilidad: '-46000' }), viaje(2)]));
+      });
+      expect(celda(0, 'Utilidad').classList).toContain('negativa');
+      expect(celda(1, 'Utilidad').classList).not.toContain('negativa');
+    });
+
+    it('sin conductor anotado en ningún viaje a la vista, la columna «Conductor» no sale (solo diría «—»)', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(pagina([viaje(1, { conductor_nombre: null }), viaje(2, { conductor_nombre: null })]));
+      });
+      expect(encabezados()).not.toContain('Conductor');
+      expect(fixture.nativeElement.querySelector('td[data-label="Conductor"]')).toBeNull();
+      // Las cifras siguen todas.
+      expect(encabezados()).toContain('Ingresos');
+      expect(encabezados()).toContain('Utilidad');
+    });
+
+    it('con un solo viaje con conductor la columna sale, y los demás dicen «—»', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(pagina([viaje(1, { conductor_nombre: null }), viaje(2)]));
+      });
+      expect(encabezados()).toContain('Conductor');
+      expect(limpio(celda(0, 'Conductor').textContent)).toBe('—');
+      expect(limpio(celda(1, 'Conductor').textContent)).toBe('Yojan Pérez');
+    });
+
+    it('la ficha del celular lleva el Nº en el título y el conductor junto a la fecha', async () => {
+      await armar();
+      // Con su espacio: un lector de pantalla no debe leer «Nº 1Nápoles».
+      expect(celda(0, 'Ruta').textContent).toContain('Nº 1 Nápoles');
+      expect(limpio(celda(0, 'Ruta').textContent)).toBe('Nº 1 Nápoles → Cali');
+      // Con dos vehículos la placa también va en el renglón pequeño.
+      expect(limpio(celda(0, 'Salida').textContent)).toBe('10/03/2026 · ABC123 · Yojan Pérez');
+      // En la tablet parada el conductor va en su propio renglón bajo la fecha, sin el «·».
+      const conductor = celda(0, 'Salida').querySelector('.conductor-salida') as HTMLElement;
+      expect(limpio(conductor.textContent)).toBe('· Yojan Pérez');
+      expect(limpio(conductor.querySelector('.separador')?.textContent)).toBe('·');
+    });
+  });
+
+  describe('un solo vehículo', () => {
+    it('con un solo vehículo y todos los viajes de él, no hay columna ni filtro «Vehículo»', async () => {
+      vehiculosActivos = () => of(pagina([TURBO]));
+      await armar();
+      expect(encabezados()).not.toContain('Vehículo');
+      expect(fixture.nativeElement.querySelector('td[data-label="Vehículo"]')).toBeNull();
+      expect(filtros()).not.toContain('Vehículo');
+      // Los demás filtros siguen, y en la ficha del celular la placa tampoco se repite.
+      expect(filtros()).toEqual(['Buscar', 'Estado', 'Desde', 'Hasta']);
+      expect(limpio(celda(0, 'Salida').textContent)).toBe('10/03/2026 · Yojan Pérez');
+    });
+
+    it('con dos o más vehículos la columna y el filtro vuelven a verse', async () => {
+      await armar();
+      expect(encabezados()).toContain('Vehículo');
+      expect(limpio(celda(0, 'Vehículo').textContent)).toBe('ABC123');
+      expect(filtros()).toContain('Vehículo');
+    });
+
+    it('con un solo vehículo activo pero un viaje de otro (uno ya inactivo), la columna y el filtro se ven', async () => {
+      vehiculosActivos = () => of(pagina([TURBO]));
+      await armar((_, v) => {
+        v.respuesta = of(
+          pagina([viaje(1), viaje(2, { vehiculo_id: 'veh-viejo', vehiculo_placa: 'OLD999' })]),
+        );
+      });
+      expect(encabezados()).toContain('Vehículo');
+      expect(limpio(celda(1, 'Vehículo').textContent)).toBe('OLD999');
+      expect(filtros()).toContain('Vehículo');
+    });
+
+    it('un filtro de vehículo que quedó puesto de otra visita se ve aunque haya un solo vehículo', async () => {
+      vehiculosActivos = () => of(pagina([TURBO]));
+      filtrosGuardados = { vehiculoId: 'veh-1' };
+      await armar();
+      // Escondido no se podría quitar, y cambia lo que se ve: la caja de arriba es la de ese vehículo.
+      expect(filtros()).toContain('Vehículo');
+      expect(caja.estado.calls.mostRecent().args[1]).toBe('veh-1');
+      // La columna sí se va: todos los viajes a la vista son del mismo camión.
+      expect(encabezados()).not.toContain('Vehículo');
+    });
+
+    it('si la lista de vehículos no llega, se muestra todo: no se sabe si hay uno o varios', async () => {
+      vehiculosActivos = () => throwError(() => new Error('sin red'));
+      await armar();
+      expect(encabezados()).toContain('Vehículo');
+      expect(filtros()).toContain('Vehículo');
     });
   });
 });

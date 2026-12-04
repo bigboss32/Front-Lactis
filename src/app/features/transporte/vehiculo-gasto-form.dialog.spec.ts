@@ -3,7 +3,7 @@ import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/cor
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { Observable, Subject, of } from 'rxjs';
+import { Observable, Subject, of, throwError } from 'rxjs';
 
 import { EstadoCajaTurbo, Vehiculo, VehiculoGasto, ViajeDetalle } from '../../core/models';
 import { CajaTurboService } from './caja.service';
@@ -62,8 +62,12 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
   let teclas: Subject<KeyboardEvent>;
   let cerrar: jasmine.Spy;
 
+  /** Si la consulta de los vehículos falla (sin red). */
+  let listarVehiculosFalla: boolean;
+
   beforeEach(() => {
     vehiculosActivos = [LA_TURBO];
+    listarVehiculosFalla = false;
   });
 
   const abrir = async (data: VehiculoGastoFormData): Promise<void> => {
@@ -71,7 +75,11 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
     viajes = new ViajesFalso();
     listarVehiculos = jasmine
       .createSpy('list')
-      .and.callFake(() => of({ items: vehiculosActivos, total: vehiculosActivos.length }));
+      .and.callFake(() =>
+        listarVehiculosFalla
+          ? throwError(() => new Error('sin red'))
+          : of({ items: vehiculosActivos, total: vehiculosActivos.length }),
+      );
     estadoCaja = jasmine.createSpy('estado').and.callFake(() => of(ESTADO));
     fondo = new Subject<MouseEvent>();
     teclas = new Subject<KeyboardEvent>();
@@ -328,13 +336,15 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
     const selectorVehiculo = (): HTMLElement | null =>
       fixture.nativeElement.querySelector('app-select-buscable');
 
-    it('REGRESIÓN: pregunta el vehículo; con uno solo activo lo preselecciona y lo manda', async () => {
+    it('REGRESIÓN: con uno solo activo lo elige solo, sin pintar la pregunta, y lo manda', async () => {
       await abrir({});
 
       expect(dialogo.pideVehiculo).toBeTrue();
       expect(listarVehiculos).toHaveBeenCalledWith({ page_size: 100, estado: 'activo' });
-      expect(selectorVehiculo()).not.toBeNull();
       expect(dialogo.form.controls.vehiculo_id.value).toBe('veh-1');
+      // Con un solo vehículo no hay nada que escoger: el campo no se pinta, el valor sigue ahí.
+      expect(dialogo.mostrarVehiculo()).toBeFalse();
+      expect(selectorVehiculo()).toBeNull();
       // Preseleccionar no es un cambio del usuario: cerrar sin tocar nada no pregunta nada.
       expect(dialogo.form.dirty).toBeFalse();
 
@@ -344,11 +354,24 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
       expect(gastos.create.calls.mostRecent().args[0].vehiculo_id).toBe('veh-1');
     });
 
+    it('si la lista de vehículos no carga, avisa y muestra el campo (vacío) para que se vea qué falta', async () => {
+      listarVehiculosFalla = true;
+      await abrir({});
+      await llenarGasto();
+
+      expect(dialogo.mostrarVehiculo()).toBeTrue();
+      expect(selectorVehiculo()).not.toBeNull();
+      // Lo único que falta es el vehículo, y está a la vista.
+      expect(dialogo.form.controls.vehiculo_id.value).toBeNull();
+      expect(botonGuardar().disabled).toBeTrue();
+    });
+
     it('con varios vehículos no adivina: «Guardar» espera a que se elija, y viaja el elegido', async () => {
       vehiculosActivos = [LA_TURBO, LA_OTRA];
       await abrir({});
       await llenarGasto();
 
+      expect(selectorVehiculo()).not.toBeNull();
       expect(dialogo.form.controls.vehiculo_id.value).toBeNull();
       expect(botonGuardar().disabled).toBeTrue();
       await dialogo.guardar();
@@ -455,6 +478,14 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
       ).find((boton) => boton.textContent?.trim() === 'Cancelar');
       expect(cancelar?.disabled).toBeTrue();
     });
+  });
+
+  it('sin pistas de «Opcional»: la única es la de quién puso la plata', async () => {
+    await abrir({ viaje: VIAJE });
+    const pistas = Array.from(fixture.nativeElement.querySelectorAll('mat-hint') as NodeListOf<HTMLElement>).map(
+      (h) => (h.textContent ?? '').trim(),
+    );
+    expect(pistas).toEqual(['Sale de la caja de la turbo.']);
   });
 
   describe('odómetro', () => {

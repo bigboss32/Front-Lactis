@@ -34,6 +34,10 @@ export interface MantenimientoFormData {
  * Registra o edita un mantenimiento del vehículo. El "próximo" (por fecha y/o
  * por odómetro) alimenta las alertas de la pantalla de vehículos. Tras guardar
  * ofrece adjuntar la factura del taller (dos fases, patrón de gastos).
+ *
+ * Primero lo que se hizo y cuánto costó (con quién puso la plata); al final, bajo un título
+ * pequeño, el «próximo», que es opcional. Sin pistas de «Opcional»: lo obligatorio lleva su
+ * asterisco. Con un solo vehículo el campo «Vehículo» no se muestra: ver `mostrarVehiculo`.
  */
 @Component({
   selector: 'app-mantenimiento-form',
@@ -49,7 +53,14 @@ export interface MantenimientoFormData {
     <mat-dialog-content>
       @if (!mantenimientoGuardado()) {
         <form [formGroup]="form" class="form-grid" id="form-mantenimiento" (ngSubmit)="guardar()">
-          <app-select-buscable formControlName="vehiculo_id" [opciones]="opcionesVehiculos()" label="Vehículo" />
+          @if (mostrarVehiculo()) {
+            <app-select-buscable
+              class="full"
+              formControlName="vehiculo_id"
+              [opciones]="opcionesVehiculos()"
+              label="Vehículo"
+            />
+          }
           <mat-form-field class="mitad">
             <mat-label>Fecha</mat-label>
             <input matInput [matDatepicker]="pFecha" (click)="pFecha.open()" formControlName="fecha" required />
@@ -64,39 +75,31 @@ export interface MantenimientoFormData {
             </mat-select>
           </mat-form-field>
           <mat-form-field>
-            <mat-label>Taller</mat-label>
-            <input matInput formControlName="taller" maxlength="150" />
-            <mat-hint>Opcional</mat-hint>
-          </mat-form-field>
-          <mat-form-field class="full">
             <mat-label>Descripción</mat-label>
-            <input matInput formControlName="descripcion" required maxlength="200" cdkFocusInitial />
-            <mat-hint>Qué se le hizo al vehículo (cambio de aceite, frenos…)</mat-hint>
+            <!-- El ejemplo va dentro del campo (se ve al escribir), no como un renglón más debajo. -->
+            <input
+              matInput
+              formControlName="descripcion"
+              required
+              maxlength="200"
+              placeholder="Ej.: cambio de aceite"
+              cdkFocusInitial
+            />
           </mat-form-field>
           <mat-form-field>
+            <mat-label>Taller</mat-label>
+            <input matInput formControlName="taller" maxlength="150" />
+          </mat-form-field>
+          <mat-form-field class="mitad">
             <mat-label>Valor</mat-label>
             <input matInput type="text" inputmode="numeric" appMiles formControlName="valor" required />
             <span matTextPrefix>$&nbsp;</span>
           </mat-form-field>
-          <mat-form-field>
+          <mat-form-field class="mitad">
             <mat-label>Odómetro</mat-label>
             <!-- appMiles y no type="number": en un campo numérico nativo «130.000» se lee 130 km. -->
             <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro" />
             <span matTextSuffix>km</span>
-            <mat-hint>Opcional; el del vehículo al hacerlo</mat-hint>
-          </mat-form-field>
-          <mat-form-field>
-            <mat-label>Próximo por odómetro</mat-label>
-            <input matInput type="text" inputmode="numeric" appMiles formControlName="proximo_odometro" />
-            <span matTextSuffix>km</span>
-            <mat-hint>Opcional; dispara la alerta al acercarse</mat-hint>
-          </mat-form-field>
-          <mat-form-field>
-            <mat-label>Próximo por fecha</mat-label>
-            <input matInput [matDatepicker]="pProxima" (click)="pProxima.open()" formControlName="proxima_fecha" />
-            <mat-datepicker-toggle matSuffix [for]="pProxima" />
-            <mat-datepicker #pProxima />
-            <mat-hint>Opcional; dispara la alerta al acercarse</mat-hint>
           </mat-form-field>
           <app-pagador-campos
             [pagadoPor]="form.controls.pagado_por"
@@ -104,6 +107,22 @@ export interface MantenimientoFormData {
             [vehiculoId]="vehiculoElegido()"
             [proveedorSugerido]="tallerEscrito()"
           />
+          <!-- El próximo es opcional y va aparte, con un título pequeño: antes cada uno de los dos
+               campos repetía «Opcional; dispara la alerta al acercarse» en dos renglones. -->
+          <h3 class="full seccion">
+            Próximo mantenimiento <span class="seccion-nota">(opcional: avisa cuando se acerque)</span>
+          </h3>
+          <mat-form-field class="mitad">
+            <mat-label>Por odómetro</mat-label>
+            <input matInput type="text" inputmode="numeric" appMiles formControlName="proximo_odometro" />
+            <span matTextSuffix>km</span>
+          </mat-form-field>
+          <mat-form-field class="mitad">
+            <mat-label>Por fecha</mat-label>
+            <input matInput [matDatepicker]="pProxima" (click)="pProxima.open()" formControlName="proxima_fecha" />
+            <mat-datepicker-toggle matSuffix [for]="pProxima" />
+            <mat-datepicker #pProxima />
+          </mat-form-field>
         </form>
       } @else {
         <p>Mantenimiento guardado. Si lo desea, adjunte la factura del taller:</p>
@@ -146,8 +165,19 @@ export interface MantenimientoFormData {
     </mat-dialog-actions>
   `,
   styles: `
-    // Espacio extra entre filas: las pistas ocupan una línea más.
-    .form-grid { row-gap: 22px; }
+    // Título pequeño de la parte opcional («Próximo mantenimiento»): separa con espacio, sin caja.
+    .seccion {
+      margin: 6px 0 -4px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--mat-sys-on-surface);
+    }
+    .seccion-nota {
+      font-size: 0.85rem;
+      font-weight: 400;
+      color: var(--mat-sys-on-surface-variant);
+    }
   `,
 })
 export class MantenimientoFormDialog {
@@ -215,6 +245,21 @@ export class MantenimientoFormDialog {
     initialValue: this.form.controls.vehiculo_id.value,
   });
 
+  /** Ya llegó la lista de vehículos (o falló): hasta entonces no se sabe si hay que preguntar. */
+  private readonly vehiculosCargados = signal(false);
+
+  /**
+   * El vehículo se pregunta solo si hay de dónde escoger. Con uno solo (el caso real: la turbo) y
+   * ya elegido, el campo sobra: no se muestra, y el valor sigue en el formulario y viaja igual. Si
+   * lo que se edita es de otro vehículo (uno inactivo), sí se muestra. Mientras carga la lista
+   * tampoco se pinta, para que no aparezca y desaparezca en un parpadeo.
+   */
+  readonly mostrarVehiculo = computed(() => {
+    if (!this.vehiculosCargados()) return false;
+    const lista = this.vehiculos();
+    return !(lista.length === 1 && this.vehiculoElegido() === lista[0].id);
+  });
+
   constructor() {
     firstValueFrom(this.vehiculosService.list({ page_size: 100, estado: 'activo' })).then(
       (pagina) => {
@@ -227,7 +272,10 @@ export class MantenimientoFormDialog {
           // Con un solo vehículo (el caso real: la turbo) se preselecciona.
           this.form.controls.vehiculo_id.setValue(pagina.items[0].id);
         }
+        this.vehiculosCargados.set(true);
       },
+      // Sin la lista el campo se muestra igual (vacío), como antes: no se esconde lo que falta.
+      () => this.vehiculosCargados.set(true),
     );
 
     protegerCambios(this.dialogRef, () => this.form, {

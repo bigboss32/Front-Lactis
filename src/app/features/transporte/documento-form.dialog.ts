@@ -40,6 +40,11 @@ export interface DocumentoFormData {
  * y las alertas solo miran el de vencimiento más reciente por tipo. El valor va
  * al resumen en su propio renglón de documentos, NO como gasto del vehículo
  * (así no se cuenta dos veces). Tras guardar ofrece adjuntar la copia.
+ *
+ * Los campos van por lo que se lee junto: qué documento (tipo y número), sus dos fechas, cuánto
+ * costó y quién puso la plata. A la vista solo quedan las pistas que evitan un error (la fecha de
+ * expedición y, al editar, cómo se renueva); cómo cuenta el valor va plegado al final. Con un
+ * solo vehículo el campo «Vehículo» no se muestra: ver `mostrarVehiculo`.
  */
 @Component({
   selector: 'app-documento-form',
@@ -55,7 +60,15 @@ export interface DocumentoFormData {
     <mat-dialog-content>
       @if (!documentoGuardado()) {
         <form [formGroup]="form" class="form-grid" id="form-documento" (ngSubmit)="guardar()">
-          <app-select-buscable formControlName="vehiculo_id" [opciones]="opcionesVehiculos()" label="Vehículo" />
+          <!-- A lo ancho: así el resto de campos queda en las mismas parejas se vea o no. -->
+          @if (mostrarVehiculo()) {
+            <app-select-buscable
+              class="full"
+              formControlName="vehiculo_id"
+              [opciones]="opcionesVehiculos()"
+              label="Vehículo"
+            />
+          }
           <mat-form-field>
             <mat-label>Tipo</mat-label>
             <mat-select formControlName="tipo" required>
@@ -66,16 +79,19 @@ export interface DocumentoFormData {
           </mat-form-field>
           <mat-form-field>
             <mat-label>Número</mat-label>
-            <!-- El servidor admite hasta 50 caracteres (columna String(50)). -->
-            <input matInput formControlName="numero" maxlength="50" />
-            <mat-hint>Opcional; nº de la póliza o del recibo</mat-hint>
+            <!-- El servidor admite hasta 50 caracteres (columna String(50)). Qué número es va como
+                 texto de ejemplo dentro del campo, no como un renglón más debajo. -->
+            <input
+              matInput
+              formControlName="numero"
+              maxlength="50"
+              placeholder="Nº de la póliza o del recibo"
+            />
           </mat-form-field>
-          <mat-form-field>
-            <mat-label>Descripción</mat-label>
-            <input matInput formControlName="descripcion" maxlength="200" />
-            <mat-hint>Opcional</mat-hint>
-          </mat-form-field>
-          <mat-form-field>
+          <!-- Las dos fechas en la misma fila. «dynamic»: cuando la pista de la expedición ocupa dos
+               renglones (la obligatoria dice por qué, con las palabras del servidor) el campo le hace
+               sitio, en vez de montarla sobre el campo de abajo. -->
+          <mat-form-field subscriptSizing="dynamic">
             <mat-label>Fecha de expedición</mat-label>
             <input
               matInput
@@ -90,18 +106,25 @@ export interface DocumentoFormData {
                  pagó el chofer o la quesera, o quedó fiado, la deuda desaparecería. -->
             <mat-hint>{{ ayudaExpedicion() }}</mat-hint>
           </mat-form-field>
-          <mat-form-field>
+          <mat-form-field subscriptSizing="dynamic">
             <mat-label>Fecha de vencimiento</mat-label>
             <input matInput [matDatepicker]="pVencimiento" (click)="pVencimiento.open()" formControlName="fecha_vencimiento" required />
             <mat-datepicker-toggle matSuffix [for]="pVencimiento" />
             <mat-datepicker #pVencimiento />
-            <mat-hint>Para renovar, registre un documento nuevo</mat-hint>
+            <!-- Solo al editar: ahí es donde se cae en «renovar» cambiándole la fecha al documento
+                 viejo (y se perdería el vencido del historial). Al registrar uno nuevo sobra. -->
+            @if (data.item) {
+              <mat-hint>Para renovar, registre uno nuevo</mat-hint>
+            }
           </mat-form-field>
           <mat-form-field>
             <mat-label>Valor</mat-label>
             <input matInput type="text" inputmode="numeric" appMiles formControlName="valor" required />
             <span matTextPrefix>$&nbsp;</span>
-            <mat-hint>Cuenta como documento, no como gasto del vehículo</mat-hint>
+          </mat-form-field>
+          <mat-form-field>
+            <mat-label>Descripción</mat-label>
+            <input matInput formControlName="descripcion" maxlength="200" />
           </mat-form-field>
           <app-pagador-campos
             [pagadoPor]="form.controls.pagado_por"
@@ -109,6 +132,14 @@ export interface DocumentoFormData {
             [vehiculoId]="vehiculoElegido()"
           />
         </form>
+        <!-- Cómo cuenta el valor: no hace falta leerlo cada vez, pero sigue a mano. -->
+        <details class="explicacion">
+          <summary>¿Cómo cuenta el valor?</summary>
+          <p>
+            Como documento, no como gasto del vehículo, el día de la fecha de expedición. Sin esa fecha
+            no entra al resumen ni sale de la caja: solo sirve para avisar el vencimiento.
+          </p>
+        </details>
       } @else {
         <p>Documento guardado. Si lo desea, adjunte la copia (foto o PDF):</p>
         <input type="file" accept="image/*,.pdf" (change)="seleccionarArchivo($event)" />
@@ -150,8 +181,9 @@ export interface DocumentoFormData {
     </mat-dialog-actions>
   `,
   styles: `
-    // Espacio extra entre filas: las pistas ocupan una línea más.
-    .form-grid { row-gap: 22px; }
+    // Cada campo con su alto natural, arriba de su celda. Las dos fechas van en la misma fila y
+    // solo una lleva pista: sin esto la rejilla estiraba la otra y su caja salía más alta.
+    .form-grid { align-items: start; }
   `,
 })
 export class DocumentoFormDialog {
@@ -217,12 +249,31 @@ export class DocumentoFormDialog {
     () => this.pagadorElegido() !== 'caja' && Number(this.valorEscrito()) > 0,
   );
 
-  /** Lo fiado no «se pagó» ese día: de esa fecha se sabe desde cuándo se debe. */
+  /**
+   * Lo fiado no «se pagó» ese día: de esa fecha se sabe desde cuándo se debe. Cuando es opcional,
+   * un renglón corto (sin «Opcional»: lo obligatorio ya lleva su asterisco); cuando es
+   * obligatoria, las mismas palabras con que el servidor la pide.
+   */
   readonly ayudaExpedicion = computed(() => {
-    if (!this.expedicionObligatoria()) return 'Opcional; con ella el valor entra al resumen del período';
+    if (!this.expedicionObligatoria()) return 'Con ella, el valor entra al resumen';
     return this.pagadorElegido() === 'proveedor'
       ? 'Obligatoria: de ahí se sabe desde cuándo se debe'
       : 'Obligatoria: de ahí se sabe cuándo se pagó';
+  });
+
+  /** Ya llegó la lista de vehículos (o falló): hasta entonces no se sabe si hay que preguntar. */
+  private readonly vehiculosCargados = signal(false);
+
+  /**
+   * El vehículo se pregunta solo si hay de dónde escoger. Con uno solo (el caso real: la turbo) y
+   * ya elegido, el campo sobra: no se muestra, y el valor sigue en el formulario y viaja igual. Si
+   * lo que se edita es de otro vehículo (uno inactivo), sí se muestra. Mientras carga la lista
+   * tampoco se pinta, para que no aparezca y desaparezca en un parpadeo.
+   */
+  readonly mostrarVehiculo = computed(() => {
+    if (!this.vehiculosCargados()) return false;
+    const lista = this.vehiculos();
+    return !(lista.length === 1 && this.vehiculoElegido() === lista[0].id);
   });
 
   constructor() {
@@ -237,7 +288,10 @@ export class DocumentoFormDialog {
           // Con un solo vehículo (el caso real: la turbo) se preselecciona.
           this.form.controls.vehiculo_id.setValue(pagina.items[0].id);
         }
+        this.vehiculosCargados.set(true);
       },
+      // Sin la lista el campo se muestra igual (vacío), como antes: no se esconde lo que falta.
+      () => this.vehiculosCargados.set(true),
     );
 
     protegerCambios(this.dialogRef, () => this.form, {

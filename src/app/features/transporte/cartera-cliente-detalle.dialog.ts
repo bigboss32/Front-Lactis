@@ -9,6 +9,7 @@ import {
   MatDialogRef,
 } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
@@ -17,7 +18,12 @@ import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
-import { CarteraFleteCliente, CarteraFleteDetalle, CarteraFleteServicio } from '../../core/models';
+import {
+  CarteraFleteCliente,
+  CarteraFleteDetalle,
+  CarteraFleteServicio,
+  Monto,
+} from '../../core/models';
 import { EstadoChip } from '../../shared/estado-chip';
 import { CantidadPipe, MoneyPipe } from '../../shared/pipes';
 import { detalleDeError } from '../../shared/errores-ui';
@@ -41,7 +47,7 @@ export interface CarteraClienteDetalleData {
   // La clase le da al diálogo el aspecto de «hoja inferior» en el celular (_transporte-dialogos.scss).
   host: { class: 'dlg-transporte' },
   imports: [
-    DatePipe, MatDialogModule, MatButtonModule, MatIconModule, MatTableModule,
+    DatePipe, MatDialogModule, MatButtonModule, MatIconModule, MatMenuModule, MatTableModule,
     MatProgressBarModule, MatTooltipModule, EstadoChip, MoneyPipe, CantidadPipe,
     HasPermissionDirective, ProductosFlete,
   ],
@@ -66,22 +72,23 @@ export interface CarteraClienteDetalleData {
            flete por kilo los tiene, y redondeados al peso los renglones no sumaban los totales ni
            «kilos × tarifa» daba el valor que se ve. -->
       @if (detalle(); as d) {
-        <div class="cifras">
-          <div class="cifra">
-            <span class="etq">Total facturado</span>
-            <span class="val">{{ d.total_facturado | money: true }}</span>
-          </div>
-          <div class="cifra">
-            <span class="etq">Total abonado</span>
-            <span class="val">{{ d.total_abonado | money: true }}</span>
-          </div>
-          <div class="cifra">
-            <span class="etq">Saldo pendiente</span>
-            <span class="val con-saldo">{{ d.saldo | money: true }}</span>
-          </div>
-        </div>
-
         @if (d.servicios.length > 0) {
+          <!-- Lo primero que se ve es lo que debe el cliente; debajo, de dónde sale: lo facturado de
+               estos fletes menos lo abonado (el servidor calcula saldo = facturado − abonado, así que
+               cuadra al centavo). Si no ha abonado nada esa línea no se escribe: diría «abonado $ 0»
+               y un facturado igual al saldo, la misma cifra dos veces. Sin recuadros ni rojo: el
+               diálogo ya es la caja, y deber un flete no es una cifra «mala». Sin fletes no se pinta:
+               serían tres ceros sobre «ya no tiene fletes pendientes». -->
+          <div class="resumen">
+            <span class="etq">Saldo pendiente</span>
+            <span class="saldo">{{ d.saldo | money: true }}</span>
+            @if (!esCero(d.total_abonado)) {
+              <span class="desglose">
+                Facturado {{ d.total_facturado | money: true }} · abonado {{ d.total_abonado | money: true }}
+              </span>
+            }
+          </div>
+
           <!-- En el celular cada flete es una ficha (ver los estilos de abajo y _transporte-movil.scss):
                la descripción y el estado arriba, el saldo grande, el viaje y el cobro, una cifra por
                renglón y al pie los botones. En escritorio las clases no hacen nada. -->
@@ -128,9 +135,11 @@ export interface CarteraClienteDetalleData {
                   <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Valor'">{{ fila.valor_total | money: true }}</td>
                 </ng-container>
 
+                <!-- En la ficha del celular «Abonado $ 0» no se pinta: el chip ya dice «Pendiente» y el
+                     saldo es todo el valor. En la tabla la columna de plata se queda. -->
                 <ng-container matColumnDef="abonado">
                   <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
-                  <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Abonado'">{{ fila.abonado | money: true }}</td>
+                  <td mat-cell *matCellDef="let fila" class="num f-linea" [class.f-vacia]="esCero(fila.abonado)" [attr.data-label]="'Abonado'">{{ fila.abonado | money: true }}</td>
                 </ng-container>
 
                 <ng-container matColumnDef="saldo">
@@ -143,28 +152,32 @@ export interface CarteraClienteDetalleData {
                   <td mat-cell *matCellDef="let fila" class="f-estado" [attr.data-label]="'Estado'"><app-estado-chip [estado]="fila.estado" /></td>
                 </ng-container>
 
+                <!-- Abonar es lo que se viene a hacer aquí: va a la vista y con su nombre. Ver los abonos
+                     y abrir el viaje, menos usados, van en el menú «⋮» (como en el detalle del viaje). -->
                 <ng-container matColumnDef="acciones">
                   <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
                   <td mat-cell *matCellDef="let fila" class="col-acciones">
                     @if (puedeAbonar(fila)) {
                       <button
-                        mat-icon-button
+                        mat-stroked-button
+                        type="button"
+                        class="btn-abonar"
                         *hasPermission="'transporte:crear'"
-                        matTooltip="Registrar abono"
-                        aria-label="Registrar un abono"
+                        [attr.aria-label]="'Abonar al flete «' + fila.descripcion + '» del viaje Nº ' + fila.viaje_numero"
                         (click)="abonar(fila)"
                       >
-                        <mat-icon>payments</mat-icon>
-                        <span class="texto-celular">Abonar</span>
+                        <mat-icon>payments</mat-icon> Abonar
                       </button>
                     }
-                    <button mat-icon-button matTooltip="Ver abonos" aria-label="Ver los abonos" (click)="verAbonos(fila)">
-                      <mat-icon>receipt_long</mat-icon>
-                      <span class="texto-celular">Ver abonos</span>
-                    </button>
-                    <button mat-icon-button matTooltip="Abrir el viaje" aria-label="Abrir el viaje" (click)="irAlViaje(fila)">
-                      <mat-icon>open_in_new</mat-icon>
-                      <span class="texto-celular">Abrir viaje</span>
+                    <button
+                      mat-icon-button
+                      type="button"
+                      matTooltip="Más acciones"
+                      [attr.aria-label]="'Más acciones del flete «' + fila.descripcion + '» del viaje Nº ' + fila.viaje_numero"
+                      [matMenuTriggerFor]="menuFlete"
+                      [matMenuTriggerData]="{ fila: fila }"
+                    >
+                      <mat-icon>more_vert</mat-icon>
                     </button>
                   </td>
                 </ng-container>
@@ -185,13 +198,48 @@ export interface CarteraClienteDetalleData {
     <mat-dialog-actions align="end">
       <button mat-button (click)="cerrar()">Cerrar</button>
     </mat-dialog-actions>
+
+    <!-- El menú «⋮» de cada flete, a nivel raíz para que su referencia se vea desde la tabla. Las
+         dos opciones se ven siempre, como cuando eran iconos sueltos. -->
+    <mat-menu #menuFlete="matMenu" aria-label="Más acciones del flete">
+      <ng-template matMenuContent let-fila="fila">
+        <button mat-menu-item type="button" (click)="verAbonos(fila)">
+          <mat-icon>receipt_long</mat-icon> Ver abonos ({{ fila.abonos?.length ?? 0 }})
+        </button>
+        <button mat-menu-item type="button" (click)="irAlViaje(fila)">
+          <mat-icon>open_in_new</mat-icon> Abrir el viaje Nº {{ fila.viaje_numero }}
+        </button>
+      </ng-template>
+    </mat-menu>
   `,
   styles: `
     table { width: 100%; }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
 
-    // Tres iconos por fila (abonar, ver abonos, abrir el viaje).
-    .col-acciones { width: 144px; text-align: right; }
+    // «Abonar» y el «⋮»: la columna toma solo lo que necesitan, sin partirlos en dos renglones (con
+    // .table-card delante para ganarle a los 110 px fijos de styles.scss).
+    .table-card .col-acciones { width: 1%; text-align: right; white-space: nowrap; }
+    .btn-abonar { margin-right: 4px; }
+    // Un botón con texto y uno de icono en la misma celda se alinean por la línea base del texto, y
+    // el «⋮» quedaba unos píxeles más arriba que «Abonar». Centrados, quedan a la misma altura. (En
+    // el celular la celda es flex y esto no aplica.)
+    .table-card td.col-acciones button { vertical-align: middle; }
+
+    // En el PC «Abonar» va sin el dibujo, como en el detalle del viaje: una columna de botones con
+    // icono pesaba más que las cifras, y el ancho que libera es para la descripción y el cobro. En
+    // el celular el icono se queda (es el botón del pie de la ficha).
+    // Ocho columnas comparten unos 850 px: con los 16 px por lado que trae cada celda, «Carga de
+    // queso» y «76 kg × $ 1.200» se partían en dos renglones y cada flete ocupaba tres. Con 8 px
+    // caben, y el respiro de arriba y abajo evita que un flete con productos toque las rayas.
+    @media (min-width: 701px) {
+      .btn-abonar { min-width: 0; padding: 0 12px; }
+      .btn-abonar mat-icon { display: none; }
+      .table-card th.mat-mdc-header-cell,
+      .table-card td.mat-mdc-cell { padding-left: 8px; padding-right: 8px; }
+      .table-card td.mat-mdc-cell { padding-top: 8px; padding-bottom: 8px; }
+      .table-card th.mat-mdc-header-cell:first-child,
+      .table-card td.mat-mdc-cell:first-child { padding-left: 16px; }
+    }
 
     .nota {
       display: block;
@@ -199,41 +247,33 @@ export interface CarteraClienteDetalleData {
       color: var(--mat-sys-on-surface-variant);
     }
 
-    // -------------------------------------------------------------- cifras
-    .cifras {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 10px;
-      margin-bottom: 12px;
-    }
-
-    .cifra {
+    // ------------------------------------------------------------- resumen
+    // Lo que debe el cliente, grande, y debajo de dónde sale, en letra pequeña. Sin recuadros: el
+    // diálogo ya es la caja.
+    .resumen {
       display: flex;
       flex-direction: column;
       gap: 2px;
-      padding: 12px 14px;
-      border: 1px solid var(--mat-sys-outline-variant);
-      border-radius: 12px;
-      background: var(--mat-sys-surface-container-low);
+      margin: 4px 0 16px;
 
-      .etq { font-size: 0.75rem; color: var(--mat-sys-on-surface-variant); }
-      .val { font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+      .etq { font-size: 0.82rem; color: var(--mat-sys-on-surface-variant); }
+      .saldo {
+        font-size: 1.6rem;
+        font-weight: 600;
+        line-height: 1.2;
+        letter-spacing: -0.01em;
+        font-variant-numeric: tabular-nums;
+      }
+      .desglose {
+        font-size: 0.85rem;
+        color: var(--mat-sys-on-surface-variant);
+        font-variant-numeric: tabular-nums;
+      }
     }
 
-    .val.con-saldo { color: #c62828; }
-    :host-context(html.dark) .val.con-saldo { color: #e57373; }
-
-    /* El nombre de cada botón solo se escribe en el celular (en escritorio basta el icono y su tip). */
-    .texto-celular { display: none; }
-
     @media (max-width: 700px) {
-      /* Las tres cifras: facturado y abonado de a dos, y el saldo pendiente (lo que se cobra)
-         grande, a lo ancho. */
-      .cifras { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
-      .cifra { padding: 10px 12px; }
-      .cifra .val { font-size: 1.05rem; overflow-wrap: anywhere; }
-      .cifra:last-child { grid-column: 1 / -1; }
-      .cifra:last-child .val { font-size: 1.4rem; }
+      .resumen { margin-bottom: 14px; }
+      .resumen .saldo { font-size: 1.4rem; overflow-wrap: anywhere; }
 
       /* Fichas: dentro del diálogo la superficie ya es la de las tarjetas, así que cada ficha sube
          un tono para distinguirse. El saldo va grande justo bajo la descripción y el estado. */
@@ -242,32 +282,9 @@ export interface CarteraClienteDetalleData {
       :host .table-card td.mat-mdc-cell.f-titulo { font-size: 1.02rem; }
       :host .table-card .nota { font-size: 0.78rem; font-weight: 400; }
 
-      /* Los tres botones del pie, repartidos a lo ancho, con el icono sobre su nombre: un icono
-         suelto («¿qué es este?») no se entiende sin el tip que en el celular no existe. */
-      :host .table-card td.mat-mdc-cell.col-acciones {
-        flex-wrap: nowrap;
-        justify-content: space-between;
-        gap: 8px;
-      }
-      :host .table-card td.mat-mdc-cell.col-acciones .mat-mdc-icon-button.mat-mdc-button-base {
-        flex: 1 1 0;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 2px;
-        width: auto;
-        min-width: 0;
-        height: 54px;
-        padding: 6px 4px;
-        border-radius: 12px;
-        font-size: 0.75rem;
-        font-weight: 500;
-        line-height: 1.1;
-        white-space: nowrap;
-        color: var(--mat-sys-primary);
-      }
-      :host .table-card .texto-celular { display: block; }
+      /* Al pie de la ficha: «Abonar» con su nombre y el «⋮», a la derecha y del alto del dedo. */
+      :host .table-card td.mat-mdc-cell.col-acciones { gap: 8px; }
+      :host .table-card .btn-abonar { margin-right: 0; }
     }
   `,
 })
@@ -325,6 +342,11 @@ export class CarteraClienteDetalleDialog {
     } finally {
       this.cargando.set(false);
     }
+  }
+
+  /** Una cifra en cero: ese renglón no se escribe (no cambia ninguna suma). */
+  esCero(monto: Monto): boolean {
+    return Number(monto) === 0;
   }
 
   puedeAbonar(servicioFlete: CarteraFleteServicio): boolean {

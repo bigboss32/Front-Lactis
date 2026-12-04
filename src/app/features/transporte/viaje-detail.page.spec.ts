@@ -11,6 +11,7 @@ import { AbonoFlete, EstadoCajaTurbo, VehiculoGasto, ViajeDetalle, ViajeServicio
 import { CajaTurboService } from './caja.service';
 import { TransporteGastosService } from './transporte-gastos.service';
 import { ViajeDetailPage } from './viaje-detail.page';
+import { ViajeFinalizarDialog } from './viaje-finalizar.dialog';
 import { ViajesService } from './viajes.service';
 
 /**
@@ -238,9 +239,11 @@ describe('ViajeDetailPage: la plata del viaje y el reintegro al chofer', () => {
 });
 
 /**
- * Ida y regreso por separado, cada uno con su subtotal; las tarjetas escriben su cuenta y la
- * pantalla dice cuándo el reparto no da la cifra del servidor; los botones hacen la MISMA pregunta
- * que el servidor (un botón que el servidor siempre rechaza es un defecto).
+ * Ida y regreso por separado, cada uno con su subtotal; las tarjetas van con la cifra sola (su
+ * cuenta está abajo) y la pantalla dice cuándo el reparto no da la cifra del servidor; los botones
+ * hacen la MISMA pregunta que el servidor (un botón que el servidor siempre rechaza es un defecto).
+ * Lo que no dice nada no sale: renglones en $ 0, columnas vacías, «→ —»; y nada de eso cambia una
+ * suma (lo que se ve sigue sumando exacto la cifra grande).
  *
  * El viaje Nº 5 suma exacto: ida = Don Pedro 1.000.000 (pagada) + queso propio 200.000 + Doña Rosa
  * 300.000 (100.000 abonados) y Juan 500.000 anulado; regreso = YEFFER 1.200.000 pendiente.
@@ -381,55 +384,135 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
     await estabilizar();
   };
 
-  it('separa la ida y el regreso con su subtotal y la tarjeta Ingresos dice cuánto es cada uno', async () => {
+  /** La tarjeta de cifra con ese título («Ingresos», «Gastos», «Utilidad», «Por cobrar»). */
+  const tarjeta = (titulo: string): HTMLElement | null =>
+    Array.from(raiz().querySelectorAll<HTMLElement>('.total-card')).find(
+      (c) => normal(c.querySelector('.titulo')?.textContent) === titulo,
+    ) ?? null;
+  const cifraDe = (titulo: string): string => normal(tarjeta(titulo)?.querySelector('.valor')?.textContent);
+
+  it('separa la ida y el regreso, cada uno con su subtotal', async () => {
     await armar(viajeCinco());
     const t = texto();
     expect(t).toContain('Total de la ida (sin el anulado)');
     expect(t).toContain('Total del regreso');
-    expect(t).toContain('Ida $ 1.500.000 + regreso $ 1.200.000');
     // Celda por celda: el pie también trae «$ 200.000» en la nota del queso propio, que vale lo
     // mismo que el «Por cobrar» de la ida; buscarlo en todo el pie no comprobaría esa celda.
     const pie = Array.from(sentido('ida').querySelectorAll('tfoot td.c-num')).map((td) => normal(td.textContent));
     expect(pie).toEqual(['$ 1.500.000', '$ 1.100.000', '$ 200.000']);
+    const pieRegreso = Array.from(sentido('regreso').querySelectorAll('tfoot td.c-num')).map((td) => normal(td.textContent));
+    expect(pieRegreso).toEqual(['$ 1.200.000', '$ 0', '$ 1.200.000']);
     expect(t).toContain('Incluye queso propio $ 200.000, que no se cobra');
     // Nada se pierde: los 4 fletes de la ida y el del regreso están en su tarjeta.
     expect(sentido('ida').querySelectorAll('tbody tr').length).toBe(4);
     expect(sentido('regreso').querySelectorAll('tbody tr').length).toBe(1);
   });
 
-  it('el anulado va al final de su sentido, tachado y con «No suma»', async () => {
+  it('el anulado va al final de su sentido, tachado y con «No suma» (sin leyenda aparte que lo repita)', async () => {
     await armar(viajeCinco());
     const filas = sentido('ida').querySelectorAll('tbody tr');
     const ultima = filas[filas.length - 1] as HTMLElement;
     expect(normal(ultima.textContent)).toContain('Juan');
     expect(normal(ultima.textContent)).toContain('No suma');
     expect(normal(ultima.querySelector('s')?.textContent)).toBe('$ 500.000');
+    expect(texto()).not.toContain('no entra en la suma');
   });
 
-  it('si la lista no suma el total del viaje, lo dice y no muestra el reparto', async () => {
+  it('las cuatro cifras van solas: su cuenta está abajo (fletes y pie de gastos), sin iconos ni color por tipo', async () => {
+    await armar(viajeCinco());
+    expect(cifraDe('Ingresos')).toBe('$ 2.700.000');
+    expect(cifraDe('Gastos')).toBe('$ 1.270.000');
+    expect(cifraDe('Utilidad')).toBe('$ 1.430.000');
+    expect(cifraDe('Por cobrar')).toBe('$ 1.400.000');
+    // Todo cuadra y hay algo por cobrar: ninguna tarjeta lleva línea debajo.
+    expect(raiz().querySelectorAll('.total-card .sub').length).toBe(0);
+    expect(raiz().querySelectorAll('.total-card mat-icon').length).toBe(0);
+    expect(Array.from(raiz().querySelectorAll('.total-card')).some((c) => /\btono-/.test(c.className))).toBeFalse();
+    const t = texto();
+    expect(t).not.toContain('Ida $ 1.500.000 + regreso');
+    expect(t).not.toContain('Ida $ 200.000 + regreso');
+    expect(t).not.toContain('+ conductor $ 300.000');
+    expect(t).not.toContain('$ 2.700.000 − $ 1.270.000');
+    expect(t).not.toContain('Terceros $');
+  });
+
+  it('si la lista no suma el total del viaje, la tarjeta lo dice con las dos cifras', async () => {
     // El servidor calcula ingresos_terceros = total_ingresos − ingresos_internos.
     await armar(viajeCinco({ total_ingresos: '2800000', ingresos_terceros: '2600000' }));
-    const t = texto();
-    expect(t).toContain('No cuadra: los fletes de la lista suman $ 2.700.000');
-    expect(t).not.toContain('Ida $ 1.500.000 + regreso');
-    // Lo que dice el servidor sí se muestra: terceros + queso propio = el total de la tarjeta.
-    const tarjeta = normal(raiz().querySelector('.total-card.tono-ingreso')?.textContent);
-    expect(tarjeta).toContain('Terceros $ 2.600.000 + queso propio $ 200.000, que no se cobra');
+    expect(cifraDe('Ingresos')).toBe('$ 2.800.000');
+    const aviso = tarjeta('Ingresos')!.querySelector('.aviso-cuadre[role="alert"]');
+    expect(normal(aviso?.textContent)).toContain(
+      'No cuadra: los fletes de la lista suman $ 2.700.000 y el total dice $ 2.800.000.',
+    );
   });
 
-  it('la tarjeta Ingresos dice cuánto es de terceros y cuánto queso propio (suman el total)', async () => {
+  it('un solo botón relleno: «Finalizar viaje»; los «Agregar…» van con borde', async () => {
     await armar(viajeCinco());
-    const tarjeta = normal(raiz().querySelector('.total-card.tono-ingreso')?.textContent);
-    expect(tarjeta).toContain('$ 2.700.000');
-    expect(tarjeta).toContain('Terceros $ 2.500.000 + queso propio $ 200.000, que no se cobra');
+    const rellenos = Array.from(raiz().querySelectorAll<HTMLElement>('[mat-flat-button]'));
+    const enElPc = rellenos.filter((b) => !b.classList.contains('solo-celular'));
+    expect(enElPc.length).toBe(1);
+    expect(normal(enElPc[0].textContent)).toContain('Finalizar viaje');
+    // En el celular el relleno es el botón flotante (agregar en lo que se está viendo).
+    const enElCelular = rellenos.filter((b) => !b.classList.contains('solo-escritorio'));
+    expect(enElCelular.length).toBe(1);
+    expect(enElCelular[0].classList).toContain('accion-principal');
+    for (const t of ['Agregar flete de ida', 'Agregar flete de regreso', 'Agregar gasto']) {
+      const b = botonCon(t);
+      expect(b).withContext(t).not.toBeNull();
+      expect(b!.hasAttribute('mat-stroked-button')).withContext(t).toBeTrue();
+    }
   });
 
-  it('Por cobrar, Gastos y Utilidad escriben su cuenta', async () => {
+  it('en el celular «Finalizar viaje» va con borde y abre el mismo cierre', async () => {
     await armar(viajeCinco());
-    const t = texto();
-    expect(t).toContain('Ida $ 200.000 + regreso $ 1.200.000');
-    expect(t).toContain('2 gastos $ 970.000 + conductor $ 300.000');
-    expect(t).toContain('$ 2.700.000 − $ 1.270.000');
+    const finalizar = Array.from(raiz().querySelectorAll<HTMLButtonElement>('button.solo-celular')).find((b) =>
+      normal(b.textContent).includes('Finalizar viaje'),
+    );
+    expect(finalizar).toBeDefined();
+    expect(finalizar!.hasAttribute('mat-stroked-button')).toBeTrue();
+    finalizar!.click();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.calls.mostRecent().args[0]).toBe(ViajeFinalizarDialog);
+  });
+
+  /**
+   * La franja de datos del viaje, dato por dato («Etiqueta valor»). Cada parte del dato (etiqueta, valor,
+   * nota) es su propio elemento y Angular no deja espacios entre elementos: se unen con un espacio, como se
+   * leen en pantalla (cada una va en su renglón).
+   */
+  const franja = (): string[] =>
+    Array.from(raiz().querySelectorAll<HTMLElement>('.datos-viaje .info-grid > div')).map((d) =>
+      normal(Array.from(d.children).map((parte) => parte.textContent).join(' ')),
+    );
+
+  it('la franja de datos no repite el pago del conductor (está en los gastos) ni dice «→ —»', async () => {
+    await armar(viajeCinco());
+    const datos = franja();
+    expect(datos).toContain('Salida 10/03/2026');
+    expect(datos).toContain('Conductor Yojan Pérez');
+    expect(datos).toContain('Vehículo ABC123 — La turbo');
+    expect(datos.join(' | ')).not.toContain('Pago');
+    expect(datos.join(' | ')).not.toContain('→ —');
+    // Sin ninguna lectura del odómetro, el dato no sale.
+    expect(datos.some((d) => d.startsWith('Odómetro'))).toBeFalse();
+  });
+
+  it('con una sola lectura del odómetro, la franja dice cuál es', async () => {
+    await armar(viajeCinco({ odometro_salida: '54780' }));
+    expect(franja()).toContain('Odómetro al salir 54.780 km');
+    expect(franja().join(' | ')).not.toContain('→');
+  });
+
+  it('con el viaje de vuelta, la franja trae salida → regreso y los km recorridos', async () => {
+    await armar(
+      viajeCinco({
+        estado: 'finalizado', fecha_regreso: '2026-03-12', odometro_salida: '54400', odometro_regreso: '54760',
+      }),
+    );
+    expect(franja()).toContain('Salida → regreso 10/03/2026 → 12/03/2026');
+    expect(franja()).toContain('Odómetro 54.400 km → 54.760 km 360 km recorridos');
+    // En el celular las dos fechas toman el renglón entero (en media ficha se partían).
+    expect(raiz().querySelector('.info-grid > .dato-ancho')?.textContent).toContain('12/03/2026');
   });
 
   it('«Agregar flete de regreso» abre el formulario ya en regreso', async () => {
@@ -523,13 +606,83 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
     expect(total[1]).toBe('= $ 1.270.000');
   });
 
-  it('finalizado: aviso, sin agregar, y Abonar sigue', async () => {
+  it('finalizado: aviso, sin agregar, ningún botón relleno, y Abonar sigue', async () => {
     await armar(viajeCinco({ estado: 'finalizado' }));
     expect(texto()).toContain('Viaje finalizado');
     expect(raiz().querySelector('.accion-principal')).toBeNull();
     expect(botonCon('Agregar flete')).toBeNull();
     expect(botonCon('Agregar gasto')).toBeNull();
+    expect(botonCon('Finalizar viaje')).toBeNull();
+    expect(raiz().querySelectorAll('[mat-flat-button]').length).toBe(0);
+    expect(botonCon('Reabrir')?.hasAttribute('mat-stroked-button')).toBeTrue();
     expect(raiz().querySelectorAll('.btn-abonar').length).toBe(2);
+  });
+
+  /** Los encabezados de la tabla de gastos, en orden (el de las acciones va vacío). */
+  const columnasDeGastos = (): string[] =>
+    Array.from(raiz().querySelectorAll('.gastos thead th')).map((th) => normal(th.textContent));
+
+  it('gastos: una columna opcional que no dice nada en ningún gasto no sale', async () => {
+    // Ningún gasto trae concepto, odómetro ni adjunto; uno lo puso el chofer.
+    await armar(viajeCinco());
+    expect(columnasDeGastos()).toEqual(['Fecha', 'Categoría', 'Pagó', 'Valor', '']);
+  });
+
+  it('gastos: «Pagó» no sale si todo lo pagó la caja, y cada columna vuelve cuando algún gasto la usa', async () => {
+    await armar(
+      viajeCinco({
+        gastos: [
+          gasto({ id: 'g-1', pagado_por: 'caja', pagado_por_nombre: null, concepto: 'Peaje Pipiral' }),
+          gasto({
+            id: 'g-2', categoria: 'combustible', valor: '850000', pagado_por: 'caja', pagado_por_nombre: null,
+            odometro: '54800', adjunto_url: 'gastos/recibo.jpg',
+          }),
+        ],
+        gastos_pagados_caja: '970000', puesto_por_conductor: '0', caja_del_viaje: '-170000',
+      }),
+    );
+    expect(columnasDeGastos()).toEqual(['Fecha', 'Categoría', 'Concepto', 'Odómetro', 'Adjunto', 'Valor', '']);
+    // En una columna que sí sale, la casilla sin dato dice «—» en el PC y no ocupa sitio en la ficha.
+    const [peaje, tanqueo] = Array.from(raiz().querySelectorAll<HTMLElement>('.gastos tbody tr'));
+    const casilla = (fila: HTMLElement, col: string): HTMLElement => fila.querySelector<HTMLElement>(`td.mat-column-${col}`)!;
+    expect(normal(casilla(peaje, 'odometro').textContent)).toBe('—');
+    expect(casilla(peaje, 'odometro').classList).toContain('f-vacia');
+    expect(casilla(peaje, 'adjunto').classList).toContain('f-vacia');
+    expect(casilla(tanqueo, 'concepto').classList).toContain('f-vacia');
+    expect(normal(casilla(tanqueo, 'odometro').textContent)).toBe('54.800 km');
+    expect(casilla(tanqueo, 'adjunto').querySelector('a[aria-label="Ver el adjunto del gasto de Combustible"]')).not.toBeNull();
+    expect(texto()).not.toContain('No cuadra');
+  });
+
+  it('pie de gastos: un renglón en $ 0 no sale y lo que se ve suma exacto el total', async () => {
+    // Sin pago del conductor: el total es lo registrado (970.000), sin un «+ $ 0» de por medio.
+    await armar(viajeCinco({ pago_conductor: '0', total_gastos_viaje: '970000', utilidad: '1730000', caja_del_viaje: '250000' }));
+    const visibles = Array.from(raiz().querySelectorAll<HTMLTableRowElement>('.gastos tfoot tr'))
+      .filter((tr) => !tr.hidden)
+      .map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => normal(td.textContent)));
+    expect(visibles).toEqual([
+      ['Gastos registrados (2)', '$ 970.000', ''],
+      ['Total gastos del viaje', '= $ 970.000', ''],
+    ]);
+    expect(cifraDe('Gastos')).toBe('$ 970.000');
+    expect(texto()).not.toContain('No cuadra');
+  });
+
+  it('sin gastos ni pago del conductor: una línea en vez de un pie y una cuenta en ceros', async () => {
+    await armar(
+      viajeCinco({
+        gastos: [], pago_conductor: '0', total_gastos_viaje: '0', utilidad: '2700000',
+        gastos_pagados_caja: '0', puesto_por_conductor: '0', caja_del_viaje: '1100000',
+      }),
+    );
+    expect(normal(raiz().querySelector('.seccion-gastos')?.textContent)).toContain('Sin gastos registrados en este viaje.');
+    expect(raiz().querySelector<HTMLTableRowElement>('.gastos thead tr')!.hidden).toBeTrue();
+    expect(Array.from(raiz().querySelectorAll<HTMLTableRowElement>('.gastos tfoot tr')).every((tr) => tr.hidden)).toBeTrue();
+    // «¿Quién puso la plata de los gastos?»: una sola línea, no cinco renglones en $ 0.
+    const plata = normal(raiz().querySelector('.seccion-plata')?.textContent);
+    expect(plata).toContain('Sin gastos en este viaje.');
+    expect(plata).not.toContain('Gastos pagados con la caja');
+    expect(texto()).not.toContain('No cuadra');
   });
 
   it('kilos y tarifa con centavos', async () => {
@@ -573,8 +726,99 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
     expect(filaCaja.querySelector('td.cifra')!.classList).toContain('negativa');
   });
 
+  /** Cada cuenta de «Plata del viaje», renglón por renglón: [rótulo, signo, cifra]. */
+  const cuentasPlata = (): string[][][] =>
+    Array.from(raiz().querySelectorAll('table.plata')).map((tabla) =>
+      Array.from(tabla.querySelectorAll('tr:not(.fila-accion)')).map((tr) => [
+        normal(tr.querySelector('th')?.textContent),
+        normal(tr.querySelector('td.signo')?.textContent),
+        normal(tr.querySelector('td.cifra')?.textContent),
+      ]),
+    );
+
+  it('la Plata del viaje no muestra renglones en $ 0, y lo que se ve suma exacto cada total', async () => {
+    await armar(viajeCinco());
+    const [quienPuso, caja] = cuentasPlata();
+    // La quesera y lo fiado están en $ 0: no salen. 300.000 + 850.000 + 120.000 = 1.270.000.
+    expect(quienPuso).toEqual([
+      ['Pago al conductor', '', '$ 300.000'],
+      ['Gastos pagados con la caja', '+', '$ 850.000'],
+      ['Puestos por el chofer, de su bolsillo', '+', '$ 120.000'],
+      ['Gastos del viaje', '=', '$ 1.270.000'],
+    ]);
+    expect(texto()).not.toContain('Puestos por la quesera');
+    expect(texto()).not.toContain('Quedó debiendo (fiado)');
+    // 1.100.000 − 300.000 − 850.000 = −50.000.
+    expect(caja.slice(0, 3)).toEqual([
+      ['Cobrado (lo que ya entró)', '', '$ 1.100.000'],
+      ['Pago al conductor', '−', '$ 300.000'],
+      ['Gastos pagados con la caja', '−', '$ 850.000'],
+    ]);
+    expect(caja[3][0]).toBe('Caja del viaje');
+    expect(caja[3][1]).toBe('=');
+    expect(caja[3][2]).toMatch(/^-\s?\$\s?50\.000$/);
+    expect(texto()).not.toContain('No cuadra');
+  });
+
+  it('la Plata del viaje con todo en $ 0: una línea por cuenta', async () => {
+    // Solo queso propio (no entra a la caja) y ni un gasto.
+    await armar(
+      viajeCinco({
+        servicios: [QUESO], gastos: [], pago_conductor: '0',
+        total_ingresos: '200000', ingresos_terceros: '0', ingresos_internos: '200000',
+        total_gastos_viaje: '0', utilidad: '200000', saldo_cartera: '0', total_cobrado: '0',
+        gastos_pagados_caja: '0', puesto_por_conductor: '0', caja_del_viaje: '0',
+      }),
+    );
+    expect(cuentasPlata()).toEqual([]);
+    const plata = normal(raiz().querySelector('.seccion-plata')?.textContent);
+    expect(plata).toContain('Sin gastos en este viaje.');
+    expect(plata).toContain('Por este viaje no ha entrado ni salido plata de la caja.');
+    expect(raiz().querySelector('.plata-notas')).toBeNull();
+    // El $ 0 por cobrar dice por qué, en una línea corta.
+    expect(normal(tarjeta('Por cobrar')?.querySelector('.sub')?.textContent)).toBe('No hay fletes de terceros que cobrar');
+    expect(texto()).not.toContain('No cuadra');
+  });
+
   // Las notas de la plata hablan de ESTE viaje: solo dicen lo que es cierto en él.
   const notasPlata = (): string => normal(raiz().querySelector('.plata-notas')?.textContent);
+  // Lo que vale para cualquier viaje va plegado en «¿Qué es esto?».
+  const explicacionPlata = (): HTMLDetailsElement | null =>
+    raiz().querySelector<HTMLDetailsElement>('.seccion-plata details.explicacion');
+
+  it('lo que vale para cualquier viaje va plegado; la nota de ESTE viaje, a la vista', async () => {
+    await armar(viajeCinco());
+    const explicacion = explicacionPlata()!;
+    expect(explicacion).not.toBeNull();
+    expect(explicacion.open).toBeFalse();
+    expect(normal(explicacion.querySelector('summary')?.textContent)).toBe('¿Qué es esto?');
+    const plegado = normal(explicacion.textContent);
+    expect(plegado).toContain('La utilidad dice si el viaje fue buen negocio; esto dice qué pasó con el efectivo.');
+    expect(plegado).toContain('Lo que pusieron el chofer o la quesera no salió de la caja: la turbo se lo quedó debiendo.');
+    // Enlaza a la caja en vez de repetirla.
+    expect(Array.from(explicacion.querySelectorAll('a')).some((a) => normal(a.textContent) === 'Caja y deudas')).toBeTrue();
+    // La nota de este viaje no va plegada.
+    expect(notasPlata()).toContain('Todavía falta por cobrar $ 1.400.000; esa plata aún no está en la caja.');
+    expect(explicacion.contains(raiz().querySelector('.plata-notas'))).toBeFalse();
+  });
+
+  it('en la ficha del celular, «Cobrado» o «Por cobrar» en $ 0 no salen; una cifra distinta de cero, siempre', async () => {
+    await armar(viajeCinco());
+    const casilla = (s: 'ida' | 'regreso', fila: number, col: string): HTMLElement =>
+      sentido(s).querySelectorAll('tbody tr')[fila].querySelector<HTMLElement>(`td.mat-column-${col}`)!;
+    // La ida: Don Pedro (pagada), queso propio, Doña Rosa (parcial) y Juan (anulado).
+    expect(casilla('ida', 0, 'cobrado').classList).not.toContain('f-vacia'); // cobró $ 1.000.000
+    expect(casilla('ida', 0, 'porCobrar').classList).toContain('f-vacia'); // $ 0: la pagada no debe nada
+    expect(casilla('ida', 2, 'cobrado').classList).not.toContain('f-vacia');
+    expect(casilla('ida', 2, 'porCobrar').classList).not.toContain('f-vacia');
+    expect(casilla('ida', 1, 'cobrado').classList).toContain('f-vacia'); // queso propio: «—»
+    // El regreso: YEFFER, pendiente: no ha abonado nada y debe todo.
+    expect(casilla('regreso', 0, 'cobrado').classList).toContain('f-vacia');
+    expect(casilla('regreso', 0, 'porCobrar').classList).not.toContain('f-vacia');
+    // En el PC la tabla sigue con sus columnas de plata completas.
+    expect(normal(casilla('regreso', 0, 'cobrado').textContent)).toBe('$ 0');
+  });
+
   /** Queso propio de 1.500.000 y un flete de 400.000 pagado de contado; la caja puso 600.000 de
    *  combustible y el pago de 300.000. Utilidad 1.000.000, nada por cobrar, caja −500.000. */
   const viajeQuesoPropio = (extra: Partial<ViajeDetalle> = {}): ViajeDetalle =>
@@ -684,21 +928,29 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
       expect(renglonPlata('Caja del viaje')?.[1]).toMatch(/-\s?\$\s?50\.000/);
     });
 
-    it('la nota dice que lo fiado no salió de la caja, sin afirmar que se siga debiendo', async () => {
+    it('la explicación dice que lo fiado no salió de la caja, sin afirmar que se siga debiendo', async () => {
       await armar(conFiado());
-      const notas = notasPlata();
-      expect(notas).toContain(
+      // Vale para cualquier fiado: va plegada en «¿Qué es esto?», pero sigue en la página.
+      const plegado = normal(explicacionPlata()?.textContent);
+      expect(plegado).toContain(
         'Lo que quedó fiado ($ 95.000) no salió de la caja: la turbo se lo quedó debiendo a quien se lo fió. Si ya se le pagó, se ve en «Caja y deudas».',
       );
       // La del chofer sigue, porque el chofer también puso.
-      expect(notas).toContain('Lo que pusieron el chofer o la quesera no salió de la caja');
+      expect(plegado).toContain('Lo que pusieron el chofer o la quesera no salió de la caja');
+      expect(notasPlata()).not.toContain('fiado');
     });
 
-    it('el gasto fiado lleva su chip «Fiado: Bomba Texaco» en la lista de gastos', async () => {
+    it('«Pagó» dice «Fiado: Bomba Texaco» como texto atenuado, sin chip de color (no es un estado)', async () => {
       await armar(conFiado());
-      const chips = Array.from(raiz().querySelectorAll('.chip-pago')).map((c) => normal(c.textContent));
-      expect(chips).toContain('Fiado: Bomba Texaco');
-      expect(chips).toContain('Chofer: Yojan Pérez');
+      const pagos = Array.from(raiz().querySelectorAll('.gastos td.mat-column-pago')).map((td) => normal(td.textContent));
+      // El segundo lo pagó la caja: la casilla no dice nada.
+      expect(pagos).toEqual(['Chofer: Yojan Pérez', '', 'Fiado: Bomba Texaco']);
+      expect(raiz().querySelector('.gastos .chip-pago')).toBeNull();
+      // Al pasar el mouse dice qué es lo fiado.
+      const fiado = Array.from(raiz().querySelectorAll<HTMLElement>('.gastos .pago')).find(
+        (s) => normal(s.textContent) === 'Fiado: Bomba Texaco',
+      );
+      expect(fiado?.title).toContain('no salió de la caja');
     });
 
     it('solo fiado: ni nota del chofer ni «Reintegrar al chofer» (eso es solo para el chofer)', async () => {
@@ -710,30 +962,37 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
       );
       expect(texto()).not.toContain('No cuadra');
       expect(botonCon('Reintegrar al chofer')).toBeNull();
-      expect(notasPlata()).not.toContain('Lo que pusieron el chofer o la quesera');
-      expect(notasPlata()).toContain('Lo que quedó fiado ($ 95.000)');
+      const plegado = normal(explicacionPlata()?.textContent);
+      expect(plegado).not.toContain('Lo que pusieron el chofer o la quesera');
+      expect(plegado).toContain('Lo que quedó fiado ($ 95.000)');
     });
 
-    it('un servidor de antes de lo fiado (sin puesto_por_proveedor): el renglón vale $ 0 y todo cuadra', async () => {
+    it('un servidor de antes de lo fiado (sin puesto_por_proveedor): vale $ 0, el renglón no sale y todo cuadra', async () => {
       const viejo = viajeCinco();
       expect(viejo.puesto_por_proveedor).toBeUndefined();
       await armar(viejo);
-      expect(renglonPlata('Quedó debiendo (fiado)')).toEqual(['+', '$ 0']);
+      expect(renglonPlata('Quedó debiendo (fiado)')).toBeNull();
+      // El total no cambia: 300.000 + 850.000 + 120.000 = 1.270.000.
+      expect(renglonPlata('Gastos del viaje')).toEqual(['=', '$ 1.270.000']);
       expect(texto()).not.toContain('No cuadra');
-      expect(notasPlata()).not.toContain('fiado');
+      expect(normal(explicacionPlata()?.textContent)).not.toContain('fiado');
     });
 
     it('si el total del viaje no incluye lo fiado que dice el servidor, lo avisa con la cuenta', async () => {
       await armar(conFiado({ total_gastos_viaje: '1270000', utilidad: '1430000' }));
       expect(texto()).toContain(
-        'No cuadra: estas cinco partes suman $ 1.365.000 y los gastos del viaje son $ 1.270.000.',
+        'No cuadra: estas partes suman $ 1.365.000 y los gastos del viaje son $ 1.270.000.',
       );
+      // Sin cuadre, el total no lleva «=»: no se afirma que los renglones lo den.
+      expect(renglonPlata('Gastos del viaje')).toEqual(['', '$ 1.270.000']);
     });
   });
 
   it('permisos: solo consultar', async () => {
     await armar(viajeCinco(), { permiso: (_m, a) => a === 'consultar' });
     expect(botonCon('Agregar flete')).toBeNull();
+    expect(botonCon('Finalizar viaje')).toBeNull();
+    expect(botonCon('Editar')).toBeNull();
     expect(raiz().querySelectorAll('.btn-abonar').length).toBe(0);
     expect(raiz().querySelector('button[aria-label="Más acciones del viaje"]')).toBeNull();
     expect(raiz().querySelector('button[aria-label="Más opciones del flete de Queso propio"]')).toBeNull();

@@ -8,7 +8,7 @@ import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
 
-import { CarteraFleteCliente } from '../../core/models';
+import { CarteraFleteCliente, Monto } from '../../core/models';
 import { PageHeader } from '../../shared/page-header';
 import { MoneyPipe } from '../../shared/pipes';
 import { detalleDeError } from '../../shared/errores-ui';
@@ -26,32 +26,25 @@ import { ViajesService } from './viajes.service';
   ],
   template: `
     <div class="page pagina-transporte">
-      <app-page-header
-        titulo="Cartera de fletes"
-        subtitulo="Saldos pendientes de cobro por cliente, ordenados por saldo"
-      />
+      <!-- Sin subtítulo: el título ya dice qué es, y que la lista va de mayor a menor saldo se ve. -->
+      <app-page-header titulo="Cartera de fletes" />
 
-      <!-- Las tres cifras de la cartera de un vistazo; el detalle por cliente va abajo. En el celular
-           «Por cobrar» (la plata) toma el ancho completo y las otras dos van de a dos. -->
+      <!-- Las tres cifras de la cartera de un vistazo; el detalle por cliente va abajo. Solo la
+           etiqueta y la cifra: la línea que llevaban debajo repetía la etiqueta con otras palabras.
+           En el celular «Por cobrar» (la plata) toma el ancho completo y las otras dos van de a dos. -->
       @if (!errorCarga() && filas().length > 0) {
         <div class="kpi-grid">
-          <mat-card class="total-card tono-cobrar kpi-ancho">
-            <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
+          <mat-card class="total-card kpi-ancho">
             <p class="titulo">Por cobrar</p>
             <p class="valor">{{ totalSaldo() | money: true }}</p>
-            <p class="sub">Lo que los clientes aún deben de fletes</p>
           </mat-card>
-          <mat-card class="total-card tono-dato">
-            <mat-icon class="icono" aria-hidden="true">groups</mat-icon>
+          <mat-card class="total-card">
             <p class="titulo">Clientes con saldo</p>
             <p class="valor">{{ filas().length }}</p>
-            <p class="sub">Cada uno con fletes sin pagar completos</p>
           </mat-card>
-          <mat-card class="total-card tono-gasto">
-            <mat-icon class="icono" aria-hidden="true">local_shipping</mat-icon>
+          <mat-card class="total-card">
             <p class="titulo">Fletes pendientes</p>
             <p class="valor">{{ fletesPendientes() }}</p>
-            <p class="sub">Servicios de flete con saldo por cobrar</p>
           </mat-card>
         </div>
       }
@@ -76,15 +69,16 @@ import { ViajesService } from './viajes.service';
                un antecesor con scroll al que pegarse. -->
           <div class="zona-tabla">
             <table mat-table [dataSource]="filas()">
+              <!-- Casi todos los clientes con saldo son del directorio (el ocasional paga de contado),
+                   así que se marca la excepción —el ocasional, agrupado por el nombre escrito— en vez
+                   de poner un icono en cada renglón. Es la misma palabra del formulario del flete. -->
               <ng-container matColumnDef="cliente">
                 <th mat-header-cell *matHeaderCellDef>Cliente</th>
                 <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Cliente'">
-                  <span class="cliente-directorio">
-                    @if (fila.cliente_id) {
-                      <mat-icon matTooltip="Cliente del directorio">group</mat-icon>
-                    }
-                    {{ fila.cliente_nombre }}
-                  </span>
+                  {{ fila.cliente_nombre }}
+                  @if (!fila.cliente_id) {
+                    <span class="nota-ocasional">Ocasional</span>
+                  }
                 </td>
                 <td mat-footer-cell *matFooterCellDef>Total</td>
               </ng-container>
@@ -103,7 +97,9 @@ import { ViajesService } from './viajes.service';
 
               <ng-container matColumnDef="total_abonado">
                 <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
-                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Abonado'">{{ fila.total_abonado | money: true }}</td>
+                <!-- En la ficha del celular «Abonado $ 0» no dice nada (el saldo ya es todo lo
+                     facturado) y no se pinta; en la tabla la columna de plata se queda. -->
+                <td mat-cell *matCellDef="let fila" class="num f-linea" [class.f-vacia]="esCero(fila.total_abonado)" [attr.data-label]="'Abonado'">{{ fila.total_abonado | money: true }}</td>
                 <td mat-footer-cell *matFooterCellDef></td>
               </ng-container>
 
@@ -162,12 +158,12 @@ import { ViajesService } from './viajes.service';
       .fila-click:hover td { background: color-mix(in srgb, currentColor 5%, transparent); }
     }
 
-    .cliente-directorio {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-
-      mat-icon { font-size: 16px; width: 16px; height: 16px; color: var(--mat-sys-on-surface-variant); }
+    /* «Ocasional»: texto pequeño y atenuado bajo el nombre, sin fondo (no es un estado). */
+    .nota-ocasional {
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 400;
+      color: var(--mat-sys-on-surface-variant);
     }
 
     // El atributo [hidden] lo esconde el navegador con display:none, pero
@@ -215,6 +211,11 @@ export class CarteraFletesPage implements OnInit {
     this.filas().reduce((acum, fila) => acum + Number(fila.servicios_pendientes), 0),
   );
 
+  /** Una cifra en cero: en la ficha del celular ese renglón no se pinta (no cambia ninguna suma). */
+  esCero(monto: Monto): boolean {
+    return Number(monto) === 0;
+  }
+
   ngOnInit(): void {
     this.cargar();
   }
@@ -243,7 +244,17 @@ export class CarteraFletesPage implements OnInit {
 
   abrirDetalle(fila: CarteraFleteCliente): void {
     this.dialog
-      .open(CarteraClienteDetalleDialog, { data: { cliente: fila }, width: '900px' })
+      .open(CarteraClienteDetalleDialog, {
+        data: { cliente: fila },
+        width: '900px',
+        // Material recorta todo diálogo a 560 px aunque se pidan 900: la tabla de fletes no cabía y
+        // el saldo, el estado y «Abonar» quedaban escondidos a la derecha. `dialogo-detalle` sube el
+        // tope (styles.scss); en el celular manda la hoja inferior de _transporte-dialogos.scss.
+        panelClass: 'dialogo-detalle',
+        // Es una consulta, no un formulario: el foco va al diálogo y no al primer «Abonar», que se
+        // veía resaltado como si ya estuviera escogido.
+        autoFocus: 'dialog',
+      })
       .afterClosed()
       .subscribe((cambiado) => {
         if (cambiado) this.cargar();

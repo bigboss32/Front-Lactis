@@ -4,19 +4,21 @@ import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/cor
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { Observable, of, throwError } from 'rxjs';
+import { NEVER, Observable, of, throwError } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import { AlertasTransporte, Page, Vehiculo, VehiculoMantenimiento } from '../../core/models';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
+import { MantenimientoFormDialog } from './mantenimiento-form.dialog';
 import { MantenimientoListTab } from './mantenimiento-list.tab';
 import { MantenimientosService } from './mantenimientos.service';
 import { VehiculosService } from './vehiculos.service';
 
 /**
  * La pestaña de mantenimientos: el chip «vencido / por vencer» solo va en el mantenimiento que
- * vigilan las alertas (el último por vehículo y tipo), y un fallo de red no se lee como «no hay
- * mantenimientos».
+ * vigilan las alertas (el último por vehículo y tipo), un fallo de red no se lee como «no hay
+ * mantenimientos», y la tabla solo muestra lo que dice algo (las columnas que nadie llenó y el
+ * «Vehículo» de un solo camión no salen) sin perder la acción «Nuevo mantenimiento».
  */
 
 function mantenimiento(id: string, extra: Partial<VehiculoMantenimiento> = {}): VehiculoMantenimiento {
@@ -52,6 +54,9 @@ const AL_DIA = mantenimiento('m-al-dia', {
   proxima_fecha: '2099-01-01',
 });
 
+const TURBO = { id: 'veh-1', placa: 'ABC123', nombre: 'La turbo', odometro_actual: '50000' } as Vehiculo;
+const OTRO = { id: 'veh-2', placa: 'XYZ987', nombre: null, odometro_actual: '10000' } as Vehiculo;
+
 const ALERTAS: AlertasTransporte = {
   documentos: [],
   mantenimientos: [
@@ -86,14 +91,11 @@ class MantenimientosFalso {
 
 class VehiculosFalso {
   respuestaAlertas: Observable<AlertasTransporte> = of(ALERTAS);
-  list = jasmine.createSpy('list').and.returnValue(
-    of(
-      pagina([
-        { id: 'veh-1', placa: 'ABC123', nombre: 'La turbo', odometro_actual: '50000' } as Vehiculo,
-        { id: 'veh-2', placa: 'XYZ987', nombre: null, odometro_actual: '10000' } as Vehiculo,
-      ]),
-    ),
-  );
+  /** Dos vehículos por defecto: las pruebas del chip de urgencia usan los dos. */
+  respuestaVehiculos: Observable<Page<Vehiculo>> = of(pagina([TURBO, OTRO]));
+  list = jasmine
+    .createSpy('list')
+    .and.callFake((): Observable<Page<Vehiculo>> => this.respuestaVehiculos);
   alertas = jasmine
     .createSpy('alertas')
     .and.callFake((): Observable<AlertasTransporte> => this.respuestaAlertas);
@@ -104,12 +106,18 @@ describe('MantenimientoListTab', () => {
   let componente: MantenimientoListTab;
   let mantenimientos: MantenimientosFalso;
   let vehiculos: VehiculosFalso;
+  let dialogo: { open: jasmine.Spy };
 
+  /** `sinPermiso`: el permiso («modulo:accion») que el usuario de la prueba NO tiene. */
   const armar = async (
     preparar?: (mantenimientos: MantenimientosFalso, vehiculos: VehiculosFalso) => void,
+    opciones: { sinPermiso?: string } = {},
   ): Promise<void> => {
     mantenimientos = new MantenimientosFalso();
     vehiculos = new VehiculosFalso();
+    dialogo = {
+      open: jasmine.createSpy('open').and.returnValue({ afterClosed: () => of(undefined) }),
+    };
     preparar?.(mantenimientos, vehiculos);
     await TestBed.configureTestingModule({
       imports: [MantenimientoListTab, NoopAnimationsModule],
@@ -118,12 +126,17 @@ describe('MantenimientoListTab', () => {
         { provide: MAT_DATE_LOCALE, useValue: 'es-CO' },
         { provide: MantenimientosService, useValue: mantenimientos },
         { provide: VehiculosService, useValue: vehiculos },
-        { provide: MatDialog, useValue: { open: jasmine.createSpy('open') } },
+        { provide: MatDialog, useValue: dialogo },
         { provide: MatSnackBar, useValue: { open: jasmine.createSpy('open') } },
         { provide: EstadoFiltrosService, useValue: { vincular: () => {} } },
         {
           provide: AuthService,
-          useValue: { hasPermission: () => true, perfil: () => null, esSuperadmin: () => false },
+          useValue: {
+            hasPermission: (modulo: string, accion: string) =>
+              `${modulo}:${accion}` !== opciones.sinPermiso,
+            perfil: () => null,
+            esSuperadmin: () => false,
+          },
         },
       ],
     }).compileComponents();
@@ -145,16 +158,28 @@ describe('MantenimientoListTab', () => {
 
   const texto = (): string => limpio(fixture.nativeElement.textContent);
 
+  const todos = (selector: string): HTMLElement[] =>
+    Array.from(fixture.nativeElement.querySelectorAll(selector)) as HTMLElement[];
+
+  /** Los títulos de las columnas, en orden (la de acciones no tiene título). */
+  const encabezados = (): string[] =>
+    todos('th.mat-mdc-header-cell')
+      .map((th) => limpio(th.textContent))
+      .filter((titulo) => titulo !== '');
+
+  /** Las etiquetas de los campos de la barra de filtros, en orden. */
+  const filtros = (): string[] => todos('.page-toolbar mat-label').map((label) => limpio(label.textContent));
+
+  /** Las celdas de una columna (por su etiqueta de ficha), en el orden de la tabla. */
+  const celdas = (etiqueta: string): string[] =>
+    todos(`tr.mat-mdc-row td[data-label="${etiqueta}"]`).map((td) => limpio(td.textContent));
+
   /**
    * La celda «Próximo» de cada fila, en el orden de la tabla: la fecha y, si lo hay, el chip,
    * separados por un espacio (en pantalla los separa el diseño, no un espacio en el texto).
    */
   const proximos = (): string[] =>
-    (
-      Array.from(
-        fixture.nativeElement.querySelectorAll('tr.mat-mdc-row td[data-label="Próximo mantenimiento"]'),
-      ) as HTMLElement[]
-    ).map((td) => {
+    todos('tr.mat-mdc-row td[data-label="Próximo mantenimiento"]').map((td) => {
       const partes = Array.from(td.querySelectorAll('.proximo > span, app-estado-chip')) as HTMLElement[];
       return partes.length ? partes.map((parte) => limpio(parte.textContent)).join(' ') : limpio(td.textContent);
     });
@@ -197,11 +222,251 @@ describe('MantenimientoListTab', () => {
       expect(texto()).not.toContain('vencido');
     });
 
-    it('un registro sin próximo no tiene qué vigilar', async () => {
+    it('un registro sin próximo no tiene qué vigilar: dice «—» y no lleva chip', async () => {
+      const SIN = mantenimiento('m-sin', { proxima_fecha: null });
+      await armar((m) => {
+        m.respuesta = of(pagina([SIN, AL_DIA]));
+      });
+      expect(proximos()).toEqual(['—', '01/01/2099 vigente']);
+      expect(componente.urgenciaDe(SIN)).toBeNull();
+    });
+
+    it('si ningún registro anuncia su próximo, la columna «Próximo» no sale', async () => {
       await armar((m) => {
         m.respuesta = of(pagina([mantenimiento('m-sin', { proxima_fecha: null })]));
       });
-      expect(proximos()).toEqual(['—']);
+      expect(componente.columnas()).not.toContain('proximo');
+      expect(proximos()).toEqual([]);
+      expect(encabezados()).not.toContain('Próximo');
+    });
+  });
+
+  describe('las columnas que no dicen nada', () => {
+    it('las descriptivas que nadie llenó no salen; fecha, tipo, descripción, valor y acciones sí', async () => {
+      await armar((m) => {
+        m.respuesta = of(
+          pagina([
+            // Un taller de puros espacios tampoco dice nada.
+            mantenimiento('m-1', { taller: '   ' }),
+            mantenimiento('m-2', { vehiculo_id: 'veh-2', valor: '95000' }),
+          ]),
+        );
+      });
+      expect(componente.columnas()).toEqual([
+        'fecha', 'vehiculo', 'tipo', 'descripcion', 'valor', 'acciones',
+      ]);
+      expect(encabezados()).toEqual(['Fecha', 'Vehículo', 'Tipo', 'Descripción', 'Valor']);
+      // La plata no se toca: cada fila sigue con su valor.
+      expect(celdas('Valor')).toEqual(['$ 180.000', '$ 95.000']);
+      expect(todos('tr.mat-mdc-row td.col-acciones').length).toBe(2);
+    });
+
+    it('basta una fila con el dato para que la columna salga; las demás dicen «—»', async () => {
+      await armar((m) => {
+        m.respuesta = of(
+          pagina([
+            mantenimiento('m-1', {
+              taller: 'Taller Don José',
+              odometro: '48000',
+              adjunto_url: 'soportes/m-1.pdf',
+              proxima_fecha: '2099-01-01',
+            }),
+            mantenimiento('m-2'),
+          ]),
+        );
+      });
+      expect(componente.columnas()).toEqual([
+        'fecha', 'vehiculo', 'tipo', 'descripcion', 'taller', 'odometro', 'valor', 'proximo', 'adjunto', 'acciones',
+      ]);
+      expect(celdas('Taller')).toEqual(['Taller Don José', '—']);
+      expect(celdas('Odómetro')).toEqual(['48.000 km', '—']);
+      expect(todos('td[data-label="Adjunto"] a[aria-label="Ver adjunto"]').length).toBe(1);
+      expect(celdas('Adjunto')[1]).toBe('—');
+    });
+
+    it('«Pagó» sale solo si alguien distinto de la caja puso la plata, y como texto, no como chip', async () => {
+      await armar((m) => {
+        m.respuesta = of(
+          pagina([
+            mantenimiento('m-1', { pagado_por: 'quesera' }),
+            mantenimiento('m-2', { pagado_por: 'proveedor', pagado_por_nombre: 'Bomba Texaco' }),
+            mantenimiento('m-3'),
+          ]),
+        );
+      });
+      expect(componente.columnas()).toContain('pago');
+      expect(celdas('Pagó')).toEqual(['La quesera', 'Fiado: Bomba Texaco', '']);
+      const pagos = todos('td[data-label="Pagó"] .pago');
+      // La explicación sigue al pasar el mouse: lo fiado no lo «puso» nadie.
+      expect(pagos[0].getAttribute('title')).toBe('Esta plata la puso: La quesera');
+      expect(pagos[1].getAttribute('title')).toContain('Quedó debiendo a Bomba Texaco (fiado)');
+      expect(fixture.nativeElement.querySelector('app-pago-chip')).toBeNull();
+    });
+
+    it('si todo lo pagó la caja, «Pagó» no sale', async () => {
+      await armar();
+      expect(componente.columnas()).not.toContain('pago');
+      expect(encabezados()).not.toContain('Pagó');
+    });
+  });
+
+  describe('con un solo vehículo', () => {
+    it('no salen el filtro ni la columna «Vehículo»: repetirían la misma placa en cada fila', async () => {
+      await armar((m, v) => {
+        v.respuestaVehiculos = of(pagina([TURBO]));
+        m.respuesta = of(pagina([VIGILADO, VIEJO]));
+      });
+      expect(componente.columnas()).not.toContain('vehiculo');
+      expect(encabezados()).not.toContain('Vehículo');
+      expect(fixture.nativeElement.querySelector('td[data-label="Vehículo"]')).toBeNull();
+      expect(filtros()).toEqual(['Buscar', 'Tipo', 'Desde', 'Hasta']);
+      // En el celular el tipo toma el renglón entero y Desde/Hasta quedan juntas.
+      const campoTipo = todos('.page-toolbar mat-form-field').find(
+        (campo) => limpio(campo.querySelector('mat-label')?.textContent) === 'Tipo',
+      );
+      expect(campoTipo?.classList).toContain('ancho');
+    });
+
+    it('si alguna fila es de otro vehículo, la columna y el filtro vuelven a salir', async () => {
+      await armar((m, v) => {
+        v.respuestaVehiculos = of(pagina([TURBO]));
+        m.respuesta = of(pagina([VIGILADO, AL_DIA]));
+      });
+      expect(componente.columnas()).toContain('vehiculo');
+      expect(celdas('Vehículo')).toEqual(['ABC123', '—']);
+      expect(filtros()).toContain('Vehículo');
+    });
+
+    it('con dos o más vehículos todo vuelve a verse', async () => {
+      await armar();
+      expect(componente.columnas()).toContain('vehiculo');
+      expect(celdas('Vehículo')).toEqual(['ABC123', 'ABC123', 'XYZ987']);
+      expect(filtros()).toEqual(['Buscar', 'Vehículo', 'Tipo', 'Desde', 'Hasta']);
+    });
+
+    it('el filtro puesto se ve aunque haya un solo vehículo, para poder quitarlo', async () => {
+      await armar((m, v) => {
+        v.respuestaVehiculos = of(pagina([TURBO]));
+        m.respuesta = of(pagina([VIGILADO]));
+      });
+      expect(filtros()).not.toContain('Vehículo');
+
+      componente.vehiculoId.setValue('veh-1');
+      await estabilizar();
+      expect(filtros()).toContain('Vehículo');
+
+      componente.limpiarFiltros();
+      await estabilizar();
+      expect(filtros()).not.toContain('Vehículo');
+    });
+
+    it('sin ningún vehículo registrado tampoco sale el filtro: no habría qué elegir', async () => {
+      await armar((m, v) => {
+        v.respuestaVehiculos = of(pagina([]));
+        m.respuesta = of(pagina([]));
+      });
+      expect(componente.mostrarVehiculo()).toBeFalse();
+      expect(filtros()).toEqual(['Buscar', 'Tipo', 'Desde', 'Hasta']);
+    });
+
+    it('mientras la lista de vehículos no llega no se muestran placas', async () => {
+      await armar((_, v) => {
+        v.respuestaVehiculos = NEVER;
+      });
+      expect(componente.columnas()).not.toContain('vehiculo');
+      expect(filtros()).not.toContain('Vehículo');
+      // Las filas y su plata sí se ven.
+      expect(celdas('Valor').length).toBe(3);
+    });
+
+    it('si la lista de vehículos falla tampoco, y la pestaña sigue funcionando', async () => {
+      await armar((_, v) => {
+        v.respuestaVehiculos = throwError(() => new Error('sin red'));
+      });
+      expect(componente.columnas()).not.toContain('vehiculo');
+      expect(celdas('Valor').length).toBe(3);
+    });
+  });
+
+  describe('la acción «Nuevo mantenimiento»', () => {
+    it('va en la banda de los filtros, es el único botón relleno y abre el formulario', async () => {
+      await armar();
+      const boton = fixture.nativeElement.querySelector(
+        '.page-toolbar > button.accion-principal',
+      ) as HTMLButtonElement | null;
+      expect(limpio(boton?.textContent)).toContain('Nuevo mantenimiento');
+      expect(todos('[mat-flat-button]').length).toBe(1);
+
+      boton?.click();
+      expect(dialogo.open).toHaveBeenCalledWith(MantenimientoFormDialog, jasmine.anything());
+      expect(dialogo.open.calls.mostRecent().args[1].data.item).toBeUndefined();
+    });
+
+    it('sin permiso de crear no sale, ni en la banda ni en el aviso de «no hay»', async () => {
+      await armar(
+        (m) => {
+          m.respuesta = of(pagina([]));
+        },
+        { sinPermiso: 'transporte:crear' },
+      );
+      expect(fixture.nativeElement.querySelector('.accion-principal')).toBeNull();
+      expect(texto()).toContain('Todavía no hay mantenimientos registrados');
+      expect(texto()).not.toContain('Agregar el primer mantenimiento');
+    });
+  });
+
+  describe('sin mantenimientos', () => {
+    it('ni tabla ni paginador: el aviso lo dice, con un botón delineado que abre el formulario', async () => {
+      await armar((m) => {
+        m.respuesta = of(pagina([]));
+      });
+      expect(fixture.nativeElement.querySelector('table')).toBeNull();
+      expect(fixture.nativeElement.querySelector('mat-paginator')).toBeNull();
+      expect(texto()).toContain('Todavía no hay mantenimientos registrados');
+
+      const agregar = fixture.nativeElement.querySelector('.empty-state button') as HTMLButtonElement;
+      expect(agregar.hasAttribute('mat-stroked-button')).toBeTrue();
+      // El único relleno sigue siendo «Nuevo mantenimiento».
+      expect(todos('[mat-flat-button]').length).toBe(1);
+
+      agregar.click();
+      expect(dialogo.open).toHaveBeenCalledWith(MantenimientoFormDialog, jasmine.anything());
+    });
+
+    it('con todo en una página no hay paginador; con más de una, sí', async () => {
+      await armar();
+      // Tres mantenimientos caben en una página de 20: el paginador solo diría «1 – 3 de 3».
+      expect(componente.hayVariasPaginas()).toBeFalse();
+      expect(fixture.nativeElement.querySelector('mat-paginator')).toBeNull();
+      expect(celdas('Valor').length).toBe(3);
+
+      mantenimientos.respuesta = of({
+        items: [VIGILADO, VIEJO, AL_DIA],
+        total: 45,
+        page: 1,
+        page_size: 20,
+        pages: 3,
+      });
+      componente.recargar();
+      await estabilizar();
+      expect(fixture.nativeElement.querySelector('mat-paginator')).not.toBeNull();
+    });
+
+    it('en una página después de la primera el paginador sigue, para poder volver', async () => {
+      await armar();
+      componente.page.set(2);
+      await estabilizar();
+      expect(componente.hayVariasPaginas()).toBeTrue();
+      expect(fixture.nativeElement.querySelector('mat-paginator')).not.toBeNull();
+    });
+
+    it('una página vacía de una lista que sí tiene mantenimientos no dice que no los hay', async () => {
+      await armar((m) => {
+        m.respuesta = of({ items: [], total: 21, page: 2, page_size: 20, pages: 2 });
+      });
+      expect(fixture.nativeElement.querySelector('.empty-state')).toBeNull();
+      expect(texto()).not.toContain('Todavía no hay mantenimientos');
+      expect(fixture.nativeElement.querySelector('mat-paginator')).not.toBeNull();
     });
   });
 

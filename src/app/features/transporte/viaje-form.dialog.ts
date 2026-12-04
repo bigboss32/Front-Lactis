@@ -1,5 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDatepickerModule } from '@angular/material/datepicker';
@@ -29,6 +29,10 @@ export interface ViajeFormData {
 /**
  * Crea o edita un viaje. Al crear, cierra devolviendo el viaje guardado para
  * que quien lo abrió navegue directo al detalle a cargar los fletes.
+ *
+ * Los campos van por parejas que se leen juntas (origen y destino; fecha y odómetro de salida;
+ * conductor y su pago). Con un solo vehículo el campo «Vehículo» no se muestra: ver
+ * `mostrarVehiculo`.
  */
 @Component({
   selector: 'app-viaje-form',
@@ -43,7 +47,24 @@ export interface ViajeFormData {
     <h2 mat-dialog-title>{{ data?.item ? 'Editar viaje' : 'Nuevo viaje' }}</h2>
     <mat-dialog-content>
       <form [formGroup]="form" class="form-grid" id="form-viaje" (ngSubmit)="guardar()">
-        <app-select-buscable formControlName="vehiculo_id" [opciones]="opcionesVehiculos()" label="Vehículo" />
+        @if (mostrarVehiculo()) {
+          <app-select-buscable
+            class="full"
+            formControlName="vehiculo_id"
+            [opciones]="opcionesVehiculos()"
+            label="Vehículo"
+          />
+        }
+        <!-- Origen y destino en la misma fila (también en el celular, con «mitad»): se leen juntos. -->
+        <mat-form-field class="mitad">
+          <mat-label>Origen</mat-label>
+          <!-- cdkFocusInitial: el foco arranca aquí, no en el vehículo (que suele venir preseleccionado). -->
+          <input matInput formControlName="origen" required maxlength="120" cdkFocusInitial />
+        </mat-form-field>
+        <mat-form-field class="mitad">
+          <mat-label>Destino</mat-label>
+          <input matInput formControlName="destino" required maxlength="120" />
+        </mat-form-field>
         <mat-form-field>
           <mat-label>Fecha de salida</mat-label>
           <input matInput [matDatepicker]="pFecha" (click)="pFecha.open()" formControlName="fecha_salida" required />
@@ -51,32 +72,22 @@ export interface ViajeFormData {
           <mat-datepicker #pFecha />
         </mat-form-field>
         <mat-form-field>
-          <mat-label>Origen</mat-label>
-          <!-- cdkFocusInitial: el foco arranca aquí, no en el vehículo (que suele venir preseleccionado). -->
-          <input matInput formControlName="origen" required maxlength="120" cdkFocusInitial />
-        </mat-form-field>
-        <mat-form-field>
-          <mat-label>Destino</mat-label>
-          <input matInput formControlName="destino" required maxlength="120" />
-        </mat-form-field>
-        <mat-form-field>
-          <mat-label>Conductor</mat-label>
-          <input matInput formControlName="conductor_nombre" maxlength="150" />
-          <mat-hint>Opcional</mat-hint>
-        </mat-form-field>
-        <mat-form-field>
-          <mat-label>Pago del conductor</mat-label>
-          <input matInput type="text" inputmode="numeric" appMiles formControlName="pago_conductor" />
-          <span matTextPrefix>$&nbsp;</span>
-          <mat-hint>Por el viaje; cuenta como gasto</mat-hint>
-        </mat-form-field>
-        <mat-form-field>
           <mat-label>Odómetro de salida</mat-label>
           <!-- appMiles (km enteros): «130.000» son ciento treinta mil km, como se escribe todo lo demás.
                En un type="number" ese punto era decimal y se guardaban 130 km. -->
           <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro_salida" />
           <span matTextSuffix>km</span>
-          <mat-hint>Se sugiere el actual del vehículo</mat-hint>
+        </mat-form-field>
+        <mat-form-field>
+          <mat-label>Conductor</mat-label>
+          <input matInput formControlName="conductor_nombre" maxlength="150" />
+        </mat-form-field>
+        <mat-form-field>
+          <mat-label>Pago del conductor</mat-label>
+          <input matInput type="text" inputmode="numeric" appMiles formControlName="pago_conductor" />
+          <span matTextPrefix>$&nbsp;</span>
+          <!-- La única pista que se queda: evita anotar el pago otra vez como gasto del viaje. -->
+          <mat-hint>Por el viaje; cuenta como gasto</mat-hint>
         </mat-form-field>
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
@@ -99,10 +110,6 @@ export interface ViajeFormData {
         }
       </button>
     </mat-dialog-actions>
-  `,
-  styles: `
-    // Espacio extra entre filas: las pistas del pago y el odómetro ocupan una línea más.
-    .form-grid { row-gap: 22px; }
   `,
 })
 export class ViajeFormDialog {
@@ -145,6 +152,24 @@ export class ViajeFormDialog {
     observaciones: [this.data?.item?.observaciones ?? ''],
   });
 
+  /** Ya llegó la lista de vehículos (o falló): hasta entonces no se sabe si hay que preguntar. */
+  private readonly vehiculosCargados = signal(false);
+  private readonly vehiculoElegido = toSignal(this.form.controls.vehiculo_id.valueChanges, {
+    initialValue: this.form.controls.vehiculo_id.value,
+  });
+
+  /**
+   * El vehículo se pregunta solo si hay de dónde escoger. Con uno solo (el caso real: la turbo) y
+   * ya elegido, el campo sobra: no se muestra, y el valor sigue en el formulario y viaja igual. Si
+   * el viaje que se edita es de otro vehículo (uno inactivo), sí se muestra. Mientras carga la
+   * lista tampoco se pinta, para que no aparezca y desaparezca en un parpadeo.
+   */
+  readonly mostrarVehiculo = computed(() => {
+    if (!this.vehiculosCargados()) return false;
+    const lista = this.vehiculos();
+    return !(lista.length === 1 && this.vehiculoElegido() === lista[0].id);
+  });
+
   constructor() {
     // Al cambiar de vehículo (creando) se sugiere su odómetro actual, salvo que
     // el usuario ya haya digitado uno a mano.
@@ -164,7 +189,10 @@ export class ViajeFormDialog {
           // Con un solo vehículo (el caso real: la turbo) se preselecciona.
           this.form.controls.vehiculo_id.setValue(pagina.items[0].id);
         }
+        this.vehiculosCargados.set(true);
       },
+      // Sin la lista el campo se muestra igual (vacío), como antes: no se esconde lo que falta.
+      () => this.vehiculosCargados.set(true),
     );
 
     protegerCambios(this.dialogRef, () => this.form);

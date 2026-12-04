@@ -27,11 +27,64 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
-import { etiquetaPagador, hayPagoAjeno } from './caja-calculos';
+import { etiquetaPagador, explicacionPagador, hayPagoAjeno } from './caja-calculos';
+import { ESTILOS_BARRA_FILTROS, ESTILOS_TABLAS } from './estilos-transporte';
 import { MantenimientoFormDialog } from './mantenimiento-form.dialog';
 import { ETIQUETAS_TIPO_MANTENIMIENTO, MantenimientosService } from './mantenimientos.service';
-import { PagoChip } from './pago-chip';
 import { VehiculosService } from './vehiculos.service';
+
+/**
+ * Lo que comparten las tres pestañas de Mantenimiento (mantenimientos, documentos y gastos
+ * generales). Vive aquí, y no copiado en cada pestaña, para que las tres se vean iguales.
+ */
+export const ESTILOS_PESTANA_MANTENIMIENTO = `
+  /* Una sola banda: los filtros a la izquierda (se reparten en renglones si no caben) y la acción
+     «Nuevo …» arriba a la derecha. Antes el botón quedaba solo en un renglón debajo de los filtros. */
+  .filtros {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  /* También en la tableta (701–900 px, p. ej. en vertical): ahí la regla general apila cada campo
+     a lo ancho y el botón debajo, y la lista quedaba a media pantalla. Por eso se repiten dirección
+     y anchos: le ganan a esa regla. */
+  @media (min-width: 701px) {
+    .page-toolbar { flex-direction: row; flex-wrap: nowrap; align-items: flex-start; }
+    /* Los campos piden poco y crecen hasta 240 px: así caben cuatro en el primer renglón junto al
+       botón, y los rangos rápidos bajan al segundo. El buscador y las fechas piden un poco más
+       para que «dd/mm/aaaa» quepa entero al lado del calendario. */
+    .filtros .mat-mdc-form-field { flex: 1 1 150px; width: auto; max-width: 240px; }
+    .filtros .campo-buscar { flex-basis: 200px; }
+    .filtros .filtro-fecha { flex-basis: 170px; }
+    /* Centrado contra los campos (44 px) sin estirarse a lo alto de la banda. */
+    .page-toolbar > .accion-principal { flex: none; width: auto; margin-top: 2px; }
+  }
+  /* En el celular el contenedor no genera caja: el buscador y «Filtros» siguen en la rejilla de
+     _transporte-movil.scss, y la acción es el botón flotante. */
+  @media (max-width: 700px) {
+    .filtros { display: contents; }
+    .filtros > * { min-width: 0; }
+  }
+
+  /* La tarjeta del mismo color que la tabla: el aviso de «no hay…» no queda en una franja gris
+     entre dos blancas. (En el celular la tarjeta desaparece: las fichas son las filas.) */
+  .table-card { background: var(--mat-sys-surface); }
+
+  /* «Pagó»: quién puso la plata cuando no fue la caja de la turbo. Es un dato, no un estado:
+     texto pequeño y atenuado, sin fondo de color. */
+  .pago {
+    font-size: 0.82rem;
+    color: var(--mat-sys-on-surface-variant);
+  }
+`;
+
+/** ¿Hay algo escrito? Null, vacío o solo espacios no dicen nada. */
+function tieneTexto(valor: string | null | undefined): boolean {
+  return !!valor && valor.trim() !== '';
+}
 
 /** Pestaña de mantenimientos del vehículo, con chip de urgencia del "próximo". */
 @Component({
@@ -40,10 +93,10 @@ import { VehiculosService } from './vehiculos.service';
     ReactiveFormsModule, DatePipe, MatCardModule, MatTableModule, MatPaginatorModule,
     MatFormFieldModule, MatInputModule, MatSelectModule, MatButtonModule,
     MatIconModule, MatProgressBarModule, MatTooltipModule, MatDatepickerModule,
-    EstadoChip, MoneyPipe, HasPermissionDirective, RangoFechasRapido, PagoChip,
+    EstadoChip, MoneyPipe, HasPermissionDirective, RangoFechasRapido,
   ],
   templateUrl: './mantenimiento-list.tab.html',
-  styles: `
+  styles: [ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, ESTILOS_PESTANA_MANTENIMIENTO, `
     :host { display: block; padding-top: 8px; }
 
     // El texto del próximo y su chip de urgencia van uno bajo el otro.
@@ -62,7 +115,7 @@ import { VehiculosService } from './vehiculos.service';
       // El valor es la cifra que se busca al recorrer la lista: arriba a la derecha, sin partirse.
       .table-card.fichas td.cifra-ficha.mat-mdc-cell { white-space: nowrap; font-size: 1rem; font-weight: 700; }
     }
-  `,
+  `],
 })
 export class MantenimientoListTab implements OnInit {
   private readonly servicio = inject(MantenimientosService);
@@ -75,11 +128,25 @@ export class MantenimientoListTab implements OnInit {
   readonly uploadsBase = UPLOADS_BASE;
   readonly etiquetasTipo = ETIQUETAS_TIPO_MANTENIMIENTO;
   readonly filas = signal<VehiculoMantenimiento[]>([]);
-  /** La columna «Pagó» solo sale cuando alguna fila no la pagó la caja de la turbo. */
+  /**
+   * Las columnas que dicen algo en las filas a la vista. Las descriptivas que nadie llenó (taller,
+   * odómetro, próximo, adjunto) no salen: una columna entera de «—» solo estorba. «Vehículo» no
+   * sale con un solo vehículo, y «Pagó» solo cuando alguna fila no la pagó la caja de la turbo.
+   * Fecha, tipo, descripción, valor y acciones se ven siempre.
+   */
   readonly columnas = computed(() => {
-    const base = ['fecha', 'vehiculo', 'tipo', 'descripcion', 'taller', 'odometro', 'valor'];
-    if (hayPagoAjeno(this.filas())) base.push('pago');
-    return [...base, 'proximo', 'adjunto', 'acciones'];
+    const filas = this.filas();
+    const columnas = ['fecha'];
+    if (this.mostrarVehiculo()) columnas.push('vehiculo');
+    columnas.push('tipo', 'descripcion');
+    if (filas.some((fila) => tieneTexto(fila.taller))) columnas.push('taller');
+    if (filas.some((fila) => fila.odometro != null)) columnas.push('odometro');
+    columnas.push('valor');
+    if (hayPagoAjeno(filas)) columnas.push('pago');
+    if (filas.some((fila) => this.proximoTexto(fila) !== '')) columnas.push('proximo');
+    if (filas.some((fila) => !!fila.adjunto_url)) columnas.push('adjunto');
+    columnas.push('acciones');
+    return columnas;
   });
   readonly total = signal(0);
   readonly cargando = signal(false);
@@ -90,7 +157,30 @@ export class MantenimientoListTab implements OnInit {
   readonly errorCarga = signal<string | null>(null);
   readonly page = signal(1);
   readonly pageSize = signal(20);
+  /**
+   * El paginador solo hace falta si no caben todos en una página: con todo a la vista solo diría
+   * «1 – 3 de 3» (y sin resultados, «0 de 0»). Si se quedó en una página después de la primera
+   * (se borró lo último de la última), sale para poder volver.
+   */
+  readonly hayVariasPaginas = computed(() => this.total() > this.pageSize() || this.page() > 1);
   readonly vehiculos = signal<Vehiculo[]>([]);
+  /** Ya llegó la lista de vehículos: hasta entonces no se sabe si hay uno o varios. */
+  private readonly vehiculosCargados = signal(false);
+
+  /**
+   * ¿Se ven el filtro y la columna «Vehículo»? El dueño tiene un camión: con un solo vehículo, y
+   * todas las filas de él, la columna repetiría la misma placa en cada renglón y el filtro no
+   * tendría qué elegir. Con dos o más vehículos, o con alguna fila de otro, se ven. Mientras la
+   * lista no llega tampoco (sin ella no hay placas que mostrar).
+   */
+  readonly mostrarVehiculo = computed(() => {
+    if (!this.vehiculosCargados()) return false;
+    const vehiculos = this.vehiculos();
+    if (vehiculos.length > 1) return true;
+    // Sin ningún vehículo registrado tampoco hay qué elegir (a menos que una fila sea de otro).
+    const unico = vehiculos[0]?.id;
+    return this.filas().some((fila) => fila.vehiculo_id !== unico);
+  });
 
   /**
    * Los mantenimientos vencidos o por vencer según las alertas del backend, que solo vigilan
@@ -121,10 +211,14 @@ export class MantenimientoListTab implements OnInit {
     for (const control of filtros) {
       control.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.recargar());
     }
-    // Todos los vehículos (también inactivos): resuelven la placa de registros viejos.
-    firstValueFrom(this.vehiculosService.list({ page_size: 100 })).then((pagina) =>
-      this.vehiculos.set(pagina.items),
-    );
+    // Todos los vehículos (también inactivos): resuelven la placa de registros viejos. Si la lista
+    // no llega, la columna y el filtro «Vehículo» no salen: no habría placas que mostrar.
+    firstValueFrom(this.vehiculosService.list({ page_size: 100 }))
+      .then((pagina) => {
+        this.vehiculos.set(pagina.items);
+        this.vehiculosCargados.set(true);
+      })
+      .catch(() => undefined);
     this.cargarAlertas();
   }
 
@@ -172,9 +266,22 @@ export class MantenimientoListTab implements OnInit {
     this.recargar();
   }
 
+  /**
+   * El filtro «Vehículo» también sale si quedó puesto (de otra visita, p. ej.) aunque haya un solo
+   * vehículo: escondido no se podría ver ni quitar.
+   */
+  mostrarFiltroVehiculo(): boolean {
+    return this.mostrarVehiculo() || this.vehiculoId.value !== null;
+  }
+
   /** Quién puso la plata cuando NO fue la caja de la turbo (vacío si la pagó la caja). */
   textoPago(mantenimiento: VehiculoMantenimiento): string | null {
     return etiquetaPagador(mantenimiento.pagado_por, mantenimiento.pagado_por_nombre);
+  }
+
+  /** Lo que dice el «Pagó» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
+  explicacionPago(mantenimiento: VehiculoMantenimiento): string | null {
+    return explicacionPagador(mantenimiento.pagado_por, mantenimiento.pagado_por_nombre);
   }
 
   async cargar(): Promise<void> {

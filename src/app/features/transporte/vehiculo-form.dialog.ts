@@ -14,6 +14,14 @@ import { protegerCambios } from '../../shared/proteger-cambios';
 import { SpinnerBoton } from '../../shared/spinner-boton';
 import { VehiculoPayload, VehiculosService } from './vehiculos.service';
 
+/**
+ * Crea o edita un vehículo. Arriba lo que se usa todos los días (placa y nombre, la tarifa de la
+ * que salen los fletes y el odómetro); debajo los datos de la ficha (marca, línea, año, capacidad).
+ *
+ * Sin pistas a la vista: la de la capacidad solo aparece si se escribe un cero (es la única que
+ * evita un error), y para qué sirven la tarifa y el odómetro va plegado al final. Antes cada campo
+ * llevaba su renglón y varios se partían en dos y se montaban sobre el campo de abajo.
+ */
 @Component({
   selector: 'app-vehiculo-form',
   imports: [
@@ -29,12 +37,28 @@ import { VehiculoPayload, VehiculosService } from './vehiculos.service';
         <mat-form-field>
           <mat-label>Placa</mat-label>
           <input matInput formControlName="placa" required maxlength="10" cdkFocusInitial />
-          <mat-hint>Única por empresa</mat-hint>
         </mat-form-field>
         <mat-form-field>
           <mat-label>Nombre</mat-label>
-          <input matInput formControlName="nombre" maxlength="80" />
-          <mat-hint>Alias con que lo conocen ("la turbo")</mat-hint>
+          <!-- El alias con que lo conocen: el ejemplo va dentro del campo, no como un renglón más. -->
+          <input matInput formControlName="nombre" maxlength="80" placeholder="Ej.: la turbo" />
+        </mat-form-field>
+        <!-- CON DECIMALES: es una TARIFA por kilo, la misma naturaleza que la del
+             transportador de leche ($242,76 el litro), y de ella salen todos los
+             fletes del vehículo. -->
+        <mat-form-field>
+          <mat-label>Tarifa por kilo</mat-label>
+          <input matInput type="text" inputmode="decimal" appMiles [decimales]="2"
+                 formControlName="tarifa_kilo" />
+          <span matTextPrefix>$&nbsp;</span>
+          <span matTextSuffix>/kg</span>
+        </mat-form-field>
+        <!-- appMiles y km ENTEROS: "130.000" son ciento treinta mil km, como en la plata. Con un
+             campo numérico del navegador ese punto se leía como decimal y quedaban 130 km. -->
+        <mat-form-field>
+          <mat-label>Odómetro actual</mat-label>
+          <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro_actual" />
+          <span matTextSuffix>km</span>
         </mat-form-field>
         <mat-form-field class="mitad">
           <mat-label>Marca</mat-label>
@@ -48,38 +72,32 @@ import { VehiculoPayload, VehiculosService } from './vehiculos.service';
           <mat-label>Año</mat-label>
           <input matInput type="number" min="1950" max="2100" step="1" formControlName="anio" />
         </mat-form-field>
-        <mat-form-field class="mitad">
+        <!-- «dynamic»: el aviso solo ocupa sitio cuando aparece, y si se parte en dos renglones el
+             campo le hace sitio en vez de montarlo sobre las observaciones. -->
+        <mat-form-field class="mitad" subscriptSizing="dynamic">
           <mat-label>Capacidad</mat-label>
           <!-- min="0" es solo para las flechas del navegador (con 0,01 subirían a 10,01, 20,01…);
                el cero lo rechaza el validador del formulario, igual que el backend. -->
           <input matInput type="number" min="0" step="10" formControlName="capacidad_kg" />
           <span matTextSuffix>kg</span>
-          <mat-hint>Mayor que cero, o vacía si no se sabe</mat-hint>
-        </mat-form-field>
-        <!-- CON DECIMALES: es una TARIFA por kilo, la misma naturaleza que la del
-             transportador de leche ($242,76 el litro), y de ella salen todos los
-             fletes del vehículo. -->
-        <mat-form-field>
-          <mat-label>Tarifa por kilo</mat-label>
-          <input matInput type="text" inputmode="decimal" appMiles [decimales]="2"
-                 formControlName="tarifa_kilo" />
-          <span matTextPrefix>$&nbsp;</span>
-          <span matTextSuffix>/kg</span>
-          <mat-hint>Base de los fletes; editable por servicio. Se admite coma</mat-hint>
-        </mat-form-field>
-        <!-- appMiles y km ENTEROS: "130.000" son ciento treinta mil km, como en la plata. Con un
-             campo numérico del navegador ese punto se leía como decimal y quedaban 130 km. -->
-        <mat-form-field>
-          <mat-label>Odómetro actual</mat-label>
-          <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro_actual" />
-          <span matTextSuffix>km</span>
-          <mat-hint>Se actualiza solo al finalizar viajes</mat-hint>
+          <mat-error>Mayor que cero, o vacía si no se sabe</mat-error>
         </mat-form-field>
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
           <textarea matInput formControlName="observaciones" rows="2" maxlength="500"></textarea>
         </mat-form-field>
       </form>
+      <details class="explicacion">
+        <summary>¿Para qué sirven la tarifa y el odómetro?</summary>
+        <p>
+          La tarifa por kilo se sugiere en los fletes, para lo que se cobra por kilo; en cada flete se
+          puede cambiar. Admite centavos con coma (1.200,50).
+        </p>
+        <p>
+          El odómetro se actualiza solo con el de regreso de los viajes y el de los gastos y
+          mantenimientos, cuando es mayor que el actual. Aquí se corrige a mano.
+        </p>
+      </details>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button mat-dialog-close type="button">Cancelar</button>
@@ -98,8 +116,9 @@ import { VehiculoPayload, VehiculosService } from './vehiculos.service';
     </mat-dialog-actions>
   `,
   styles: `
-    // Espacio extra entre filas: las pistas ocupan una línea más.
-    .form-grid { row-gap: 22px; }
+    // Cada campo con su alto natural, arriba de su celda. La capacidad no reserva renglón para su
+    // aviso («dynamic»): sin esto la rejilla la estiraba al alto del año y su caja salía más alta.
+    .form-grid { align-items: start; }
   `,
 })
 export class VehiculoFormDialog {

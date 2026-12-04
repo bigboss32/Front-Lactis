@@ -113,7 +113,10 @@ describe('PagadorCampos', () => {
     expect(campoNombre()).not.toBeNull();
     expect(host.nombre.value).toBe('Yojan Pérez');
     expect(host.nombre.valid).toBeTrue();
-    expect(fixture.nativeElement.textContent).toContain('A este chofer se le debe devolver la plata');
+    expect(fixture.nativeElement.textContent).toContain('La turbo le queda debiendo este valor al chofer');
+    // La cuenta se dice una vez, bajo el selector: el campo del nombre no la repite.
+    expect(fixture.nativeElement.querySelectorAll('mat-hint').length).toBe(1);
+    expect(fixture.nativeElement.querySelector('.campo-nombre-chofer mat-hint')).toBeNull();
     // Sigue marcado como obligatorio (asterisco), aunque ya no sea por un atributo `required`.
     expect(
       fixture.nativeElement.querySelector('.campo-nombre-chofer .mat-mdc-form-field-required-marker'),
@@ -226,14 +229,16 @@ describe('PagadorCampos', () => {
       ]);
     });
 
-    it('pregunta a quién se le quedó debiendo, con su pista, y NO lo llena con el conductor del viaje', async () => {
+    it('pregunta a quién se le quedó debiendo, con su ejemplo, y NO lo llena con el conductor del viaje', async () => {
       await armar();
       await elegir('proveedor');
 
       expect(campoNombre()).toBeNull();
       expect(campoProveedor()).not.toBeNull();
       expect(textoDe('.campo-nombre-proveedor')).toContain('¿A quién se le quedó debiendo?');
-      expect(textoDe('.campo-nombre-proveedor')).toContain('Ej.: Bomba Texaco, Taller Don José');
+      // El ejemplo va dentro del campo (texto de ejemplo), no como un renglón más debajo.
+      expect(campoProveedor()!.placeholder).toBe('Ej.: Bomba Texaco, Taller Don José');
+      expect(fixture.nativeElement.querySelector('.campo-nombre-proveedor mat-hint')).toBeNull();
       expect(host.nombre.value).toBe('');
       expect(host.nombre.valid).toBeFalse();
       expect(
@@ -331,6 +336,27 @@ describe('PagadorCampos', () => {
       host.nombre.setValue('Bomba Texaco');
       expect(host.nombre.valid).toBeTrue();
     });
+  });
+
+  it('una sola pista, de un renglón, que dice qué pasa con la plata en cada opción', async () => {
+    await armar();
+    const campos = fixture.debugElement.query(By.directive(PagadorCampos))
+      .componentInstance as PagadorCampos;
+    const esperadas: Record<Pagador, string> = {
+      caja: 'Sale de la caja de la turbo.',
+      conductor: 'La turbo le queda debiendo este valor al chofer.',
+      quesera: 'La turbo le queda debiendo este valor a la quesera.',
+      proveedor: 'No sale de la caja: la turbo le queda debiendo a quien se lo fió.',
+    };
+    for (const quien of Object.keys(esperadas) as Pagador[]) {
+      await elegir(quien);
+      expect(campos.ayuda()).toBe(esperadas[quien]);
+      // Cabe en un renglón bajo el selector del PC.
+      expect(campos.ayuda().length).toBeLessThanOrEqual(70);
+      const pistas = fixture.nativeElement.querySelectorAll('mat-hint') as NodeListOf<HTMLElement>;
+      expect(pistas.length).withContext(quien).toBe(1);
+      expect((pistas[0].textContent ?? '').trim()).toBe(esperadas[quien]);
+    }
   });
 
   it('nombreDeChoferObligatorio: vacío y espacios fallan; un nombre pasa', () => {

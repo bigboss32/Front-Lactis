@@ -1,37 +1,48 @@
 <div class="page pagina-transporte">
-  <app-page-header
-    titulo="Viajes"
-    subtitulo="Viajes de transporte con sus ingresos, gastos y utilidad"
-  >
+  <app-page-header titulo="Viajes">
     <button mat-flat-button class="accion-principal" *hasPermission="'transporte:crear'" (click)="nuevoViaje()">
       <mat-icon>add</mat-icon> Nuevo viaje
     </button>
-    <button mat-stroked-button *hasPermission="'transporte:crear'" (click)="registrarPrestamo()">
-      <mat-icon>add</mat-icon> Registrar préstamo
-    </button>
-    <button mat-stroked-button *hasPermission="'transporte:crear'" (click)="pagarDeuda()">
-      <mat-icon>payments</mat-icon> Pagar deuda
+    <!-- Préstamos y pagos de deudas van en el «⋮» (también están en «Caja y deudas»): así «Nuevo
+         viaje» es lo único que llama la atención. En el celular el «⋮» es lo único del encabezado:
+         «Nuevo viaje» es el botón flotante. -->
+    <button
+      mat-icon-button
+      type="button"
+      class="boton-mas"
+      *hasPermission="'transporte:crear'"
+      [matMenuTriggerFor]="menuMas"
+      aria-label="Más acciones"
+      matTooltip="Registrar préstamo o pagar deuda"
+    >
+      <mat-icon>more_vert</mat-icon>
     </button>
   </app-page-header>
+  <!-- Fuera del encabezado: dentro sería una casilla vacía más en su fila de botones. -->
+  <mat-menu #menuMas="matMenu" xPosition="before" aria-label="Más acciones">
+    <button mat-menu-item type="button" *hasPermission="'transporte:crear'" (click)="registrarPrestamo()">
+      <mat-icon>add</mat-icon> Registrar préstamo
+    </button>
+    <button mat-menu-item type="button" *hasPermission="'transporte:crear'" (click)="pagarDeuda()">
+      <mat-icon>payments</mat-icon> Pagar deuda
+    </button>
+  </mat-menu>
 
-  <!-- La plata de la turbo de un vistazo; el detalle está en «Caja y deudas». -->
+  <!-- La plata de la turbo hoy, de un vistazo; el detalle está en «Caja y deudas». -->
   @if (estadoCaja(); as caja) {
     <div class="franja-caja">
-      <div class="franja-item tono-caja">
-        <mat-icon class="icono" aria-hidden="true">account_balance_wallet</mat-icon>
+      <div class="franja-item">
         <span class="titulo">Caja de la turbo</span>
         <span class="valor" [class.negativa]="cajaNegativa(caja)">{{ caja.caja | money: true }}</span>
       </div>
-      <div class="franja-item tono-deuda">
-        <mat-icon class="icono" aria-hidden="true">money_off</mat-icon>
+      <div class="franja-item">
         <span class="titulo">Debe la turbo</span>
         <span class="valor">{{ caja.total_deuda | money: true }}</span>
       </div>
       <div
-        class="franja-item tono-cobrar"
+        class="franja-item"
         matTooltip="Lo que se debe al día de hoy. No cuenta los fletes de viajes con salida después de hoy; la cartera sí los muestra."
       >
-        <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
         <span class="titulo">Por cobrar</span>
         <span class="valor">{{ caja.por_cobrar | money: true }}</span>
       </div>
@@ -50,8 +61,7 @@
   }
 
   <!-- En el celular solo se ve el buscador y el botón «Filtros» (con cuántos hay puestos); el resto
-       se despliega al tocarlo. En escritorio todo va a la vista como siempre (.filtros-extra no
-       genera caja propia). -->
+       se despliega al tocarlo. En escritorio todo va a la vista (.filtros-extra no genera caja propia). -->
   <div class="page-toolbar filtros-plegables" [class.filtros-abiertos]="filtrosAbiertos()">
     <mat-form-field subscriptSizing="dynamic" class="campo-buscar">
       <mat-label>Buscar</mat-label>
@@ -79,7 +89,8 @@
       }
     </button>
     <div class="filtros-extra" id="filtros-viajes">
-      <mat-form-field subscriptSizing="dynamic">
+      <!-- Sin el de vehículo, en el celular el estado va solo en su renglón y Desde/Hasta quedan juntas. -->
+      <mat-form-field subscriptSizing="dynamic" class="campo-estado" [class.ancho]="!mostrarFiltroVehiculo()">
         <mat-label>Estado</mat-label>
         <mat-select [formControl]="estado">
           <mat-option [value]="null">Todos</mat-option>
@@ -88,24 +99,27 @@
           <mat-option value="anulado">Anulado</mat-option>
         </mat-select>
       </mat-form-field>
-      <mat-form-field subscriptSizing="dynamic">
-        <mat-label>Vehículo</mat-label>
-        <mat-select [formControl]="vehiculoId">
-          <mat-option [value]="null">Todos</mat-option>
-          @for (vehiculo of vehiculos(); track vehiculo.id) {
-            <mat-option [value]="vehiculo.id">
-              {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
-            </mat-option>
-          }
-        </mat-select>
-      </mat-form-field>
-      <mat-form-field subscriptSizing="dynamic">
+      <!-- Con un solo vehículo no hay qué elegir: el filtro sale con dos o más, o si quedó puesto. -->
+      @if (mostrarFiltroVehiculo()) {
+        <mat-form-field subscriptSizing="dynamic" class="campo-vehiculo">
+          <mat-label>Vehículo</mat-label>
+          <mat-select [formControl]="vehiculoId">
+            <mat-option [value]="null">Todos</mat-option>
+            @for (vehiculo of vehiculos(); track vehiculo.id) {
+              <mat-option [value]="vehiculo.id">
+                {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
+              </mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+      }
+      <mat-form-field subscriptSizing="dynamic" class="campo-fecha">
         <mat-label>Desde</mat-label>
         <input matInput [matDatepicker]="pDesde" (click)="pDesde.open()" [formControl]="desde" />
         <mat-datepicker-toggle matSuffix [for]="pDesde" />
         <mat-datepicker #pDesde />
       </mat-form-field>
-      <mat-form-field subscriptSizing="dynamic">
+      <mat-form-field subscriptSizing="dynamic" class="campo-fecha">
         <mat-label>Hasta</mat-label>
         <input matInput [matDatepicker]="pHasta" (click)="pHasta.open()" [formControl]="hasta" />
         <mat-datepicker-toggle matSuffix [for]="pHasta" />
@@ -133,74 +147,97 @@
            este div para no irse de vista al bajar. -->
       <div class="zona-tabla">
         <table mat-table [dataSource]="filasOrdenadas()" matSort (matSortChange)="orden.set($event)">
-          <!-- Las clases f-* acomodan la fila como ficha en el celular (ver _transporte-movil.scss):
-               Nº y ruta arriba, salida/vehículo/conductor como renglón pequeño, cuatro cifras en
-               2×2 y, al pie, el estado con el botón de eliminar. En escritorio no hacen nada. -->
+          <!-- En el celular cada fila es una ficha (clases f-*, ver _transporte-movil.scss):
+                 «Nº 8  Nápoles → Bogotá» con el estado a la derecha;
+                 «23/11/2026 · Yojan Pérez» en letra pequeña (con la placa si hay varios vehículos);
+                 Ingresos · Gastos · Utilidad en tercios, con sus notas debajo;
+                 y la papelera al pie, a la derecha.
+               El Nº, el vehículo y el conductor tienen su columna en el escritorio; en la ficha van
+               dentro del título y del renglón pequeño (.solo-celular), y sus casillas se ocultan. -->
           <ng-container matColumnDef="numero">
             <th mat-header-cell *matHeaderCellDef mat-sort-header>Nº</th>
-            <td mat-cell *matCellDef="let fila" class="f-num" [attr.data-label]="'Nº'">{{ fila.numero }}</td>
+            <td mat-cell *matCellDef="let fila" class="f-oculta" [attr.data-label]="'Nº'">{{ fila.numero }}</td>
           </ng-container>
 
           <ng-container matColumnDef="fecha_salida">
             <th mat-header-cell *matHeaderCellDef mat-sort-header>Salida</th>
-            <td mat-cell *matCellDef="let fila" class="f-meta" [attr.data-label]="'Salida'">{{ fila.fecha_salida | date: 'dd/MM/yyyy' }}</td>
+            <td mat-cell *matCellDef="let fila" class="f-meta f-completa f-sin-etiqueta" [attr.data-label]="'Salida'">
+              <span>
+                {{ fila.fecha_salida | date: 'dd/MM/yyyy' }}
+                @if (mostrarVehiculo() && fila.vehiculo_placa) {
+                  <span class="solo-celular"> · {{ fila.vehiculo_placa }}</span>
+                }
+                <!-- En la tablet parada el conductor va aquí, en su propio renglón y sin el «·»: su
+                     columna no cabe (ver los estilos). -->
+                @if (fila.conductor_nombre) {
+                  <span class="solo-celular conductor-salida"><span class="separador"> · </span>{{ fila.conductor_nombre }}</span>
+                }
+              </span>
+            </td>
           </ng-container>
 
           <ng-container matColumnDef="ruta">
             <th mat-header-cell *matHeaderCellDef mat-sort-header>Ruta</th>
-            <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Ruta'">{{ fila.origen }} → {{ fila.destino }}</td>
+            <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Ruta'">
+              <!-- El espacio tras el número va dentro del span: sin él un lector de pantalla leería «Nº 8Nápoles». -->
+              <span><span class="solo-celular num-ficha">Nº {{ fila.numero }} </span>{{ fila.origen }} → {{ fila.destino }}</span>
+            </td>
           </ng-container>
 
           <ng-container matColumnDef="vehiculo">
             <th mat-header-cell *matHeaderCellDef mat-sort-header>Vehículo</th>
-            <td mat-cell *matCellDef="let fila" class="f-meta" [attr.data-label]="'Vehículo'">{{ fila.vehiculo_placa ?? '—' }}</td>
+            <td mat-cell *matCellDef="let fila" class="f-oculta" [attr.data-label]="'Vehículo'">{{ fila.vehiculo_placa ?? '—' }}</td>
           </ng-container>
 
           <ng-container matColumnDef="conductor">
             <th mat-header-cell *matHeaderCellDef mat-sort-header>Conductor</th>
-            <td mat-cell *matCellDef="let fila" class="f-meta" [attr.data-label]="'Conductor'">{{ fila.conductor_nombre ?? '—' }}</td>
+            <td mat-cell *matCellDef="let fila" class="f-oculta" [attr.data-label]="'Conductor'">{{ fila.conductor_nombre ?? '—' }}</td>
           </ng-container>
 
+          <!-- Las cifras: el título a la derecha, encima de sus cifras (la flecha de ordenar va a su
+               izquierda). Las notas pequeñas llevan espacio duro en «por cobrar», «chofer puso»…: si la
+               columna se aprieta, la nota se parte solo antes de la cifra, nunca a media frase. -->
           <ng-container matColumnDef="ingresos">
-            <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header>Ingresos</th>
-            <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Ingresos'">{{ fila.total_ingresos | money }}</td>
-          </ng-container>
-
-          <ng-container matColumnDef="cobrado">
-            <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header>Cobrado</th>
-            <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Cobrado'">{{ fila.total_cobrado | money }}</td>
+            <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header arrowPosition="before">Ingresos</th>
+            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Ingresos'">
+              {{ fila.total_ingresos | money }}
+              <!-- Lo que los clientes aún deben de este viaje (saldo_cartera), solo si falta algo. -->
+              @if (hayPorCobrar(fila)) {
+                <span class="nota nota-por-cobrar">por&nbsp;cobrar {{ fila.saldo_cartera | money: true }}</span>
+              }
+            </td>
           </ng-container>
 
           <ng-container matColumnDef="gastos">
-            <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header>Gastos</th>
-            <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Gastos'">
+            <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header arrowPosition="before">Gastos</th>
+            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Gastos'">
               {{ fila.total_gastos_viaje | money }}
-              <!-- La cifra es lo que se puso EN EL VIAJE, no lo que se debe hoy: el texto de ayuda no
-                   afirma una deuda vigente (ver ayudaChip). -->
+              <!-- Quién puso plata que no salió de la caja (o quedó fiada). Es lo que se puso EN EL
+                   VIAJE, no lo que se debe hoy: la ayuda no afirma una deuda vigente (ver ayudaQuienPuso). -->
               @if (puestoPorChofer(fila) > 0) {
-                <span class="chip-puso" [matTooltip]="ayudaChip(fila, 'chofer')">
-                  Chofer puso {{ fila.puesto_por_conductor | money }}
+                <span class="nota nota-puso" [matTooltip]="ayudaQuienPuso(fila, 'chofer')">
+                  chofer&nbsp;puso {{ fila.puesto_por_conductor | money: true }}
                 </span>
               }
               @if (puestoPorQuesera(fila) > 0) {
-                <span class="chip-puso" [matTooltip]="ayudaChip(fila, 'quesera')">
-                  Quesera puso {{ fila.puesto_por_quesera | money }}
+                <span class="nota nota-puso" [matTooltip]="ayudaQuienPuso(fila, 'quesera')">
+                  quesera&nbsp;puso {{ fila.puesto_por_quesera | money: true }}
                 </span>
               }
               @if (puestoPorProveedor(fila) > 0) {
-                <span class="chip-puso" [matTooltip]="ayudaChip(fila, 'fiado')">
-                  Fiado {{ fila.puesto_por_proveedor | money }}
+                <span class="nota nota-puso" [matTooltip]="ayudaQuienPuso(fila, 'fiado')">
+                  fiado {{ fila.puesto_por_proveedor | money: true }}
                 </span>
               }
             </td>
           </ng-container>
 
           <ng-container matColumnDef="utilidad">
-            <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header>Utilidad</th>
+            <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header arrowPosition="before">Utilidad</th>
             <td
               mat-cell
               *matCellDef="let fila"
-              class="num"
+              class="num f-tercio f-fuerte celda-utilidad"
               [class.negativa]="negativo(fila.utilidad)"
               [attr.data-label]="'Utilidad'"
             >
@@ -210,14 +247,14 @@
 
           <ng-container matColumnDef="estado">
             <th mat-header-cell *matHeaderCellDef mat-sort-header>Estado</th>
-            <td mat-cell *matCellDef="let fila" class="f-pie" [attr.data-label]="'Estado'">
+            <td mat-cell *matCellDef="let fila" class="f-estado" [attr.data-label]="'Estado'">
               <app-estado-chip [estado]="etiquetaEstado(fila.estado)" />
             </td>
           </ng-container>
 
           <ng-container matColumnDef="acciones">
             <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
-            <td mat-cell *matCellDef="let fila" class="col-acciones f-pie-acciones">
+            <td mat-cell *matCellDef="let fila" class="col-acciones">
               <!-- La fila entera abre el detalle: el botón no debe abrirlo también. -->
               <button
                 mat-icon-button
@@ -232,10 +269,10 @@
             </td>
           </ng-container>
 
-          <tr mat-header-row *matHeaderRowDef="columnas; sticky: true"></tr>
+          <tr mat-header-row *matHeaderRowDef="columnas(); sticky: true"></tr>
           <tr
             mat-row
-            *matRowDef="let fila; columns: columnas"
+            *matRowDef="let fila; columns: columnas()"
             class="fila-click"
             (click)="abrirDetalle(fila)"
           ></tr>

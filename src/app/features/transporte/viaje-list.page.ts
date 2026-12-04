@@ -9,6 +9,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
@@ -43,7 +44,7 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
   imports: [
     ReactiveFormsModule, DatePipe,
     MatCardModule, MatTableModule, MatPaginatorModule, MatFormFieldModule,
-    MatInputModule, MatSelectModule, MatButtonModule, MatIconModule,
+    MatInputModule, MatSelectModule, MatButtonModule, MatIconModule, MatMenuModule,
     MatProgressBarModule, MatTooltipModule, MatDatepickerModule,
     PageHeader, EstadoChip, MoneyPipe, HasPermissionDirective,
     RangoFechasRapido, MatSortModule, RouterLink,
@@ -52,7 +53,29 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
   styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, `
     .fila-click { cursor: pointer; }
 
-    /* La plata de la turbo de un vistazo, arriba de la lista de viajes. */
+    /* Lo que solo se ve en la ficha del celular (el Nº dentro del título, el conductor junto a la
+       fecha): en el escritorio esos datos ya tienen su columna. (El conductor también sale bajo la
+       fecha en una tablet parada: ver la tabla.) */
+    .solo-celular { display: none; }
+
+    /* ------------------------------------------------------------------ encabezado */
+    /* Entre 701 y 900 px (una tablet parada) la hoja global apila el encabezado y estira cada botón a
+       todo el ancho, pensando en pantallas con varios botones. Aquí hay uno solo y el «⋮»: caben junto
+       al título, como en el escritorio, y el «⋮» no queda solo en un renglón. (El renglón y el título
+       son del componente del encabezado: de ahí ::ng-deep.) */
+    @media (min-width: 701px) and (max-width: 900px) {
+      .pagina-transporte app-page-header ::ng-deep .encabezado {
+        flex-direction: row;
+        align-items: center;
+      }
+      .pagina-transporte app-page-header ::ng-deep .titulos { flex: 1 1 auto; min-width: 0; }
+      .pagina-transporte app-page-header .accion-principal.accion-principal,
+      .pagina-transporte app-page-header .boton-mas.boton-mas { flex: none; width: auto; }
+    }
+
+    /* --------------------------------------------------------- la plata de la turbo */
+    /* Tres cifras a su medida (no estiradas a todo el ancho) y el enlace a «Caja y deudas», donde
+       está el detalle: un resumen, no el protagonista de la pantalla. */
     .franja-caja {
       display: flex;
       flex-wrap: wrap;
@@ -60,90 +83,32 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       gap: 12px;
       margin-bottom: 16px;
     }
+    /* Las tres del mismo ancho (180 px) mientras la cifra quepa; una cifra más larga ensancha su
+       tarjeta en vez de salirse de ella. Así las tres y el enlace caben en un renglón desde una
+       tablet parada. */
     .franja-item {
-      flex: 1 1 200px;
-      padding: 10px 14px 10px 22px;
-      color: inherit;
-      text-decoration: none;
-
-      .titulo {
-        display: block;
-        padding-right: 44px;
-        font-size: 0.72rem;
-        font-weight: 600;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--mat-sys-on-surface-variant);
-      }
-      .valor {
-        display: block;
-        margin-top: 2px;
-        font-size: 1.35rem;
-        font-weight: 700;
-        font-variant-numeric: tabular-nums;
-      }
-      .icono { top: 50%; transform: translateY(-50%); }
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      flex: 0 0 auto;
+      min-width: 180px;
+      box-sizing: border-box;
+      padding: 8px 14px;
+    }
+    .franja-item .titulo {
+      font-size: 0.8rem;
+      font-weight: 500;
+      line-height: 1.3;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .franja-item .valor {
+      margin-top: 2px;
+      font-size: 1.25rem;
+      font-weight: 600;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
     }
     .franja-enlace { align-self: center; }
-
-    /* La ruta no se parte en dos renglones: «Nápoles → Cali» se lee de un golpe. En el celular
-       sí puede partirse: la ficha es angosta y un nombre largo no debe salirse de ella. */
-    @media (min-width: 701px) {
-      td[data-label='Ruta'] { white-space: nowrap; }
-    }
-
-    /* Filtros plegables: en escritorio todo a la vista (el contenedor no genera caja) y sin el
-       botón «Filtros»; en el celular lo gobierna _transporte-movil.scss. */
-    .filtros-extra { display: contents; }
-    .btn-filtros { display: none; }
-    .btn-filtros .contador-filtros {
-      display: inline-grid;
-      place-items: center;
-      min-width: 20px;
-      height: 20px;
-      margin-left: 6px;
-      padding: 0 6px;
-      border-radius: 10px;
-      font-size: 0.72rem;
-      font-weight: 700;
-      background: var(--mat-sys-primary);
-      color: var(--mat-sys-on-primary);
-    }
-
-    /* En el celular la franja de la caja va en dos columnas (la cuarta casilla es el enlace). */
-    @media (max-width: 700px) {
-      .franja-caja {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 10px;
-        margin-bottom: 12px;
-      }
-      .franja-item { padding: 10px 10px 9px 16px; }
-      .franja-item .titulo { padding-right: 30px; font-size: 0.64rem; letter-spacing: 0.04em; }
-      .franja-item .valor { font-size: 1.12rem; overflow-wrap: anywhere; }
-      .franja-enlace {
-        align-self: stretch;
-        justify-content: center;
-        min-height: 56px;
-        border-radius: 14px;
-        border: 1px dashed var(--mat-sys-outline-variant);
-      }
-      .franja-aviso { flex-wrap: wrap; }
-      .chip-puso { margin: 3px 0 0; white-space: normal; }
-    }
-
-    /* El botón de eliminar no grita: gris hasta que se le acerca el cursor. */
-    .table-card th.col-acciones,
-    .table-card td.col-acciones { width: 56px; padding-right: 8px; }
-    .table-card td.col-acciones button { color: var(--mat-sys-on-surface-variant); }
-    .table-card td.col-acciones button:hover,
-    .table-card td.col-acciones button:focus-visible { color: var(--mat-sys-error); }
-    /* En el celular la fila es una tarjeta: el botón vuelve a ocupar su ancho y queda a la derecha. */
-    @media (max-width: 700px) {
-      .table-card th.col-acciones,
-      .table-card td.col-acciones { width: auto; padding-right: 0; }
-    }
-    .negativa { color: var(--mat-sys-error); }
     .franja-aviso {
       display: flex;
       align-items: center;
@@ -153,19 +118,120 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       color: var(--mat-sys-on-surface-variant);
     }
 
-    /* "Chofer puso $X": en el viaje alguien puso plata que no salió de la caja (o quedó fiada). */
-    .chip-puso {
-      display: inline-block;
-      margin: 2px 0 0 6px;
-      padding: 1px 9px;
-      border-radius: 12px;
+    /* -------------------------------------------------------------------- filtros */
+    /* Desde una tablet parada (701 px) cada filtro a su medida: los cuatro campos caben en un renglón
+       y los rangos rápidos van debajo (con 260 px cada uno eran tres renglones). La hoja global los
+       apila por debajo de 900 px, pensando en barras con más filtros: aquí no hace falta. En el
+       celular los acomoda _transporte-movil.scss. */
+    @media (min-width: 701px) {
+      .page-toolbar .campo-buscar { flex: 0 1 250px; }
+      .page-toolbar .campo-estado { flex: 0 1 150px; }
+      .page-toolbar .campo-vehiculo { flex: 0 1 190px; }
+      .page-toolbar .campo-fecha { flex: 0 1 160px; }
+    }
+    @media (min-width: 701px) and (max-width: 900px) {
+      .page-toolbar { flex-direction: row; align-items: center; }
+      .page-toolbar .mat-mdc-form-field { width: auto; }
+    }
+
+    /* ---------------------------------------------------------------------- tabla */
+    /* La ruta no se parte en dos renglones: «Nápoles → Cali» se lee de un golpe. En el celular sí
+       puede partirse: la ficha es angosta y un nombre largo no debe salirse de ella. */
+    @media (min-width: 701px) {
+      td[data-label='Ruta'] { white-space: nowrap; }
+    }
+
+    /* Las nueve columnas caben en el ancho de una pantalla de 1280 px (unos 980 px) sin barra
+       horizontal, aun con un viaje como el de Gucamayas ($ 5.004.000, por cobrar $ 2.064.000): menos
+       relleno a los lados de cada celda que el de Material. El relleno de arriba y abajo no cambia la
+       altura de una fila normal; solo separa del borde una cifra con su nota partida en dos renglones. */
+    @media (min-width: 701px) {
+      .table-card th.mat-mdc-header-cell { padding: 0 10px; }
+      .table-card td.mat-mdc-cell { padding: 6px 10px; }
+    }
+
+    /* En una tablet parada (701 a 900 px) la tabla también cabe, sin la barra de desplazamiento
+       que escondía la utilidad y el estado: la tabla se ajusta al ancho (la hoja global la deja a
+       su ancho natural), el conductor pasa a un renglón pequeño bajo la fecha, como en la ficha
+       del celular, y las notas pueden partirse antes de la cifra. */
+    @media (min-width: 701px) and (max-width: 900px) {
+      .table-card table { width: 100%; }
+      .table-card .mat-column-conductor { display: none; }
+      .conductor-salida {
+        display: block;
+        font-size: 0.75rem;
+        line-height: 1.3;
+        color: var(--mat-sys-on-surface-variant);
+      }
+      .conductor-salida .separador { display: none; }
+    }
+
+    /* La utilidad, el resultado del viaje, un punto más marcada que las otras cifras. */
+    .celda-utilidad { font-weight: 500; }
+
+    /* Nota pequeña bajo una cifra: «por cobrar $ X» bajo Ingresos, «chofer puso $ X» bajo Gastos.
+       Es un dato, no un estado: sin fondo ni color, atenuada. Puede partirse (solo antes de la cifra,
+       ver la plantilla): con fletes grandes o rutas largas la tabla sigue cabiendo en el ancho de la
+       pantalla en vez de sacar una barra de desplazamiento que esconde el estado. */
+    .nota {
+      display: block;
+      margin-top: 1px;
       font-size: 0.75rem;
-      line-height: 1.5;
-      white-space: nowrap;
-      font-weight: 500;
-      /* Ámbar suave: avisa sin gritar, y se lee igual en claro y en oscuro. */
-      background: color-mix(in srgb, #d99a00 20%, transparent);
-      color: color-mix(in srgb, #b07c00 62%, var(--mat-sys-on-surface));
+      font-weight: 400;
+      line-height: 1.3;
+      color: var(--mat-sys-on-surface-variant);
+    }
+
+    /* La papelera no grita: una papelera oscura en cada fila pesaba más que las cifras. Gris claro
+       (con el contraste que pide un control) y roja solo al apuntarle. */
+    .table-card th.col-acciones,
+    .table-card td.col-acciones { width: 56px; padding-right: 8px; }
+    .table-card td.col-acciones button { color: var(--mat-sys-outline); }
+    .table-card td.col-acciones button:hover,
+    .table-card td.col-acciones button:focus-visible { color: var(--mat-sys-error); }
+
+    /* ------------------------------------------------------------------- celular */
+    @media (max-width: 700px) {
+      /* El título y el «⋮» en un mismo renglón: «Nuevo viaje» es el botón flotante y no ocupa sitio
+         en el encabezado. (El renglón del título es del componente del encabezado: de ahí ::ng-deep.) */
+      .pagina-transporte app-page-header ::ng-deep .titulos { flex: 1 1 0; }
+      .pagina-transporte app-page-header .boton-mas.boton-mas {
+        flex: none;
+        --mat-icon-button-state-layer-size: 44px;
+      }
+
+      /* Las tres cifras de la caja en un solo renglón, más pequeñas, y el enlace debajo. */
+      .franja-caja {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .franja-item { min-width: 0; padding: 8px 10px; }
+      .franja-item .titulo { font-size: 0.72rem; line-height: 1.25; }
+      .franja-item .valor { font-size: 0.95rem; overflow-wrap: anywhere; }
+      .franja-enlace { grid-column: 1 / -1; justify-self: end; margin-top: -4px; }
+      .franja-aviso { flex-wrap: wrap; }
+
+      /* La ficha de cada viaje (ver el comentario de la tabla en la plantilla). La nota se parte en
+         dos renglones («por cobrar» / «$ 200.000»): la casilla es un tercio de la ficha. */
+      .solo-celular { display: inline; }
+      .num-ficha {
+        font-weight: 500;
+        color: var(--mat-sys-on-surface-variant);
+      }
+
+      /* La papelera, discreta: al pie y a la derecha, sin la raya que separa el pie y sin agregar
+         un renglón alto (el botón invade el relleno de la ficha, no las cifras). Sin permiso de
+         eliminar la casilla queda vacía y no ocupa nada. */
+      .table-card th.col-acciones,
+      .table-card td.col-acciones { width: auto; padding-right: 0; }
+      .pagina-transporte .table-card.fichas td.mat-mdc-cell.col-acciones.col-acciones {
+        margin: -8px -10px -8px 0;
+        padding: 0;
+        border-top: 0;
+      }
+      .pagina-transporte .table-card.fichas td.mat-mdc-cell.col-acciones:empty { display: none; }
     }
   `],
 })
@@ -180,10 +246,6 @@ export class ViajeListPage implements OnInit {
   private readonly router = inject(Router);
 
   readonly etiquetasEstado = ETIQUETAS_ESTADO_VIAJE;
-  readonly columnas = [
-    'numero', 'fecha_salida', 'ruta', 'vehiculo', 'conductor',
-    'ingresos', 'cobrado', 'gastos', 'utilidad', 'estado', 'acciones',
-  ];
   readonly filas = signal<Viaje[]>([]);
   readonly orden = signal<Sort>({ active: '', direction: '' });
   readonly filasOrdenadas = computed(() =>
@@ -192,7 +254,6 @@ export class ViajeListPage implements OnInit {
       vehiculo: (f) => f.vehiculo_placa,
       conductor: (f) => f.conductor_nombre,
       ingresos: (f) => Number(f.total_ingresos),
-      cobrado: (f) => Number(f.total_cobrado ?? 0),
       gastos: (f) => Number(f.total_gastos_viaje),
       utilidad: (f) => Number(f.utilidad),
     }),
@@ -205,8 +266,48 @@ export class ViajeListPage implements OnInit {
    */
   readonly errorCarga = signal<string | null>(null);
   readonly vehiculos = signal<Vehiculo[]>([]);
+  /**
+   * Si ya se sabe qué vehículos hay. Mientras la lista llega, lo del vehículo no se pinta: con un
+   * solo camión (lo de siempre) la columna y el filtro aparecerían y desaparecerían al instante. Si
+   * la consulta falla se muestra todo, como con varios vehículos.
+   */
+  private readonly vehiculosSabidos = signal<'cargando' | 'listos' | 'fallo'>('cargando');
   readonly page = signal(1);
   readonly pageSize = signal(20);
+
+  /**
+   * ¿Se ven la columna «Vehículo» y el filtro? El dueño tiene un camión: con un solo vehículo, y
+   * todos los viajes a la vista de él, la columna repetiría la misma placa en cada fila y el filtro
+   * no tendría qué escoger. Con dos o más vehículos, o con algún viaje de otro (uno ya inactivo,
+   * por ejemplo), todo vuelve a verse.
+   */
+  readonly mostrarVehiculo = computed(() => {
+    const sabidos = this.vehiculosSabidos();
+    if (sabidos === 'cargando') return false;
+    if (sabidos === 'fallo') return true;
+    const vehiculos = this.vehiculos();
+    if (vehiculos.length !== 1) return true;
+    return this.filas().some((fila) => fila.vehiculo_id !== vehiculos[0].id);
+  });
+
+  /**
+   * Las columnas que dicen algo en las filas a la vista. «Cobrado» ya no está: lo que se mira de un
+   * vistazo es lo que FALTA cobrar, y va como una línea pequeña bajo Ingresos, solo en el viaje que
+   * lo tiene. «Vehículo» sale con más de un vehículo (ver `mostrarVehiculo`) y «Conductor» si algún
+   * viaje a la vista lo tiene anotado. Nº, salida, ruta, las cifras, el estado y las acciones se ven
+   * siempre.
+   */
+  readonly columnas = computed(() => {
+    const filas = this.filas();
+    const columnas = ['numero', 'fecha_salida', 'ruta'];
+    if (this.mostrarVehiculo()) columnas.push('vehiculo');
+    // Sin filas (cargando, o sin viajes) se deja: no tiene que aparecer de golpe al llegar los viajes.
+    if (filas.length === 0 || filas.some((fila) => !!fila.conductor_nombre?.trim())) {
+      columnas.push('conductor');
+    }
+    columnas.push('ingresos', 'gastos', 'utilidad', 'estado', 'acciones');
+    return columnas;
+  });
 
   /**
    * La caja de la turbo HOY (con el filtro de vehículo): se pinta arriba de la lista para ver de
@@ -240,7 +341,11 @@ export class ViajeListPage implements OnInit {
       .pipe(takeUntilDestroyed())
       .subscribe(() => void this.cargarCaja());
     firstValueFrom(this.vehiculosService.list({ page_size: 100, estado: 'activo' })).then(
-      (pagina) => this.vehiculos.set(pagina.items),
+      (pagina) => {
+        this.vehiculos.set(pagina.items);
+        this.vehiculosSabidos.set('listos');
+      },
+      () => this.vehiculosSabidos.set('fallo'),
     );
   }
 
@@ -314,6 +419,14 @@ export class ViajeListPage implements OnInit {
     ).length;
   }
 
+  /**
+   * El filtro «Vehículo» se esconde junto con la columna… salvo que tenga uno puesto (de otra
+   * visita, por ejemplo): escondido no se podría ver ni quitar, y cambia la lista y la caja de arriba.
+   */
+  mostrarFiltroVehiculo(): boolean {
+    return this.mostrarVehiculo() || !!this.vehiculoId.value;
+  }
+
   /** Vuelve a la lista completa: sin búsqueda, estado, vehículo ni fechas. */
   limpiarFiltros(): void {
     this.limpiando = true;
@@ -372,6 +485,21 @@ export class ViajeListPage implements OnInit {
     return Number(valor) < 0;
   }
 
+  /**
+   * Lo que los clientes todavía deben de ESTE viaje: `saldo_cartera`, que el servidor suma flete
+   * por flete (lo pendiente y lo abonado a medias). El queso propio no se cobra y un flete anulado
+   * ya no se debe, así que no entran; un viaje anulado da 0 (sus fletes quedan anulados). No se
+   * calcula «ingresos − cobrado»: esa resta contaría el queso propio como plata por cobrar.
+   */
+  porCobrar(viaje: Viaje): number {
+    return aNumero(viaje.saldo_cartera);
+  }
+
+  /** La nota «por cobrar» sale solo si falta cobrar algo: un «por cobrar $ 0» no dice nada. */
+  hayPorCobrar(viaje: Viaje): boolean {
+    return centavos(this.porCobrar(viaje)) > 0;
+  }
+
   /** Lo que el chofer puso de su bolsillo en el viaje (lo que puso, no lo que se le debe hoy). */
   puestoPorChofer(viaje: Viaje): number {
     return aNumero(viaje.puesto_por_conductor);
@@ -387,12 +515,13 @@ export class ViajeListPage implements OnInit {
   }
 
   /**
-   * Lo que explica cada chip («Chofer puso», «Quesera puso», «Fiado»). La cifra del chip es lo que
-   * se puso EN EL VIAJE, no lo que se debe hoy: pudo devolverse después con «Pagar deuda». Por eso
-   * el texto no afirma una deuda vigente y manda a «Caja y deudas», que es donde está. En un viaje
-   * anulado lo dice: ahí esos gastos ya no cuentan en las deudas de la turbo.
+   * Lo que explica cada nota de quién puso la plata («chofer puso», «quesera puso», «fiado»). La
+   * cifra de la nota es lo que se puso EN EL VIAJE, no lo que se debe hoy: pudo devolverse después
+   * con «Pagar deuda». Por eso el texto no afirma una deuda vigente y manda a «Caja y deudas», que
+   * es donde está. En un viaje anulado lo dice: ahí esos gastos ya no cuentan en las deudas de la
+   * turbo.
    */
-  ayudaChip(viaje: Viaje, quien: 'chofer' | 'quesera' | 'fiado'): string {
+  ayudaQuienPuso(viaje: Viaje, quien: 'chofer' | 'quesera' | 'fiado'): string {
     if (viaje.estado === 'anulado') {
       const que = {
         chofer: 'lo que puso el chofer',

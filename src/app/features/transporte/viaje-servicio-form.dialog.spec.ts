@@ -108,6 +108,27 @@ describe('ViajeServicioFormDialog: crear clientes desde el servicio', () => {
     expect(clientes.create).not.toHaveBeenCalled();
   });
 
+  it('con el panelito abierto sigue habiendo UN solo botón relleno («Guardar»); «Crear y elegir» va con borde', async () => {
+    await abrir();
+    botonDe('Crear cliente nuevo')!.click();
+    await estabilizar();
+
+    const raiz = fixture.nativeElement as HTMLElement;
+    const rellenos = Array.from(raiz.querySelectorAll('button[mat-flat-button]'));
+    expect(rellenos.map((b) => (b.textContent ?? '').trim())).toEqual(['Guardar']);
+    expect(botonDe('Crear y elegir')!.hasAttribute('mat-stroked-button')).toBeTrue();
+    // El panelito no repite con una pista lo que ya dice su botón.
+    expect(raiz.querySelector('.nuevo-cliente mat-hint')).toBeNull();
+
+    // Y sigue creando y eligiendo, como siempre.
+    dialogo.nombreNuevo.setValue('Tomates Don Hernando');
+    await estabilizar();
+    botonDe('Crear y elegir')!.click();
+    await estabilizar();
+    expect(clientes.create).toHaveBeenCalledOnceWith({ nombre: 'Tomates Don Hernando' });
+    expect(dialogo.form.controls.cliente_id.value).toBe('c-nuevo');
+  });
+
   it('sin permiso para crear clientes no aparece el botón', async () => {
     await abrir([], false);
     expect(botonDe('Crear cliente nuevo')).toBeNull();
@@ -241,5 +262,24 @@ describe('ViajeServicioFormDialog: crear clientes desde el servicio', () => {
     await estabilizar();
     expect(dialogo.avisoCredito()).toBeFalse();
     expect(botonDe('en el directorio y dejarlo a crédito')).toBeNull();
+  });
+
+  it('ocasional en un flete nuevo: la regla la dice el aviso de «Pagado de contado», sin pista repetida', async () => {
+    await abrir();
+    dialogo.form.patchValue({ modo_cliente: 'ocasional', cliente_nombre: 'Doña Rosa', pagado_de_contado: false });
+    await estabilizar();
+
+    const raiz = fixture.nativeElement as HTMLElement;
+    const aviso = (): string => (raiz.querySelector('.aviso')?.textContent ?? '').replace(/\s+/g, ' ');
+    expect(aviso()).toContain('Un cliente ocasional no puede quedar a crédito');
+    // Antes lo mismo se decía también como pista bajo el nombre.
+    expect(raiz.querySelectorAll('mat-hint').length).toBe(0);
+    expect(raiz.textContent ?? '').not.toContain('Los fletes a crédito van al directorio');
+
+    // De contado: ni aviso ni pista, nada que corregir.
+    dialogo.form.patchValue({ pagado_de_contado: true });
+    await estabilizar();
+    expect(aviso()).toBe('');
+    expect(raiz.querySelectorAll('mat-hint').length).toBe(0);
   });
 });

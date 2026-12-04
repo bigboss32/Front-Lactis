@@ -95,8 +95,12 @@ class CajaFalsa {
     .and.callFake((): Observable<MovimientoTurbo> => this.respuestaRegistro);
 }
 
+const OTRO: Vehiculo = { ...VEHICULO, id: 'veh-2', placa: 'XYZ987', nombre: null };
+
 class VehiculosFalsos {
-  list = (): Observable<Page<Vehiculo>> => of(pagina([VEHICULO]));
+  /** Los vehículos activos; cada prueba los cambia antes de abrir el diálogo. */
+  items: Vehiculo[] = [VEHICULO];
+  list = (): Observable<Page<Vehiculo>> => of(pagina(this.items));
 }
 
 describe('MovimientoFormDialog', () => {
@@ -110,10 +114,11 @@ describe('MovimientoFormDialog', () => {
 
   const abrir = async (
     data: MovimientoFormData | null,
-    preparar?: (caja: CajaFalsa) => void,
+    preparar?: (caja: CajaFalsa, vehiculos: VehiculosFalsos) => void,
   ): Promise<void> => {
     caja = new CajaFalsa();
-    preparar?.(caja);
+    const vehiculos = new VehiculosFalsos();
+    preparar?.(caja, vehiculos);
     cerrar = jasmine.createSpy('close');
     avisar = jasmine.createSpy('open');
     teclas = new Subject<KeyboardEvent>();
@@ -134,7 +139,7 @@ describe('MovimientoFormDialog', () => {
         },
         { provide: MatSnackBar, useValue: { open: avisar } },
         { provide: CajaTurboService, useValue: caja },
-        { provide: VehiculosService, useValue: new VehiculosFalsos() },
+        { provide: VehiculosService, useValue: vehiculos },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(MovimientoFormDialog);
@@ -165,6 +170,20 @@ describe('MovimientoFormDialog', () => {
   const ponerValor = async (valor: number | null): Promise<void> => {
     dialogo.form.controls.valor.setValue(valor);
     await estabilizar();
+  };
+
+  /** El campo «Vehículo» (null si no se muestra). */
+  const campoVehiculo = (): HTMLElement | null =>
+    fixture.nativeElement.querySelector('mat-select[formcontrolname="vehiculo_id"]');
+
+  /** Las pistas que se ven debajo del campo que tiene ese `formcontrolname`. */
+  const pistasDe = (control: string): string[] => {
+    const campo = (fixture.nativeElement as HTMLElement)
+      .querySelector(`[formcontrolname="${control}"]`)
+      ?.closest('mat-form-field');
+    return (Array.from(campo?.querySelectorAll('mat-hint') ?? []) as HTMLElement[]).map((p) =>
+      (p.textContent ?? '').replace(/ /g, ' ').trim(),
+    );
   };
 
   describe('pagar una deuda', () => {
@@ -604,6 +623,71 @@ describe('MovimientoFormDialog', () => {
       expect(dialogo.form.dirty).toBeFalse();
       teclas.next(new KeyboardEvent('keydown', { key: 'Escape' }));
       expect(cerrar).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('lo que se ve (poco texto, nada de sobra)', () => {
+    it('cada opción lleva su ayuda corta, que sigue diciendo qué pasa con la caja y con la deuda', async () => {
+      await abrir(null);
+      const ayudas = (Array.from(fixture.nativeElement.querySelectorAll('.ayuda-tipo')) as HTMLElement[]).map(
+        (a) => a.textContent?.trim(),
+      );
+      expect(ayudas).toEqual([
+        'Entra a la caja y la turbo queda debiéndola.',
+        'Sale de la caja y baja la deuda.',
+        'Entra a la caja y no queda como deuda.',
+        'Sale de la caja; no es el pago de una deuda.',
+      ]);
+    });
+
+    it('con un solo vehículo (la turbo) no muestra el campo «Vehículo», y el movimiento igual va a ese vehículo', async () => {
+      await abrir(null);
+      expect(dialogo.mostrarVehiculo()).toBeFalse();
+      expect(campoVehiculo()).toBeNull();
+      await ponerValor(80000);
+      await dialogo.guardar();
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.vehiculo_id).toBe('veh-1');
+    });
+
+    it('con dos vehículos el campo vuelve a verse y hay que elegir', async () => {
+      await abrir(null, (_, v) => (v.items = [VEHICULO, OTRO]));
+      expect(dialogo.mostrarVehiculo()).toBeTrue();
+      expect(campoVehiculo()).not.toBeNull();
+      await ponerValor(80000);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+
+    it('si el vehículo que viene de la pantalla no es el único de la lista (uno inactivo), el campo se ve', async () => {
+      await abrir({ tipo: 'prestamo', vehiculoId: 'veh-viejo' });
+      expect(dialogo.form.controls.vehiculo_id.value).toBe('veh-viejo');
+      expect(campoVehiculo()).not.toBeNull();
+    });
+
+    it('mientras llega la lista de vehículos el campo no aparece (para no aparecer y desaparecer)', async () => {
+      await abrir(null, (_, v) => (v.list = () => NEVER));
+      expect(campoVehiculo()).toBeNull();
+      expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+
+    it('primero quién y cuánto; la fecha y el método, que casi siempre quedan como vienen, después', async () => {
+      await abrir({ tipo: 'prestamo', vehiculoId: 'veh-1' });
+      const orden = (Array.from(fixture.nativeElement.querySelectorAll('[formcontrolname]')) as HTMLElement[]).map(
+        (e) => e.getAttribute('formcontrolname'),
+      );
+      expect(orden).toEqual(['tipo', 'contraparte', 'valor', 'fecha', 'metodo', 'concepto']);
+    });
+
+    it('el concepto no lleva pista: su nombre ya dice que es opcional', async () => {
+      await abrir({ tipo: 'prestamo', vehiculoId: 'veh-1' });
+      expect(pistasDe('concepto')).toEqual([]);
+      expect(texto()).toContain('Concepto (opcional)');
+    });
+
+    it('en un pago lo que se debe va debajo del valor (donde evita pagar de más), no también bajo «¿A quién le paga?»', async () => {
+      await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera' });
+      expect(pistasDe('deuda')).toEqual([]);
+      expect(pistasDe('valor')).toEqual(['Debe $ 250.000']);
     });
   });
 });

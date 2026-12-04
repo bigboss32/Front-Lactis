@@ -62,6 +62,18 @@ const METODOS = [
 ];
 
 /**
+ * La ayuda de cada opción, más corta que la de `FRASES_MOVIMIENTO` para que en el celular quepa en
+ * un renglón. Dice lo mismo: «la caja» es la de la turbo, que es de lo único que trata este diálogo
+ * (la propia frase del retiro ya dice «Saqué utilidades de la caja»).
+ */
+const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
+  prestamo: 'Entra a la caja y la turbo queda debiéndola.',
+  pago: 'Sale de la caja y baja la deuda.',
+  aporte: 'Entra a la caja y no queda como deuda.',
+  retiro: 'Sale de la caja; no es el pago de una deuda.',
+};
+
+/**
  * Registra un movimiento de la cuenta de la turbo, con frases en vez de términos de contador:
  *   · «Le presté plata a la turbo»  → entra a la caja y la turbo queda debiendo.
  *   · «La turbo paga lo que debe»   → sale de la caja y baja la deuda.
@@ -97,24 +109,22 @@ const METODOS = [
           }
         </mat-radio-group>
 
-        <mat-form-field>
-          <mat-label>Vehículo</mat-label>
-          <mat-select formControlName="vehiculo_id" required>
-            @for (vehiculo of vehiculos(); track vehiculo.id) {
-              <mat-option [value]="vehiculo.id">
-                {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
-              </mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
+        <!-- Con un solo camión no hay nada que elegir: ver mostrarVehiculo. -->
+        @if (mostrarVehiculo()) {
+          <mat-form-field>
+            <mat-label>Vehículo</mat-label>
+            <mat-select formControlName="vehiculo_id" required>
+              @for (vehiculo of vehiculos(); track vehiculo.id) {
+                <mat-option [value]="vehiculo.id">
+                  {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
+                </mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        }
 
-        <mat-form-field>
-          <mat-label>Fecha</mat-label>
-          <input matInput [matDatepicker]="pFecha" (click)="pFecha.open()" formControlName="fecha" required />
-          <mat-datepicker-toggle matSuffix [for]="pFecha" />
-          <mat-datepicker #pFecha />
-        </mat-form-field>
-
+        <!-- Primero lo que hay que decir (quién y cuánto); la fecha y el método, que casi siempre se
+             quedan como vienen (hoy, en efectivo), van después. -->
         @if (tipoActual() === 'pago') {
           @if (cargandoEstado()) {
             <p class="full nota" role="status">Consultando lo que debe la turbo…</p>
@@ -130,6 +140,8 @@ const METODOS = [
               La turbo no le debe nada a nadie en este vehículo: no hay nada que pagar.
             </p>
           } @else if (vehiculoActual()) {
+            <!-- Sin pista: lo que se debe ya se lee en la opción elegida («… — debe $X») y otra vez
+                 debajo del valor, que es donde evita pagar de más. -->
             <mat-form-field class="full">
               <mat-label>¿A quién le paga la turbo?</mat-label>
               <mat-select formControlName="deuda" required>
@@ -139,9 +151,6 @@ const METODOS = [
                   </mat-option>
                 }
               </mat-select>
-              @if (deudaElegida()) {
-                <mat-hint>Debe {{ deudaActual() | money: true }}</mat-hint>
-              }
             </mat-form-field>
             @if (avisoSinDeuda(); as aviso) {
               <p class="full aviso" role="status">{{ aviso }}</p>
@@ -205,6 +214,13 @@ const METODOS = [
         }
 
         <mat-form-field>
+          <mat-label>Fecha</mat-label>
+          <input matInput [matDatepicker]="pFecha" (click)="pFecha.open()" formControlName="fecha" required />
+          <mat-datepicker-toggle matSuffix [for]="pFecha" />
+          <mat-datepicker #pFecha />
+        </mat-form-field>
+
+        <mat-form-field>
           <mat-label>Método</mat-label>
           <mat-select formControlName="metodo">
             @for (metodo of metodos; track metodo.valor) {
@@ -214,9 +230,8 @@ const METODOS = [
         </mat-form-field>
 
         <mat-form-field class="full">
-          <mat-label>Concepto</mat-label>
+          <mat-label>Concepto (opcional)</mat-label>
           <input matInput formControlName="concepto" maxlength="300" />
-          <mat-hint>Opcional; para acordarse de qué fue</mat-hint>
         </mat-form-field>
       </form>
     </mat-dialog-content>
@@ -234,9 +249,8 @@ const METODOS = [
     </mat-dialog-actions>
   `,
   styles: `
-    // Espacio extra entre filas: las pistas ocupan una línea más.
-    .form-grid { row-gap: 22px; }
-
+    // (Sin espacio extra entre las filas del formulario: la única pista, «Debe $X» debajo del valor,
+    // cabe en un renglón.)
     .tipos { display: grid; gap: 4px; }
     .opcion-tipo { display: block; }
     .frase { display: block; font-weight: 500; }
@@ -293,10 +307,12 @@ export class MovimientoFormDialog {
   private readonly snackbar = inject(MatSnackBar);
 
   readonly data = inject<MovimientoFormData>(MAT_DIALOG_DATA, { optional: true }) ?? {};
-  readonly frases = FRASES_MOVIMIENTO;
+  readonly frases = FRASES_MOVIMIENTO.map((opcion) => ({ ...opcion, ayuda: AYUDA_CORTA[opcion.tipo] }));
   readonly metodos = METODOS;
 
   readonly vehiculos = signal<Vehiculo[]>([]);
+  /** Ya llegó la lista de vehículos (o falló): mientras tanto no se le pide a nadie que elija. */
+  readonly vehiculosCargados = signal(false);
   readonly guardando = signal(false);
   /** Cómo está la turbo hoy (sin corte de fecha) para el vehículo elegido. */
   readonly estado = signal<EstadoCajaTurbo | null>(null);
@@ -334,6 +350,18 @@ export class MovimientoFormDialog {
   readonly titulo = computed(
     () => `Registrar ${ETIQUETAS_MOVIMIENTO[this.tipoActual()].toLowerCase()}`,
   );
+
+  /**
+   * El campo «Vehículo» solo se ve si hay algo que elegir. Con un solo vehículo (el caso real: la
+   * turbo) y ese mismo puesto, sobra. Se ve si hay dos o más, si no hay ninguno puesto, o si el que
+   * vino de la pantalla no es el de la lista (uno inactivo): no se registra plata a un vehículo que
+   * no está a la vista. Mientras llega la lista no se ve, para que no aparezca y desaparezca.
+   */
+  readonly mostrarVehiculo = computed(() => {
+    if (!this.vehiculosCargados()) return false;
+    const lista = this.vehiculos();
+    return !(lista.length === 1 && this.vehiculoActual() === lista[0].id);
+  });
 
   /** A quienes la turbo SÍ les debe hoy. */
   readonly pendientes = computed(() => deudasPendientes(this.estado()));
@@ -424,9 +452,11 @@ export class MovimientoFormDialog {
         if (!actual && pagina.items.length === 1) {
           this.form.controls.vehiculo_id.setValue(pagina.items[0].id);
         }
+        this.vehiculosCargados.set(true);
       },
       (err: unknown) => {
         this.vehiculos.set([]);
+        this.vehiculosCargados.set(true);
         // Sin la lista no se puede elegir el vehículo: se dice por qué, no un «Sin resultados».
         avisarErrorAlGuardar(this.snackbar, err, 'No fue posible cargar los vehículos');
       },

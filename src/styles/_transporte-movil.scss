@@ -234,7 +234,7 @@ $celular: 700px;
       .btn-filtros {
         display: inline-flex;
         grid-column: span 2;
-        height: 56px;
+        height: 44px;
         padding: 0 10px;
         gap: 2px;
       }
@@ -328,10 +328,9 @@ $celular: 700px;
 
       &::before {
         content: attr(data-label);
-        font-size: 0.66rem;
-        font-weight: 700;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
+        // En letra normal, como los encabezados de las tablas: en mayúsculas cada casilla «gritaba».
+        font-size: 0.74rem;
+        font-weight: 500;
         color: var(--mat-sys-on-surface-variant);
         white-space: nowrap;
       }
@@ -506,10 +505,8 @@ $celular: 700px;
       &:empty { display: none; }
       &::before {
         content: attr(data-label);
-        font-size: 0.62rem;
-        font-weight: 700;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
+        font-size: 0.72rem;
+        font-weight: 500;
         color: var(--mat-sys-on-surface-variant);
       }
       &.num { text-align: left; }

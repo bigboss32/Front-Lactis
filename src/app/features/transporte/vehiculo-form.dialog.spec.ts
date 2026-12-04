@@ -182,5 +182,59 @@ describe('VehiculoFormDialog', () => {
       expect(dialogo.form.controls.observaciones.hasError('maxlength')).toBeTrue();
       expect(botonGuardar().disabled).toBeTrue();
     });
+
+    it('la capacidad en cero lo dice al salir del campo (y solo entonces): mayor que cero, o vacía', async () => {
+      await abrir({ item: VEHICULO });
+      const aviso = (): string =>
+        (fixture.nativeElement.querySelector('mat-error')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      expect(aviso()).toBe('');
+
+      await escribir('capacidad_kg', '0');
+
+      expect(dialogo.form.controls.capacidad_kg.touched).toBeTrue();
+      expect(aviso()).toBe('Mayor que cero, o vacía si no se sabe');
+      expect(botonGuardar().disabled).toBeTrue();
+    });
+  });
+
+  describe('menos texto a la vista', () => {
+    it('sin pistas debajo de los campos; el nombre lleva su ejemplo dentro', async () => {
+      await abrir(null);
+      expect(fixture.nativeElement.querySelectorAll('mat-hint').length).toBe(0);
+      expect(campo('nombre').placeholder).toBe('Ej.: la turbo');
+    });
+
+    it('arriba lo de todos los días: placa, nombre, tarifa y odómetro; después la ficha', async () => {
+      await abrir(null);
+      const orden = Array.from(
+        fixture.nativeElement.querySelectorAll('[formcontrolname]') as NodeListOf<HTMLElement>,
+      ).map((e) => e.getAttribute('formcontrolname'));
+      expect(orden).toEqual([
+        'placa',
+        'nombre',
+        'tarifa_kilo',
+        'odometro_actual',
+        'marca',
+        'linea',
+        'anio',
+        'capacidad_kg',
+        'observaciones',
+      ]);
+    });
+
+    it('para qué sirven la tarifa y el odómetro va plegado (cerrado), y el texto sigue en el diálogo', async () => {
+      await abrir(null);
+      const plegado = fixture.nativeElement.querySelector('details.explicacion') as HTMLDetailsElement | null;
+      expect(plegado).not.toBeNull();
+      expect(plegado!.open).toBeFalse();
+      expect((plegado!.querySelector('summary')?.textContent ?? '').trim()).toBe(
+        '¿Para qué sirven la tarifa y el odómetro?',
+      );
+      const texto = (plegado!.textContent ?? '').replace(/\s+/g, ' ');
+      expect(texto).toContain('La tarifa por kilo se sugiere en los fletes');
+      expect(texto).toContain('Admite centavos con coma');
+      expect(texto).toContain('El odómetro se actualiza solo');
+      expect(texto).toContain('Aquí se corrige a mano');
+    });
   });
 });

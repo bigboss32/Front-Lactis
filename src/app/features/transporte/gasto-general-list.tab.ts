@@ -26,8 +26,9 @@ import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso } from '../../shared/date-utils';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
-import { etiquetaPagador, hayPagoAjeno } from './caja-calculos';
-import { PagoChip } from './pago-chip';
+import { etiquetaPagador, explicacionPagador, hayPagoAjeno } from './caja-calculos';
+import { ESTILOS_BARRA_FILTROS, ESTILOS_TABLAS } from './estilos-transporte';
+import { ESTILOS_PESTANA_MANTENIMIENTO } from './mantenimiento-list.tab';
 import {
   CATEGORIAS_GASTO_VEHICULO,
   ETIQUETAS_CATEGORIA_GASTO,
@@ -47,10 +48,10 @@ import { VehiculosService } from './vehiculos.service';
     ReactiveFormsModule, DatePipe, MatCardModule, MatTableModule, MatPaginatorModule,
     MatFormFieldModule, MatInputModule, MatSelectModule, MatButtonModule,
     MatIconModule, MatProgressBarModule, MatTooltipModule, MatDatepickerModule,
-    MoneyPipe, HasPermissionDirective, RangoFechasRapido, PagoChip,
+    MoneyPipe, HasPermissionDirective, RangoFechasRapido,
   ],
   templateUrl: './gasto-general-list.tab.html',
-  styles: `
+  styles: [ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, ESTILOS_PESTANA_MANTENIMIENTO, `
     :host { display: block; padding-top: 8px; }
 
     @media (max-width: 700px) {
@@ -58,7 +59,7 @@ import { VehiculosService } from './vehiculos.service';
       // El valor es la cifra que se busca al recorrer la lista: arriba a la derecha, sin partirse.
       .table-card.fichas td.cifra-ficha.mat-mdc-cell { white-space: nowrap; font-size: 1rem; font-weight: 700; }
     }
-  `,
+  `],
 })
 export class GastoGeneralListTab implements OnInit {
   private readonly servicio = inject(TransporteGastosService);
@@ -72,11 +73,24 @@ export class GastoGeneralListTab implements OnInit {
   readonly categorias = CATEGORIAS_GASTO_VEHICULO;
   readonly etiquetasCategoria = ETIQUETAS_CATEGORIA_GASTO;
   readonly filas = signal<VehiculoGasto[]>([]);
-  /** La columna «Pagó» solo sale cuando alguna fila no la pagó la caja de la turbo. */
+  /**
+   * Las columnas que dicen algo en las filas a la vista. El concepto, el odómetro y el adjunto que
+   * nadie llenó no salen: una columna entera de «—» solo estorba. «Vehículo» no sale con un solo
+   * vehículo, y «Pagó» solo cuando alguna fila no la pagó la caja de la turbo. Fecha, categoría,
+   * valor y acciones se ven siempre.
+   */
   readonly columnas = computed(() => {
-    const base = ['fecha', 'vehiculo', 'categoria', 'concepto', 'valor'];
-    if (hayPagoAjeno(this.filas())) base.push('pago');
-    return [...base, 'odometro', 'adjunto', 'acciones'];
+    const filas = this.filas();
+    const columnas = ['fecha'];
+    if (this.mostrarVehiculo()) columnas.push('vehiculo');
+    columnas.push('categoria');
+    if (filas.some((fila) => !!fila.concepto?.trim())) columnas.push('concepto');
+    columnas.push('valor');
+    if (hayPagoAjeno(filas)) columnas.push('pago');
+    if (filas.some((fila) => fila.odometro != null)) columnas.push('odometro');
+    if (filas.some((fila) => !!fila.adjunto_url)) columnas.push('adjunto');
+    columnas.push('acciones');
+    return columnas;
   });
   readonly total = signal(0);
   readonly cargando = signal(false);
@@ -87,7 +101,30 @@ export class GastoGeneralListTab implements OnInit {
   readonly errorCarga = signal<string | null>(null);
   readonly page = signal(1);
   readonly pageSize = signal(20);
+  /**
+   * El paginador solo hace falta si no caben todos en una página: con todo a la vista solo diría
+   * «1 – 3 de 3» (y sin resultados, «0 de 0»). Si se quedó en una página después de la primera
+   * (se borró lo último de la última), sale para poder volver.
+   */
+  readonly hayVariasPaginas = computed(() => this.total() > this.pageSize() || this.page() > 1);
   readonly vehiculos = signal<Vehiculo[]>([]);
+  /** Ya llegó la lista de vehículos: hasta entonces no se sabe si hay uno o varios. */
+  private readonly vehiculosCargados = signal(false);
+
+  /**
+   * ¿Se ven el filtro y la columna «Vehículo»? El dueño tiene un camión: con un solo vehículo, y
+   * todas las filas de él, la columna repetiría la misma placa en cada renglón y el filtro no
+   * tendría qué elegir. Con dos o más vehículos, o con alguna fila de otro, se ven. Mientras la
+   * lista no llega tampoco (sin ella no hay placas que mostrar).
+   */
+  readonly mostrarVehiculo = computed(() => {
+    if (!this.vehiculosCargados()) return false;
+    const vehiculos = this.vehiculos();
+    if (vehiculos.length > 1) return true;
+    // Sin ningún vehículo registrado tampoco hay qué elegir (a menos que una fila sea de otro).
+    const unico = vehiculos[0]?.id;
+    return this.filas().some((fila) => fila.vehiculo_id !== unico);
+  });
 
   readonly buscar = new FormControl('', { nonNullable: true });
   readonly vehiculoId = new FormControl<string | null>(null);
@@ -108,10 +145,14 @@ export class GastoGeneralListTab implements OnInit {
     for (const control of filtros) {
       control.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.recargar());
     }
-    // Todos los vehículos (también inactivos): resuelven la placa de registros viejos.
-    firstValueFrom(this.vehiculosService.list({ page_size: 100 })).then((pagina) =>
-      this.vehiculos.set(pagina.items),
-    );
+    // Todos los vehículos (también inactivos): resuelven la placa de registros viejos. Si la lista
+    // no llega, la columna y el filtro «Vehículo» no salen: no habría placas que mostrar.
+    firstValueFrom(this.vehiculosService.list({ page_size: 100 }))
+      .then((pagina) => {
+        this.vehiculos.set(pagina.items);
+        this.vehiculosCargados.set(true);
+      })
+      .catch(() => undefined);
   }
 
   ngOnInit(): void {
@@ -158,9 +199,22 @@ export class GastoGeneralListTab implements OnInit {
     this.recargar();
   }
 
+  /**
+   * El filtro «Vehículo» también sale si quedó puesto (de otra visita, p. ej.) aunque haya un solo
+   * vehículo: escondido no se podría ver ni quitar.
+   */
+  mostrarFiltroVehiculo(): boolean {
+    return this.mostrarVehiculo() || this.vehiculoId.value !== null;
+  }
+
   /** Quién puso la plata cuando NO fue la caja de la turbo (vacío si la pagó la caja). */
   textoPago(gasto: VehiculoGasto): string | null {
     return etiquetaPagador(gasto.pagado_por, gasto.pagado_por_nombre);
+  }
+
+  /** Lo que dice el «Pagó» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
+  explicacionPago(gasto: VehiculoGasto): string | null {
+    return explicacionPagador(gasto.pagado_por, gasto.pagado_por_nombre);
   }
 
   async cargar(): Promise<void> {

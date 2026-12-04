@@ -179,6 +179,13 @@ describe('CuadreCajaDialog', () => {
       (b) => (b.textContent ?? '').includes(parte),
     );
 
+  const campoBanco = (): HTMLInputElement =>
+    fixture.nativeElement.querySelector('input[formcontrolname="saldo_real"]') as HTMLInputElement;
+
+  /** El campo «Vehículo» (null si no se muestra). */
+  const campoVehiculo = (): HTMLElement | null =>
+    fixture.nativeElement.querySelector('mat-select[formcontrolname="vehiculo_id"]');
+
   const ponerSaldo = async (valor: number | null): Promise<void> => {
     dialogo.form.controls.saldo_real.setValue(valor);
     await estabilizar();
@@ -216,6 +223,7 @@ describe('CuadreCajaDialog', () => {
       await abrir({}, (_, v) => (v.items = [VEHICULO, OTRO]));
       expect(dialogo.form.controls.vehiculo_id.value).toBeNull();
       expect(caja.estado).not.toHaveBeenCalled();
+      expect(campoVehiculo()).withContext('con dos vehículos hay que poder elegir').not.toBeNull();
       expect(texto()).toContain('Elija el vehículo para ver cuánto dice Lactis.');
       await ponerSaldo(450000);
       expect(dialogo.puedeGuardar()).toBeFalse();
@@ -258,6 +266,8 @@ describe('CuadreCajaDialog', () => {
       await abrir({ vehiculoId: 'veh-1' }, (c) => (c.respuestaEstado = of(estadoCon('-100000.00'))));
       expect(texto()).toMatch(/Lactis dice que debería haber -\s?\$\s?100\.000/);
       expect(texto()).toContain('Está en rojo');
+      // El rojo es solo para la cifra mala.
+      expect(fixture.nativeElement.querySelector('.recuadro strong').classList).toContain('negativa');
       await ponerSaldo(0);
       expect(texto()).toContain('Sobra $ 100.000 en el banco: se anotará un ajuste que mete $ 100.000 a la caja.');
       expect(dialogo.puedeGuardar()).toBeTrue();
@@ -267,9 +277,12 @@ describe('CuadreCajaDialog', () => {
   describe('la diferencia, en palabras', () => {
     it('falta plata en el banco: el ajuste la saca de la caja, y la caja queda en lo del banco', async () => {
       await abrir({ vehiculoId: 'veh-1' });
+      expect(fixture.nativeElement.querySelector('.recuadro strong').classList).not.toContain('negativa');
       await ponerSaldo(450000);
       const t = texto();
-      expect(t).toContain('En el banco hay $ 450.000.');
+      // La cifra del banco se lee en su campo, justo debajo de lo que dice Lactis: no se repite.
+      expect(campoBanco().value).toBe('450.000');
+      expect(t).not.toContain('En el banco hay');
       expect(t).toContain('Falta $ 50.000 en el banco: se anotará un ajuste que saca $ 50.000 de la caja.');
       expect(t).toContain(
         `La caja quedará en $ 450.000 al ${comoFecha(HOY)}. No cambia la utilidad de los viajes ni las deudas.`,
@@ -290,7 +303,8 @@ describe('CuadreCajaDialog', () => {
       await abrir({ vehiculoId: 'veh-1' });
       await ponerSaldo(500000);
       expect(texto()).toContain('Ya cuadra: no hay nada que ajustar.');
-      expect(texto()).toContain('La caja quedará en $ 500.000');
+      // No se anota nada: «la caja quedará en…» sobraría.
+      expect(texto()).not.toContain('La caja quedará en');
       expect(dialogo.puedeGuardar()).toBeFalse();
       expect(botonGuardar().disabled).toBeTrue();
       await dialogo.guardar();
@@ -545,6 +559,72 @@ describe('CuadreCajaDialog', () => {
       await ponerSaldo(450000);
       expect(texto()).toContain('La base está ocupada.');
       expect(texto()).not.toContain('Lactis dice que debería haber');
+      expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+  });
+
+  describe('lo que se ve (poco texto, nada de sobra)', () => {
+    it('arriba, una sola línea; el «¿Cuándo usarlo?» va plegado y sigue diciendo qué hacer si aparece lo que faltaba', async () => {
+      await abrir({ vehiculoId: 'veh-1' });
+      const raiz = fixture.nativeElement as HTMLElement;
+      expect(leer(raiz.querySelector('.intro .explica')?.textContent ?? '').trim()).toBe(
+        'Anote cuánto hay en el banco; la diferencia queda como un ajuste de la caja.',
+      );
+      const plegado = raiz.querySelector('details.explicacion') as HTMLDetailsElement;
+      expect(plegado).withContext('la explicación larga va plegada').not.toBeNull();
+      expect(plegado.open).toBeFalse();
+      expect(plegado.querySelector('summary')?.textContent?.trim()).toBe('¿Cuándo usarlo?');
+      // Plegada no es borrada: el texto sigue en la página.
+      const explicacion = leer(plegado.textContent ?? '').replace(/\s+/g, ' ');
+      expect(explicacion).toContain('es mejor registrarlo');
+      expect(explicacion).toContain('elimine el ajuste y registre lo que fue');
+    });
+
+    it('la única pista es la de la fecha (la nota dice «opcional» en su nombre)', async () => {
+      await abrir({ vehiculoId: 'veh-1' });
+      const pistas = Array.from(fixture.nativeElement.querySelectorAll('mat-hint')) as HTMLElement[];
+      expect(pistas.map((p) => p.textContent?.trim())).toEqual(['Saldo del banco al final de ese día']);
+      expect(texto()).toContain('Nota (opcional)');
+    });
+
+    it('el foco arranca en la cifra del banco, que es lo que hay que escribir', async () => {
+      await abrir({ vehiculoId: 'veh-1' });
+      expect(campoBanco().hasAttribute('cdkFocusInitial')).toBeTrue();
+    });
+
+    it('con un solo vehículo (la turbo) no muestra el campo «Vehículo», y el ajuste igual va a ese vehículo', async () => {
+      await abrir(null);
+      expect(dialogo.mostrarVehiculo()).toBeFalse();
+      expect(campoVehiculo()).toBeNull();
+      await ponerSaldo(450000);
+      await dialogo.guardar();
+      expect(enviado().vehiculo_id).toBe('veh-1');
+    });
+
+    it('con dos vehículos el campo vuelve a verse', async () => {
+      await abrir({ vehiculoId: 'veh-1' }, (_, v) => (v.items = [VEHICULO, OTRO]));
+      expect(dialogo.mostrarVehiculo()).toBeTrue();
+      expect(campoVehiculo()).not.toBeNull();
+    });
+
+    it('si el vehículo del filtro no es el único de la lista (uno inactivo), el campo se ve: no se cuadra a ciegas', async () => {
+      await abrir({ vehiculoId: 'veh-viejo' });
+      expect(dialogo.form.controls.vehiculo_id.value).toBe('veh-viejo');
+      expect(campoVehiculo()).not.toBeNull();
+    });
+
+    it('mientras llega la lista de vehículos no pide elegir uno: dice que está consultando', async () => {
+      await abrir({}, (_, v) => (v.list = () => NEVER));
+      expect(campoVehiculo()).toBeNull();
+      expect(texto()).toContain('Consultando cuánto dice Lactis…');
+      expect(texto()).not.toContain('Elija el vehículo');
+      expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+
+    it('si no se pudo traer la lista de vehículos, lo avisa y el campo se ve (vacío) para no esconder el problema', async () => {
+      await abrir({}, (_, v) => (v.list = () => throwError(() => new Error('sin red'))));
+      expect(avisar).toHaveBeenCalled();
+      expect(campoVehiculo()).not.toBeNull();
       expect(dialogo.puedeGuardar()).toBeFalse();
     });
   });

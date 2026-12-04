@@ -82,22 +82,31 @@ function diaSiguiente(iso: string): string {
     <h2 mat-dialog-title>Cuadrar con el banco</h2>
     <mat-dialog-content>
       <form [formGroup]="form" class="form-grid" id="form-cuadre" (ngSubmit)="guardar()">
-        <p class="full explica">
-          Si sabe qué fue lo que no se anotó (un gasto, un préstamo, un retiro), es mejor registrarlo.
-          Si no, aquí se anota la diferencia para que la caja quede igual a lo que hay en el banco.
-          Si después aparece qué fue, elimine el ajuste y registre lo que fue.
-        </p>
+        <!-- Una línea a la vista; el «cuándo conviene» queda plegado para quien lo busque. -->
+        <div class="full intro">
+          <p class="explica">Anote cuánto hay en el banco; la diferencia queda como un ajuste de la caja.</p>
+          <details class="explicacion">
+            <summary>¿Cuándo usarlo?</summary>
+            <p>
+              Si sabe qué fue lo que no se anotó (un gasto, un préstamo, un retiro), es mejor
+              registrarlo. Si después aparece qué fue, elimine el ajuste y registre lo que fue.
+            </p>
+          </details>
+        </div>
 
-        <mat-form-field>
-          <mat-label>Vehículo</mat-label>
-          <mat-select formControlName="vehiculo_id" required>
-            @for (vehiculo of vehiculos(); track vehiculo.id) {
-              <mat-option [value]="vehiculo.id">
-                {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
-              </mat-option>
-            }
-          </mat-select>
-        </mat-form-field>
+        <!-- Con un solo camión no hay nada que elegir: ver mostrarVehiculo. -->
+        @if (mostrarVehiculo()) {
+          <mat-form-field>
+            <mat-label>Vehículo</mat-label>
+            <mat-select formControlName="vehiculo_id" required>
+              @for (vehiculo of vehiculos(); track vehiculo.id) {
+                <mat-option [value]="vehiculo.id">
+                  {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
+                </mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        }
 
         <mat-form-field>
           <mat-label>Fecha</mat-label>
@@ -111,87 +120,110 @@ function diaSiguiente(iso: string): string {
           />
           <mat-datepicker-toggle matSuffix [for]="pFecha" />
           <mat-datepicker #pFecha />
-          <mat-hint>Lo que había en el banco al final de ese día</mat-hint>
+          <mat-hint>Saldo del banco al final de ese día</mat-hint>
         </mat-form-field>
 
         @if (fechaFutura()) {
           <p class="full aviso aviso-error" role="alert">La fecha del cuadre no puede ser futura.</p>
         }
 
-        <mat-form-field class="full">
-          <mat-label>¿Cuánto hay de verdad en el banco?</mat-label>
-          <input
-            matInput
-            type="text"
-            inputmode="decimal"
-            appMiles
-            [decimales]="2"
-            formControlName="saldo_real"
-            required
-          />
-          <span matTextPrefix>$&nbsp;</span>
-        </mat-form-field>
-
-        @if (saldoDemasiadoGrande()) {
-          <p class="full aviso aviso-error" role="alert">Esa cifra es demasiado grande: revise los ceros.</p>
-        }
-
-        <!-- Con fecha futura no hay cuenta que mostrar: ya lo dice el aviso de arriba. -->
-        <div class="full cuenta" aria-live="polite" [hidden]="fechaFutura()">
-          @if (!vehiculoActual()) {
-            <p class="nota">Elija el vehículo para ver cuánto dice Lactis.</p>
-          } @else if (!fechaConsulta()) {
-            <p class="nota">Ponga la fecha para ver cuánto dice Lactis.</p>
-          } @else if (cargando()) {
-            <p class="nota" role="status">Consultando cuánto dice Lactis…</p>
-          } @else if (errorCaja(); as error) {
-            <div class="aviso aviso-error" role="alert">
-              <span>{{ error }}</span>
-              <button mat-stroked-button type="button" (click)="reintentar()">
-                <mat-icon>refresh</mat-icon> Reintentar
-              </button>
-            </div>
-          } @else if (vista(); as v) {
-            <p class="renglon lactis">
-              Lactis dice que debería haber <strong>{{ pesos(v.valor) }}</strong> al {{ fecha(v.fecha) }}.
-            </p>
-            @if (v.valor < 0) {
-              <p class="nota">Está en rojo: según lo anotado, ha salido más plata de la que ha entrado.</p>
-            }
-            @if (v.cuadrePosterior; as posterior) {
-              <!-- Lo mismo que respondería el servidor: no se ofrece guardar lo que va a rechazar. -->
-              <p class="aviso aviso-error" role="alert">
-                Ya hay un cuadre con el banco del {{ fecha(posterior) }}. Si anota este, la caja de ese día
-                dejará de cuadrar. Elimine primero ese ajuste o cuadre con una fecha igual o posterior.
-              </p>
-            } @else if (cuadre(); as c) {
-              <p class="renglon banco">En el banco hay <strong>{{ pesos(c.cajaDespues) }}</strong>.</p>
-              @if (diferenciaDemasiadoGrande()) {
-                <p class="aviso aviso-error" role="alert">
-                  La diferencia con el banco ({{ pesos(c.valor) }}) es demasiado grande para anotarla en
-                  un solo ajuste. Revise la cifra del banco.
-                </p>
+        <!-- La cuenta del cuadre en el orden en que se lee: lo que dice Lactis (el recuadro), lo que
+             hay en el banco (el campo) y la diferencia. Es un solo bloque, fuera de la rejilla del
+             formulario, para que la diferencia que todavía no existe no deje un hueco. -->
+        <div class="full cuenta">
+          <!-- Con fecha futura no hay cuenta que mostrar: ya lo dice el aviso de arriba. -->
+          <div class="lactis" aria-live="polite" [hidden]="fechaFutura()">
+            @if (!vehiculoActual()) {
+              <!-- Mientras llega la lista de vehículos el campo no se ve: no se le pide que elija. -->
+              @if (vehiculosCargados()) {
+                <p class="recuadro nota">Elija el vehículo para ver cuánto dice Lactis.</p>
               } @else {
-                <p
-                  class="diferencia"
-                  [class.falta]="c.tipo === 'ajuste_sale'"
-                  [class.sobra]="c.tipo === 'ajuste_entra'"
-                >
-                  {{ textoCuadre() }}
+                <p class="recuadro nota" role="status">Consultando cuánto dice Lactis…</p>
+              }
+            } @else if (!fechaConsulta()) {
+              <p class="recuadro nota">Ponga la fecha para ver cuánto dice Lactis.</p>
+            } @else if (cargando()) {
+              <p class="recuadro nota" role="status">Consultando cuánto dice Lactis…</p>
+            } @else if (errorCaja(); as error) {
+              <div class="aviso aviso-error" role="alert">
+                <span>{{ error }}</span>
+                <button mat-stroked-button type="button" (click)="reintentar()">
+                  <mat-icon>refresh</mat-icon> Reintentar
+                </button>
+              </div>
+            } @else if (vista(); as v) {
+              <div class="recuadro">
+                <p class="renglon">
+                  Lactis dice que debería haber
+                  <strong [class.negativa]="v.valor < 0">{{ pesos(v.valor) }}</strong> al {{ fecha(v.fecha) }}.
                 </p>
-                <p class="nota quedara">
-                  La caja quedará en {{ pesos(c.cajaDespues) }} al {{ fecha(v.fecha) }}.
-                  No cambia la utilidad de los viajes ni las deudas.
+                @if (v.valor < 0) {
+                  <p class="nota">Está en rojo: según lo anotado, ha salido más plata de la que ha entrado.</p>
+                }
+              </div>
+              @if (v.cuadrePosterior; as posterior) {
+                <!-- Lo mismo que respondería el servidor: no se ofrece guardar lo que va a rechazar. -->
+                <p class="aviso aviso-error" role="alert">
+                  Ya hay un cuadre con el banco del {{ fecha(posterior) }}. Si anota este, la caja de ese día
+                  dejará de cuadrar. Elimine primero ese ajuste o cuadre con una fecha igual o posterior.
                 </p>
               }
             }
+          </div>
+
+          <mat-form-field class="campo-banco">
+            <mat-label>¿Cuánto hay de verdad en el banco?</mat-label>
+            <!-- cdkFocusInitial: el foco arranca en la cifra que hay que escribir, no en «¿Cuándo
+                 usarlo?» (lo primero que se puede enfocar) ni en el vehículo, que suele venir
+                 elegido. -->
+            <input
+              matInput
+              type="text"
+              inputmode="decimal"
+              appMiles
+              [decimales]="2"
+              formControlName="saldo_real"
+              required
+              cdkFocusInitial
+            />
+            <span matTextPrefix>$&nbsp;</span>
+          </mat-form-field>
+
+          @if (saldoDemasiadoGrande()) {
+            <p class="aviso aviso-error" role="alert">Esa cifra es demasiado grande: revise los ceros.</p>
           }
+
+          <!-- La cifra del banco ya se ve en el campo: aquí solo la diferencia y cómo queda la caja. -->
+          <div class="resultado" aria-live="polite" [hidden]="fechaFutura()">
+            @if (vistaMostrada(); as v) {
+              @if (!v.cuadrePosterior) {
+                @if (cuadre(); as c) {
+                  @if (diferenciaDemasiadoGrande()) {
+                    <p class="aviso aviso-error" role="alert">
+                      La diferencia con el banco ({{ pesos(c.valor) }}) es demasiado grande para anotarla en
+                      un solo ajuste. Revise la cifra del banco.
+                    </p>
+                  } @else {
+                    <!-- Rojo solo para lo malo: que falte plata. Lo que sobra va en el color del texto. -->
+                    <p class="diferencia" [class.falta]="c.tipo === 'ajuste_sale'">{{ textoCuadre() }}</p>
+                    <!-- Si ya cuadra no se anota nada: «la caja quedará en…» no diría nada nuevo. -->
+                    @if (c.tipo) {
+                      <p class="nota">
+                        La caja quedará en {{ pesos(c.cajaDespues) }} al {{ fecha(v.fecha) }}.
+                        No cambia la utilidad de los viajes ni las deudas.
+                      </p>
+                    }
+                  }
+                }
+              }
+            }
+          </div>
         </div>
 
+        <!-- Sin pista: si la nota se deja vacía, el servidor anota las dos cifras por su cuenta. -->
         <mat-form-field class="full">
-          <mat-label>Nota</mat-label>
+          <mat-label>Nota (opcional)</mat-label>
           <input matInput formControlName="concepto" maxlength="300" />
-          <mat-hint>Opcional. Si la deja vacía, se anota cuánto había en el banco y cuánto decía Lactis.</mat-hint>
         </mat-form-field>
       </form>
     </mat-dialog-content>
@@ -209,9 +241,8 @@ function diaSiguiente(iso: string): string {
     </mat-dialog-actions>
   `,
   styles: `
-    // Espacio extra entre filas: las pistas ocupan una línea más.
-    .form-grid { row-gap: 22px; }
-
+    // (Sin espacio extra entre las filas del formulario: la única pista, la de la fecha, cabe en un
+    // renglón.)
     .explica, .nota { margin: 0; font-size: 0.88rem; color: var(--mat-sys-on-surface-variant); }
 
     .aviso {
@@ -228,30 +259,44 @@ function diaSiguiente(iso: string): string {
     }
     div.aviso { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
-    // La cuenta del cuadre, de arriba abajo: lo que dice Lactis, lo que hay en el banco, la
-    // diferencia en palabras y cómo queda la caja.
+    // La cuenta del cuadre, de arriba abajo: lo que dice Lactis, el campo del banco, la diferencia
+    // en palabras y cómo queda la caja. Bloque normal (no rejilla): lo que no se muestra no ocupa
+    // sitio, y los avisos van fuera del recuadro, no una caja dentro de otra.
     .cuenta {
-      display: grid;
-      gap: 8px;
-      padding: 12px 14px;
-      border-radius: 12px;
-      background: var(--mat-sys-surface-container-high);
       // Las cifras no se parten a la mitad, pero una frase larga sí baja de renglón.
       overflow-wrap: anywhere;
     }
-    .cuenta[hidden] { display: none; }
     .cuenta strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .lactis { display: grid; gap: 8px; margin-bottom: 16px; }
+    .resultado { display: grid; gap: 4px; }
+    .lactis[hidden],
+    .resultado[hidden] { display: none; }
+
+    // El dato clave: lo que dice Lactis. Es el único recuadro del diálogo.
+    .recuadro {
+      display: grid;
+      gap: 6px;
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--mat-sys-surface-container-high);
+    }
+    // Fuera de la rejilla el campo sería «en línea» (y dejaría un hueco de renglón debajo).
+    .campo-banco { display: flex; }
     .renglon { margin: 0; font-size: 0.95rem; line-height: 1.4; }
+    .negativa { color: var(--mat-sys-error); }
     .diferencia { margin: 0; font-size: 0.95rem; font-weight: 600; line-height: 1.4; }
     .diferencia.falta { color: var(--mat-sys-error); }
-    .diferencia.sobra { color: var(--mat-sys-primary); }
 
     // Celular (hoja inferior): el «Reintentar» baja debajo del mensaje, a ancho completo, y mide lo
-    // que un dedo.
+    // que un dedo. El campo del banco no reserva el renglón de la pista (ver _transporte-dialogos.scss),
+    // así que lo que aparece debajo de él se separa a mano.
     @media (max-width: 700px) {
       div.aviso { flex-direction: column; align-items: stretch; }
       div.aviso button { min-height: 48px; }
-      .cuenta { padding: 12px; }
+      .recuadro { padding: 12px; }
+      .cuenta > .aviso,
+      .resultado > :first-child { margin-top: 10px; }
     }
   `,
 })
@@ -268,6 +313,8 @@ export class CuadreCajaDialog {
   readonly hoy = hoyDate();
 
   readonly vehiculos = signal<Vehiculo[]>([]);
+  /** Ya llegó la lista de vehículos (o falló): mientras tanto no se le pide a nadie que elija. */
+  readonly vehiculosCargados = signal(false);
   readonly guardando = signal(false);
   /** Lo que dice Lactis para el vehículo y la fecha elegidos (null mientras no se sepa). */
   readonly vista = signal<CajaVista | null>(null);
@@ -290,6 +337,18 @@ export class CuadreCajaDialog {
   readonly vehiculoActual = this.comoSenal(this.form.controls.vehiculo_id);
   private readonly fechaActual = this.comoSenal(this.form.controls.fecha);
   private readonly saldoActual = this.comoSenal(this.form.controls.saldo_real);
+
+  /**
+   * El campo «Vehículo» solo se ve si hay algo que elegir. Con un solo vehículo (el caso real: la
+   * turbo) y ese mismo puesto, sobra. Se ve si hay dos o más, si no hay ninguno puesto, o si el que
+   * vino del filtro no es el de la lista (uno inactivo): no se cuadra un vehículo que no está a la
+   * vista. Mientras llega la lista no se ve, para que no aparezca y desaparezca.
+   */
+  readonly mostrarVehiculo = computed(() => {
+    if (!this.vehiculosCargados()) return false;
+    const lista = this.vehiculos();
+    return !(lista.length === 1 && this.vehiculoActual() === lista[0].id);
+  });
 
   /** La fecha elegida como 'yyyy-MM-dd' si se entiende (aunque sea futura); null si no hay. */
   private readonly fechaElegida = computed(() => {
@@ -319,6 +378,17 @@ export class CuadreCajaDialog {
     const saldo = this.saldoActual();
     return saldo !== null && saldo !== undefined && saldo > MAX_VALOR_CAJA;
   });
+
+  /**
+   * Lo que dice Lactis mientras está a la vista en el recuadro (con vehículo y fecha, sin una
+   * consulta en curso ni un error). La diferencia, que va debajo del campo del banco, solo se
+   * muestra contra esa misma cifra: nunca contra una que ya no se ve.
+   */
+  readonly vistaMostrada = computed(() =>
+    this.vehiculoActual() && this.fechaConsulta() && !this.cargando() && !this.errorCaja()
+      ? this.vista()
+      : null,
+  );
 
   /** La cuenta del cuadre (null hasta saber lo que dice Lactis y lo que hay en el banco). */
   readonly cuadre = computed<CuadreCalculado | null>(() => {
@@ -368,9 +438,11 @@ export class CuadreCajaDialog {
         if (!this.form.controls.vehiculo_id.value && pagina.items.length === 1) {
           this.form.controls.vehiculo_id.setValue(pagina.items[0].id);
         }
+        this.vehiculosCargados.set(true);
       },
       (err: unknown) => {
         this.vehiculos.set([]);
+        this.vehiculosCargados.set(true);
         // Sin la lista no se puede elegir el vehículo: se dice por qué, no un «Sin resultados».
         avisarErrorAlGuardar(this.snackbar, err, 'No fue posible cargar los vehículos');
       },

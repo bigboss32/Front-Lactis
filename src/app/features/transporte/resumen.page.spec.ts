@@ -11,6 +11,7 @@ import {
   CajaTurbo,
   ClienteAnalisis,
   ResumenTransporte,
+  Vehiculo,
   ViajeAnalisis,
 } from '../../core/models';
 import { AppChart } from '../../shared/chart';
@@ -23,6 +24,10 @@ import { ViajesService } from './viajes.service';
 /**
  * El tablero de transporte: lo de siempre tiene que seguir igual, y lo nuevo (caja de la turbo,
  * indicadores, gráficas por viaje/ruta/cliente) no puede tumbarlo ni mentir cuando algo falla.
+ *
+ * Desde la limpieza de la pantalla, además: lo que se ve tiene que seguir sumando exacto la cifra
+ * grande aunque se escondan los $ 0, una misma cifra no sale dos veces, y lo que se esconde (el
+ * filtro de un solo vehículo, las gráficas que ya están en Caja y deudas) vuelve cuando hace falta.
  */
 
 function resumen(extra: Partial<ResumenTransporte> = {}): ResumenTransporte {
@@ -48,6 +53,24 @@ function resumen(extra: Partial<ResumenTransporte> = {}): ResumenTransporte {
     ...extra,
   };
 }
+
+/** Un período sin nada: ni viajes, ni kilos, ni plata. */
+const PERIODO_VACIO: Partial<ResumenTransporte> = {
+  viajes_realizados: 0,
+  kilos_transportados: '0',
+  kilometros: '0',
+  total_ingresos: '0',
+  ingresos_terceros: '0',
+  ingresos_internos: '0',
+  utilidad_operativa: '0',
+  utilidad_neta: '0',
+  gastos_por_categoria: {},
+  total_gastos: '0',
+  total_pago_conductores: '0',
+  total_mantenimientos: '0',
+  total_documentos: '0',
+  serie_mensual: [{ mes: '2026-03', ingresos: '0', gastos: '0', utilidad: '0' }],
+};
 
 const CAJA: CajaTurbo = {
   desde: '2026-03-01',
@@ -143,6 +166,25 @@ function analisis(
   return { desde: '2026-03-01', hasta: '2026-03-31', vehiculo_id: null, viajes, clientes };
 }
 
+function vehiculo(id: string, placa: string): Vehiculo {
+  return {
+    id,
+    estado: 'activo',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    empresa_id: 'e1',
+    placa,
+    nombre: null,
+    marca: null,
+    linea: null,
+    anio: null,
+    capacidad_kg: null,
+    tarifa_kilo: '50',
+    odometro_actual: '0',
+    observaciones: null,
+  };
+}
+
 class ViajesFalso {
   respuesta: Observable<ResumenTransporte> = of(resumen());
   resumen = jasmine.createSpy('resumen').and.callFake((): Observable<ResumenTransporte> => this.respuesta);
@@ -159,6 +201,14 @@ class CajaFalsa {
     .and.callFake((): Observable<AnalisisTransporte> => this.respuestaAnalisis);
 }
 
+/** Los vehículos activos que trae la pantalla para el filtro (por defecto, ninguno). */
+class VehiculosFalso {
+  items: Vehiculo[] = [];
+  list = jasmine
+    .createSpy('list')
+    .and.callFake(() => of({ items: this.items, total: this.items.length, page: 1, page_size: 100, pages: 1 }));
+}
+
 @Component({ selector: 'app-chart', template: '' })
 class GraficaFalsa {
   readonly type = input.required<string>();
@@ -171,13 +221,15 @@ describe('TransporteResumenPage', () => {
   let componente: TransporteResumenPage;
   let viajes: ViajesFalso;
   let caja: CajaFalsa;
+  let vehiculos: VehiculosFalso;
 
   const armar = async (
-    preparar?: (viajes: ViajesFalso, caja: CajaFalsa) => void,
+    preparar?: (viajes: ViajesFalso, caja: CajaFalsa, vehiculos: VehiculosFalso) => void,
   ): Promise<void> => {
     viajes = new ViajesFalso();
     caja = new CajaFalsa();
-    preparar?.(viajes, caja);
+    vehiculos = new VehiculosFalso();
+    preparar?.(viajes, caja, vehiculos);
     TestBed.overrideComponent(TransporteResumenPage, {
       remove: { imports: [AppChart] },
       add: { imports: [GraficaFalsa] },
@@ -190,10 +242,7 @@ describe('TransporteResumenPage', () => {
         { provide: MAT_DATE_LOCALE, useValue: 'es-CO' },
         { provide: ViajesService, useValue: viajes },
         { provide: CajaTurboService, useValue: caja },
-        {
-          provide: VehiculosService,
-          useValue: { list: () => of({ items: [], total: 0, page: 1, page_size: 100, pages: 1 }) },
-        },
+        { provide: VehiculosService, useValue: vehiculos },
         { provide: EstadoFiltrosService, useValue: { vincular: () => {} } },
       ],
     }).compileComponents();
@@ -215,20 +264,48 @@ describe('TransporteResumenPage', () => {
 
   const texto = (): string => limpio(fixture.nativeElement.textContent);
 
+  const tarjetas = (): HTMLElement[] =>
+    Array.from(fixture.nativeElement.querySelectorAll('.total-card')) as HTMLElement[];
+
+  /** La tarjeta de una cifra, buscada por su título. */
+  const tarjetaDe = (titulo: string): HTMLElement | undefined =>
+    tarjetas().find((c) => limpio(c.querySelector('.titulo')?.textContent ?? null) === titulo);
+
   /** El valor grande de una tarjeta, buscada por su título. */
   const tarjeta = (titulo: string): string | null => {
-    const card = (Array.from(fixture.nativeElement.querySelectorAll('.total-card')) as HTMLElement[]).find(
-      (c) => limpio(c.querySelector('.titulo')?.textContent ?? null) === titulo,
-    );
+    const card = tarjetaDe(titulo);
     return card ? limpio(card.querySelector('.valor')?.textContent ?? null) : null;
   };
 
-  const subTarjeta = (titulo: string): string => {
-    const card = (Array.from(fixture.nativeElement.querySelectorAll('.total-card')) as HTMLElement[]).find(
-      (c) => limpio(c.querySelector('.titulo')?.textContent ?? null) === titulo,
-    );
-    return limpio(card?.querySelector('.sub')?.textContent ?? null);
+  /** La línea de apoyo de una tarjeta ('' si no tiene). */
+  const subTarjeta = (titulo: string): string =>
+    limpio(tarjetaDe(titulo)?.querySelector('.sub')?.textContent ?? null);
+
+  /** Los títulos de todas las tarjetas de cifras que se ven. */
+  const titulos = (): string[] => tarjetas().map((c) => limpio(c.querySelector('.titulo')?.textContent ?? null));
+
+  /** Un renglón de la lista de indicadores, buscado por su nombre: su valor y, si es «—», el motivo. */
+  const indicador = (nombre: string): { valor: string; motivo: string | null; negativo: boolean } | null => {
+    const fila = (
+      Array.from(fixture.nativeElement.querySelectorAll('.lista-indicadores .indicador')) as HTMLElement[]
+    ).find((f) => limpio(f.querySelector('dt')?.textContent ?? null) === nombre);
+    if (!fila) return null;
+    const valor = fila.querySelector('.valor-indicador') as HTMLElement;
+    const motivo = fila.querySelector('.motivo');
+    return {
+      valor: limpio(valor.textContent),
+      motivo: motivo ? limpio(motivo.textContent) : null,
+      negativo: valor.classList.contains('negativa'),
+    };
   };
+
+  /** La tarjeta de una gráfica, buscada por su título. */
+  const grafica = (titulo: string): HTMLElement | undefined =>
+    (Array.from(fixture.nativeElement.querySelectorAll('.chart-card')) as HTMLElement[]).find(
+      (c) => limpio(c.querySelector('h3')?.textContent ?? null) === titulo,
+    );
+
+  const filtroVehiculo = (): Element | null => fixture.nativeElement.querySelector('.page-toolbar mat-select');
 
   const botonReintentar = (): HTMLButtonElement | undefined =>
     (Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[]).find((b) =>
@@ -236,27 +313,93 @@ describe('TransporteResumenPage', () => {
     );
 
   describe('lo de siempre', () => {
+    it('el encabezado va sin subtítulo: el título basta', async () => {
+      await armar();
+      expect(limpio(fixture.nativeElement.querySelector('app-page-header h1')?.textContent)).toBe(
+        'Resumen de transporte',
+      );
+      expect(fixture.nativeElement.querySelector('app-page-header p')).toBeNull();
+    });
+
     it('conserva las tarjetas del período con las cifras del servidor', async () => {
       await armar();
       expect(tarjeta('Viajes realizados')).toBe('4');
       expect(tarjeta('Ingresos de terceros')).toBe('$ 1.000.000');
       expect(tarjeta('Queso propio (interno)')).toBe('$ 200.000');
       expect(tarjeta('Utilidad neta')).toBe('$ 700.000');
-      expect(tarjeta('Por cobrar hoy')).toBe('$ 200.000');
     });
 
-    it('«Por cobrar hoy» lleva sus centavos, como la cartera a la que enlaza', async () => {
+    it('los viajes dicen los kilos y los kilómetros, sin las partes en cero', async () => {
+      await armar();
+      expect(subTarjeta('Viajes realizados')).toBe('4.000 kg transportados · 800 km recorridos');
+    });
+
+    it('un «0 km recorridos» no se escribe, y sin kilos ni kilómetros no queda línea', async () => {
       await armar((v) => {
-        v.respuesta = of(resumen({ por_cobrar: '260000.50' }));
+        v.respuesta = of(resumen({ kilometros: '0' }));
       });
-      expect(tarjeta('Por cobrar hoy')).toBe('$ 260.000,50');
+      expect(subTarjeta('Viajes realizados')).toBe('4.000 kg transportados');
+
+      viajes.respuesta = of(resumen({ kilometros: '0', kilos_transportados: '0' }));
+      await componente.cargar();
+      await estabilizar();
+      expect(tarjeta('Viajes realizados')).toBe('4');
+      expect(tarjetaDe('Viajes realizados')!.querySelector('.sub')).toBeNull();
     });
 
     it('los gastos del período suman vehículo + conductores + mantenimientos + documentos', async () => {
       await armar();
       expect(tarjeta('Gastos del período')).toBe('$ 500.000');
-      expect(subTarjeta('Gastos del período')).toContain('Vehículo $ 300.000');
-      expect(subTarjeta('Gastos del período')).toContain('Conductores $ 100.000');
+      expect(subTarjeta('Gastos del período')).toBe(
+        'Vehículo $ 300.000 · Conductores $ 100.000 · Mantenimientos $ 50.000 · Documentos $ 50.000',
+      );
+    });
+
+    it('el desglose de los gastos no nombra los rubros en $ 0, y el total no cambia', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen({ total_mantenimientos: '0', total_documentos: '0' }));
+      });
+      // Lo que se lee abajo (300.000 + 100.000) suma exacto la cifra grande.
+      expect(tarjeta('Gastos del período')).toBe('$ 400.000');
+      expect(subTarjeta('Gastos del período')).toBe('Vehículo $ 300.000 · Conductores $ 100.000');
+      expect(subTarjeta('Gastos del período')).not.toContain('Mantenimientos');
+      expect(subTarjeta('Gastos del período')).not.toContain('Documentos');
+    });
+
+    it('el desglose suma exacto la cifra grande también con centavos', async () => {
+      await armar((v) => {
+        v.respuesta = of(
+          resumen({
+            total_gastos: '300000.25',
+            total_pago_conductores: '100000.50',
+            total_mantenimientos: '0.10',
+            total_documentos: '0',
+          }),
+        );
+      });
+      // 300.000,25 + 100.000,50 + 0,10 = 400.000,85 (sumado en centavos, sin errores de coma flotante).
+      expect(tarjeta('Gastos del período')).toBe('$ 400.000,85');
+      expect(subTarjeta('Gastos del período')).toBe(
+        'Vehículo $ 300.000,25 · Conductores $ 100.000,50 · Mantenimientos $ 0,10',
+      );
+    });
+
+    it('sin gastos en el período no pinta un desglose de ceros', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen(PERIODO_VACIO));
+      });
+      expect(tarjeta('Gastos del período')).toBe('$ 0');
+      expect(tarjetaDe('Gastos del período')!.querySelector('.sub')).toBeNull();
+    });
+
+    it('la cuenta de la utilidad va plegada y conserva la utilidad operativa', async () => {
+      await armar();
+      const explicacion = fixture.nativeElement.querySelector('details.explicacion') as HTMLDetailsElement;
+      expect(limpio(explicacion.querySelector('summary')?.textContent ?? null)).toBe('¿Cómo se calcula?');
+      expect(explicacion.open).toBeFalse();
+      expect(limpio(explicacion.textContent)).toContain(
+        'Antes de mantenimientos y documentos (utilidad operativa): $ 800.000.',
+      );
     });
 
     it('si el resumen no carga, no pinta cifras (ni las de la caja) y dice que es la consulta', async () => {
@@ -313,22 +456,80 @@ describe('TransporteResumenPage', () => {
     });
   });
 
-  describe('la caja de la turbo', () => {
-    it('muestra caja, deuda y posición neta con centavos y enlaza al detalle', async () => {
+  describe('el filtro de vehículo', () => {
+    it('sin vehículos que elegir no se pinta', async () => {
       await armar();
-      expect(tarjeta('Caja de la turbo')).toBe('$ 850.000');
-      expect(tarjeta('Debe la turbo')).toBe('$ 250.000');
-      // La cifra es un saldo (lo que se debe menos lo ya pagado), no el total prestado o fiado.
-      expect(subTarjeta('Debe la turbo')).toBe('Lo que aún debe de lo que le prestaron, le pusieron o le fiaron');
-      expect(tarjeta('Posición neta')).toBe('$ 800.000');
-      const enlace = fixture.nativeElement.querySelector('a[href="/transporte/caja"]');
-      expect(enlace).not.toBeNull();
+      expect(filtroVehiculo()).toBeNull();
     });
 
-    it('muestra el por cobrar AL CORTE, que es el que suma la posición neta, aunque el de hoy sea otro', async () => {
-      // El rango terminó el 31/03 y después se facturó a crédito: la cartera de hoy (200.000) ya no
-      // es la que entra en la posición neta. Sin esta tarjeta, Caja + «Por cobrar hoy» − Debe no
-      // daba la Posición neta que se ve.
+    it('con un solo vehículo, y todos los viajes suyos, no se pinta: no hay nada que elegir', async () => {
+      await armar((_, __, ve) => {
+        ve.items = [vehiculo('v1', 'ABC123')];
+      });
+      expect(filtroVehiculo()).toBeNull();
+      expect(limpio(fixture.nativeElement.querySelector('.page-toolbar').textContent)).not.toContain('Vehículo');
+      // Las fechas siguen ahí.
+      expect(fixture.nativeElement.querySelectorAll('.page-toolbar input').length).toBe(2);
+    });
+
+    it('con dos vehículos vuelve a verse', async () => {
+      await armar((_, __, ve) => {
+        ve.items = [vehiculo('v1', 'ABC123'), vehiculo('v2', 'XYZ789')];
+      });
+      expect(filtroVehiculo()).not.toBeNull();
+    });
+
+    it('con un solo vehículo activo pero viajes de otro en el rango, vuelve a verse', async () => {
+      await armar((_, c, ve) => {
+        ve.items = [vehiculo('v1', 'ABC123')];
+        c.respuestaAnalisis = of(analisis([viaje(1), viaje(2, { vehiculo_placa: 'OLD001' })]));
+      });
+      expect(filtroVehiculo()).not.toBeNull();
+    });
+
+    it('si quedó un vehículo elegido se ve aunque haya uno solo: un filtro puesto no se esconde', async () => {
+      await armar((_, __, ve) => {
+        ve.items = [vehiculo('v1', 'ABC123')];
+      });
+      expect(filtroVehiculo()).toBeNull();
+
+      componente.vehiculoId.setValue('v1');
+      await estabilizar();
+
+      expect(viajes.resumen).toHaveBeenCalledWith(jasmine.any(String), jasmine.any(String), 'v1');
+      expect(filtroVehiculo()).not.toBeNull();
+    });
+  });
+
+  describe('la caja de la turbo', () => {
+    it('muestra caja, deuda y posición neta con centavos, y enlaza a Caja y deudas desde el título', async () => {
+      await armar();
+      expect(tarjeta('Caja de la turbo')).toBe('$ 850.000');
+      // La cifra es un saldo (lo que se debe menos lo ya pagado: 300.000 − 50.000), no lo prestado.
+      expect(tarjeta('Debe la turbo')).toBe('$ 250.000');
+      expect(tarjeta('Posición neta')).toBe('$ 800.000');
+
+      const encabezado = fixture.nativeElement.querySelector('.seccion-header') as HTMLElement;
+      expect(limpio(encabezado.querySelector('h2')?.textContent ?? null)).toBe('La caja de la turbo al 31/03/2026');
+      const enlace = encabezado.querySelector('a[href="/transporte/caja"]');
+      expect(limpio(enlace?.textContent ?? null)).toContain('Ver caja y deudas');
+      // El enlace ya no es una tarjeta más entre las cifras.
+      expect(titulos()).not.toContain('Caja y deudas');
+    });
+
+    it('si el por cobrar de hoy y el del corte coinciden va UNA sola tarjeta, que abre la cartera', async () => {
+      await armar();
+      expect(tarjeta('Por cobrar')).toBe('$ 200.000');
+      expect(titulos().filter((t) => t.startsWith('Por cobrar'))).toEqual(['Por cobrar']);
+      expect(tarjetaDe('Por cobrar')!.closest('a')?.getAttribute('href')).toBe('/transporte/cartera');
+      // Las tres cifras a la vista suman la grande: 850.000 + 200.000 − 250.000 = 800.000.
+      expect(subTarjeta('Posición neta')).toBe('Caja + por cobrar − lo que debe');
+    });
+
+    it('si no coinciden van las dos, cada una con su fecha, y la posición neta dice cuál suma', async () => {
+      // El rango terminó el 31/03 y después se cobró algo: la cartera de hoy (200.000) ya no es la
+      // que entra en la posición neta. Sin la del corte, Caja + «Por cobrar hoy» − Debe no daba la
+      // Posición neta que se ve.
       await armar((_, c) => {
         c.respuestaCaja = of({
           ...CAJA,
@@ -337,11 +538,44 @@ describe('TransporteResumenPage', () => {
       });
       expect(tarjeta('Por cobrar hoy')).toBe('$ 200.000');
       expect(tarjeta('Por cobrar al 31/03/2026')).toBe('$ 260.000,50');
-      expect(subTarjeta('Posición neta')).toBe('Caja + por cobrar al 31/03/2026 − lo que debe la turbo');
-      // Las tres cifras a la vista suman la grande: 850.000 + 260.000,50 − 250.000 = 860.000,50.
+      expect(tarjeta('Por cobrar')).toBeNull();
+      expect(subTarjeta('Posición neta')).toBe('Caja + por cobrar al 31/03/2026 − lo que debe');
+      // Las tres cifras de la cuenta suman la grande: 850.000 + 260.000,50 − 250.000 = 860.000,50.
       expect(tarjeta('Caja de la turbo')).toBe('$ 850.000');
       expect(tarjeta('Debe la turbo')).toBe('$ 250.000');
       expect(tarjeta('Posición neta')).toBe('$ 860.000,50');
+      // La de hoy es la que abre la cartera (es la misma cifra que se ve allá); la del corte no.
+      expect(tarjetaDe('Por cobrar hoy')!.closest('a')?.getAttribute('href')).toBe('/transporte/cartera');
+      expect(tarjetaDe('Por cobrar al 31/03/2026')!.closest('a')).toBeNull();
+      // Con el corte en el pasado la diferencia también es lo cobrado después: solo se dice qué es.
+      expect(subTarjeta('Por cobrar hoy')).toBe('Toda la cartera de fletes');
+    });
+
+    it('«Por cobrar hoy» lleva sus centavos, como la cartera a la que enlaza', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen({ por_cobrar: '260000.50' }));
+      });
+      expect(tarjeta('Por cobrar hoy')).toBe('$ 260.000,50');
+      expect(tarjeta('Por cobrar al 31/03/2026')).toBe('$ 200.000');
+    });
+
+    it('con el corte en hoy o después, si la de hoy es mayor dice que incluye viajes que aún no salen', async () => {
+      await armar((v, c) => {
+        v.respuesta = of(resumen({ hasta: '2999-12-31', por_cobrar: '300000' }));
+        c.respuestaCaja = of({ ...CAJA, hasta: '2999-12-31', estado: { ...CAJA.estado, hasta: '2999-12-31' } });
+      });
+      expect(tarjeta('Por cobrar al 31/12/2999')).toBe('$ 200.000');
+      expect(tarjeta('Por cobrar hoy')).toBe('$ 300.000');
+      expect(subTarjeta('Por cobrar hoy')).toBe('Incluye viajes que aún no salen');
+    });
+
+    it('si la de hoy es MENOR no se lo achaca a viajes por salir (eso solo la haría mayor)', async () => {
+      await armar((v, c) => {
+        v.respuesta = of(resumen({ hasta: '2999-12-31', por_cobrar: '150000' }));
+        c.respuestaCaja = of({ ...CAJA, hasta: '2999-12-31', estado: { ...CAJA.estado, hasta: '2999-12-31' } });
+      });
+      expect(tarjeta('Por cobrar hoy')).toBe('$ 150.000');
+      expect(subTarjeta('Por cobrar hoy')).toBe('Toda la cartera de fletes');
     });
 
     it('si la caja falla avisa SOLO en su sección: el resto del tablero sigue y no dice "en cero"', async () => {
@@ -352,8 +586,11 @@ describe('TransporteResumenPage', () => {
       expect(tarjeta('Caja de la turbo')).toBeNull();
       expect(texto()).toContain('No se pudo consultar la caja de la turbo');
       expect(texto()).toContain('Esto no quiere decir que esté en cero');
-      // Las gráficas del análisis no dependen de la caja.
-      expect(tarjeta('Margen')).not.toBeNull();
+      // La cartera de hoy no depende de la caja: sigue a la vista, sin afirmar nada del corte.
+      expect(tarjeta('Por cobrar hoy')).toBe('$ 200.000');
+      expect(subTarjeta('Por cobrar hoy')).toBe('Toda la cartera de fletes');
+      // Los indicadores no dependen de la caja.
+      expect(indicador('Margen')).not.toBeNull();
     });
 
     it('«Reintentar» consulta otra vez solo la caja', async () => {
@@ -369,6 +606,8 @@ describe('TransporteResumenPage', () => {
       expect(tarjeta('Caja de la turbo')).toBe('$ 850.000');
       expect(componente.errorCaja()).toBeNull();
       expect(viajes.resumen.calls.count()).toBe(resumenAntes);
+      // Con la caja de vuelta, las dos cifras coinciden: una sola tarjeta.
+      expect(titulos().filter((t) => t.startsWith('Por cobrar'))).toEqual(['Por cobrar']);
     });
 
     it('un saldo de caja negativo se pinta en rojo, no se esconde', async () => {
@@ -376,58 +615,89 @@ describe('TransporteResumenPage', () => {
         c.respuestaCaja = of({ ...CAJA, estado: { ...CAJA.estado, caja: '-45000' } });
       });
       expect(tarjeta('Caja de la turbo')).toMatch(/-\s?\$\s?45\.000/);
-      const valor = (
-        Array.from(fixture.nativeElement.querySelectorAll('.total-card')) as HTMLElement[]
-      ).find((c) => limpio(c.querySelector('.titulo')?.textContent ?? null) === 'Caja de la turbo')!
-        .querySelector('.valor') as HTMLElement;
+      const valor = tarjetaDe('Caja de la turbo')!.querySelector('.valor') as HTMLElement;
       expect(valor.classList).toContain('negativa');
     });
   });
 
   describe('indicadores', () => {
-    it('calcula margen, por km, por kilo y utilidad promedio por viaje', async () => {
+    it('van en una sola lista: margen, por km, por kilo y utilidad promedio por viaje', async () => {
       await armar();
-      expect(tarjeta('Margen')).toContain('58,3');
-      expect(tarjeta('Ingreso por km')).toBe('$ 1.500');
-      expect(tarjeta('Costo por km')).toBe('$ 625');
-      expect(tarjeta('Ingreso por kilo')).toBe('$ 300');
-      expect(tarjeta('Costo por kilo')).toBe('$ 125');
-      expect(tarjeta('Utilidad promedio por viaje')).toBe('$ 175.000');
+      expect(indicador('Margen')?.valor).toContain('58,3');
+      expect(indicador('Ingreso por km')?.valor).toBe('$ 1.500');
+      expect(indicador('Costo por km')?.valor).toBe('$ 625');
+      expect(indicador('Ingreso por kilo')?.valor).toBe('$ 300');
+      expect(indicador('Costo por kilo')?.valor).toBe('$ 125');
+      expect(indicador('Utilidad promedio por viaje')?.valor).toBe('$ 175.000');
+      // Seis renglones en una tarjeta, no seis tarjetas de cifra.
+      expect(fixture.nativeElement.querySelectorAll('.indicadores-card .indicador').length).toBe(6);
+      expect(tarjeta('Margen')).toBeNull();
+      // Con cifra no hay motivo que dar.
+      expect(indicador('Margen')?.motivo).toBeNull();
     });
 
-    it('sin kilómetros, kilos ni viajes pinta «—» y lo explica: nunca NaN ni Infinity', async () => {
+    it('un «—» siempre dice por qué, y nunca NaN ni Infinity', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen({ kilometros: '0', kilos_transportados: '0' }));
+      });
+      expect(indicador('Ingreso por km')).toEqual({ valor: '—', motivo: 'sin kilómetros registrados', negativo: false });
+      expect(indicador('Costo por km')).toEqual({ valor: '—', motivo: 'sin kilómetros registrados', negativo: false });
+      expect(indicador('Ingreso por kilo')).toEqual({ valor: '—', motivo: 'sin kilos en el período', negativo: false });
+      expect(indicador('Costo por kilo')).toEqual({ valor: '—', motivo: 'sin kilos en el período', negativo: false });
+      expect(indicador('Margen')?.valor).toContain('58,3');
+      expect(texto()).not.toContain('NaN');
+      expect(texto()).not.toContain('Infinity');
+    });
+
+    it('sin ingresos el margen dice por qué, y una utilidad por viaje negativa va en rojo', async () => {
       await armar((v) => {
         v.respuesta = of(
           resumen({
-            viajes_realizados: 0,
-            kilos_transportados: '0',
-            kilometros: '0',
-            total_ingresos: '0',
             ingresos_terceros: '0',
             ingresos_internos: '0',
-            utilidad_neta: '0',
-            total_gastos: '0',
-            total_pago_conductores: '0',
-            total_mantenimientos: '0',
-            total_documentos: '0',
+            total_ingresos: '0',
+            utilidad_operativa: '-400000',
+            utilidad_neta: '-500000',
           }),
         );
       });
-      for (const titulo of [
-        'Margen',
-        'Ingreso por km',
-        'Costo por km',
-        'Ingreso por kilo',
-        'Costo por kilo',
-        'Utilidad promedio por viaje',
-      ]) {
-        expect(tarjeta(titulo)).withContext(titulo).toBe('—');
-      }
-      expect(subTarjeta('Ingreso por km')).toContain('sin kilómetros registrados');
-      expect(subTarjeta('Ingreso por kilo')).toContain('sin kilos en el período');
-      expect(subTarjeta('Margen')).toContain('sin ingresos en el período');
+      expect(indicador('Margen')).toEqual({ valor: '—', motivo: 'sin ingresos en el período', negativo: false });
+      expect(indicador('Utilidad promedio por viaje')?.valor).toMatch(/-\s?\$\s?125\.000/);
+      expect(indicador('Utilidad promedio por viaje')?.negativo).toBeTrue();
+      expect(indicador('Ingreso por km')?.valor).toBe('$ 0');
+    });
+
+    it('con fletes que no se miden en kilos lo «por kilo» no se calcula, y lo dice', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen({ ingresos_sin_kilos: '50000' }));
+      });
+      expect(indicador('Ingreso por kilo')).toEqual({
+        valor: '—',
+        motivo: 'hay fletes que no se miden en kilos',
+        negativo: false,
+      });
+      expect(indicador('Costo por kilo')?.motivo).toBe('hay fletes que no se miden en kilos');
+    });
+
+    it('sin viajes ni ingresos, una sola línea en vez de seis «—»', async () => {
+      await armar((v, c) => {
+        v.respuesta = of(resumen(PERIODO_VACIO));
+        c.respuestaAnalisis = of(analisis([], []));
+      });
+      expect(texto()).toContain('Sin viajes ni ingresos en el período');
+      expect(fixture.nativeElement.querySelector('.lista-indicadores')).toBeNull();
       expect(texto()).not.toContain('NaN');
       expect(texto()).not.toContain('Infinity');
+    });
+
+    it('las definiciones van plegadas en «¿Cómo se calcula?» dentro de la tarjeta', async () => {
+      await armar();
+      const explicacion = fixture.nativeElement.querySelector(
+        '.indicadores-card details.explicacion',
+      ) as HTMLDetailsElement;
+      expect(explicacion.open).toBeFalse();
+      expect(limpio(explicacion.querySelector('summary')?.textContent ?? null)).toBe('¿Cómo se calcula?');
+      expect(limpio(explicacion.textContent)).toContain('Margen: utilidad neta ÷ ingresos.');
     });
 
     it('avisa que lo «por km» sale más alto cuando hay viajes sin odómetro', async () => {
@@ -436,11 +706,65 @@ describe('TransporteResumenPage', () => {
       expect(texto()).toContain('salen más altos de lo real');
     });
 
+    it('con un solo viaje sin odómetro lo dice en singular', async () => {
+      await armar((_, c) => {
+        c.respuestaAnalisis = of(analisis([viaje(1), viaje(2, { kilometros: null })]));
+      });
+      expect(texto()).toContain('1 de 2 viajes no tiene los dos odómetros');
+    });
+
     it('si todos los viajes tienen odómetro no avisa nada', async () => {
       await armar((_, c) => {
         c.respuestaAnalisis = of(analisis([viaje(1), viaje(2)]));
       });
       expect(texto()).not.toContain('no tienen los dos odómetros');
+      expect(texto()).not.toContain('no tiene los dos odómetros');
+    });
+
+    it('sin kilómetros no avisa que lo «por km» sale alto: ya sale «—» con su motivo', async () => {
+      await armar((v, c) => {
+        v.respuesta = of(resumen({ kilometros: '0' }));
+        c.respuestaAnalisis = of(analisis([viaje(1, { kilometros: null }), viaje(2, { kilometros: null })]));
+      });
+      expect(indicador('Ingreso por km')?.motivo).toBe('sin kilómetros registrados');
+      expect(texto()).not.toContain('salen más altos de lo real');
+    });
+  });
+
+  describe('gráficas del período', () => {
+    it('con datos dibuja la serie por mes y la dona de los gastos del vehículo', async () => {
+      await armar();
+      expect(grafica('Ingresos, gastos y utilidad por mes')?.querySelector('app-chart')).not.toBeNull();
+      expect(grafica('Gastos del vehículo por categoría')?.querySelector('app-chart')).not.toBeNull();
+      // El lienzo no se lee con lector de pantalla: cada gráfica dice qué dibuja.
+      for (const titulo of ['Ingresos, gastos y utilidad por mes', 'Gastos del vehículo por categoría']) {
+        const envoltura = grafica(titulo)!.querySelector('app-chart')!.closest('[role="img"]');
+        expect(envoltura?.getAttribute('aria-label')).toBeTruthy();
+      }
+    });
+
+    it('con todo en $ 0 no dibuja ejes vacíos: dice que no hay datos, en una sola tarjeta', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen(PERIODO_VACIO));
+      });
+      const serie = grafica('Ingresos, gastos y utilidad por mes')!;
+      expect(serie.querySelector('app-chart')).toBeNull();
+      expect(limpio(serie.textContent)).toContain('Sin ingresos ni gastos en el período');
+      // Sin gastos tampoco hay dona que mostrar: no queda una segunda tarjeta vacía al lado.
+      expect(grafica('Gastos del vehículo por categoría')).toBeUndefined();
+      expect(serie.classList).toContain('ancho');
+    });
+
+    it('no repite las gráficas de la caja: esas viven en Caja y deudas', async () => {
+      await armar();
+      for (const repetida of [
+        'Cómo se mueve la plata',
+        'Caja de la turbo y lo que debe',
+        'Entradas y salidas de la caja',
+        'Gastos por rubro',
+      ]) {
+        expect(texto()).withContext(repetida).not.toContain(repetida);
+      }
     });
   });
 
@@ -458,6 +782,20 @@ describe('TransporteResumenPage', () => {
         c.respuestaAnalisis = of(analisis([], []));
       });
       expect(texto()).toContain('No salió ningún viaje en el período');
+    });
+
+    it('sin clientes que cobrar (solo queso propio) la gráfica de rutas toma el ancho', async () => {
+      await armar((_, c) => {
+        c.respuestaAnalisis = of(analisis([viaje(1)], [QUESO_PROPIO]));
+      });
+      expect(grafica('Lo que debe y lo que ya pagó cada cliente')).toBeUndefined();
+      expect(grafica('Utilidad por ruta')?.classList).toContain('ancho');
+    });
+
+    it('con clientes, la de rutas comparte el renglón con la de clientes', async () => {
+      await armar();
+      expect(grafica('Lo que debe y lo que ya pagó cada cliente')).toBeDefined();
+      expect(grafica('Utilidad por ruta')?.classList).not.toContain('ancho');
     });
 
     it('la tabla de clientes suma por columna y rotula el queso propio como referencia', async () => {

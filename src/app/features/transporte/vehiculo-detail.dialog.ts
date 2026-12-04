@@ -51,30 +51,39 @@ import { ViajeFormDialog } from './viaje-form.dialog';
       <!-- .pagina-transporte da a las tablas de abajo (.table-card.fichas) su forma de fichas en el
            celular (ver _transporte-movil.scss); en escritorio no cambia nada. -->
       <div class="pagina-transporte">
+        <!-- Primero lo que se usa (tarifa y odómetro). Marca, año y capacidad son opcionales: si no se
+             anotaron no se pintan, en vez de tres «—» que no dicen nada. -->
+        @let v = data.vehiculo;
         <div class="info-grid">
           <div>
-            <span class="etq">Marca / línea</span>
-            <span>{{ data.vehiculo.marca ?? '—' }}{{ data.vehiculo.linea ? ' ' + data.vehiculo.linea : '' }}</span>
-          </div>
-          <div>
-            <span class="etq">Año</span>
-            <span>{{ data.vehiculo.anio ?? '—' }}</span>
-          </div>
-          <div>
-            <span class="etq">Capacidad</span>
-            <span>{{ data.vehiculo.capacidad_kg !== null ? (data.vehiculo.capacidad_kg | cantidad: 'kg') : '—' }}</span>
-          </div>
-          <div>
             <span class="etq">Tarifa por kilo</span>
-            <span>{{ data.vehiculo.tarifa_kilo | money: true }}</span>
+            <span>{{ v.tarifa_kilo | money: true }}</span>
           </div>
           <div>
             <span class="etq">Odómetro actual</span>
-            <span>{{ data.vehiculo.odometro_actual | cantidad: 'km' }}</span>
+            <span>{{ v.odometro_actual | cantidad: 'km' }}</span>
           </div>
+          @if (marcaYLinea(); as marca) {
+            <div>
+              <span class="etq">Marca / línea</span>
+              <span>{{ marca }}</span>
+            </div>
+          }
+          @if (v.anio) {
+            <div>
+              <span class="etq">Año</span>
+              <span>{{ v.anio }}</span>
+            </div>
+          }
+          @if (tieneCapacidad()) {
+            <div>
+              <span class="etq">Capacidad</span>
+              <span>{{ v.capacidad_kg | cantidad: 'kg' }}</span>
+            </div>
+          }
           <div>
             <span class="etq">Estado</span>
-            <app-estado-chip [estado]="data.vehiculo.estado" />
+            <app-estado-chip [estado]="v.estado" />
           </div>
         </div>
         @if (data.vehiculo.observaciones) {
@@ -136,7 +145,7 @@ import { ViajeFormDialog } from './viaje-form.dialog';
               </table>
             </div>
           } @else if (!cargando()) {
-            <p class="sin-datos">Sin documentos registrados (se cargan en la pantalla de Mantenimiento)</p>
+            <p class="sin-datos">Sin documentos registrados</p>
           }
 
           <p class="seccion">Últimos mantenimientos</p>
@@ -166,6 +175,12 @@ import { ViajeFormDialog } from './viaje-form.dialog';
           } @else if (!cargando()) {
             <p class="sin-datos">Sin mantenimientos registrados</p>
           }
+
+          <!-- Aquí solo se consultan: los documentos y mantenimientos se registran, y se ven todos, en
+               la pantalla de Mantenimiento. Un enlace en vez de explicarlo con texto. -->
+          <button mat-button type="button" class="ir-mantenimiento" (click)="irAMantenimiento()">
+            Ir a Mantenimiento <mat-icon iconPositionEnd>arrow_forward</mat-icon>
+          </button>
         }
       </div>
     </mat-dialog-content>
@@ -198,20 +213,24 @@ import { ViajeFormDialog } from './viaje-form.dialog';
     .seccion { margin: 16px 0 4px; font-size: 1rem; font-weight: 500; }
     table { width: 100%; }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
-    .sin-datos { color: var(--mat-sys-on-surface-variant); font-size: 0.9rem; }
+    .sin-datos { margin: 4px 0; color: var(--mat-sys-on-surface-variant); font-size: 0.9rem; }
+    // El enlace a Mantenimiento, alineado con el texto de arriba (el botón de texto trae su relleno).
+    .ir-mantenimiento { margin: 12px 0 0 -12px; }
 
     // En el celular: los datos de la ficha de a dos por fila (con 160 px mínimos solo cabía uno), los
     // dos botones de arranque del ancho cómodo del dedo y las tablas como fichas (las reglas de
-    // .fichas viven en _transporte-movil.scss; aquí solo lo propio de este diálogo).
+    // .fichas viven en _transporte-movil.scss; aquí solo lo propio de este diálogo). Las etiquetas
+    // en letra normal, como en las tarjetas de cifras: en mayúsculas sostenidas «gritaban».
     @media (max-width: 700px) {
       .info-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px 14px;
         div { min-width: 0; overflow-wrap: anywhere; }
-        .etq { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+        .etq { font-size: 0.78rem; }
       }
       .arranque button { flex: 1 1 140px; min-height: 44px; }
       .seccion { margin-top: 20px; }
+      .ir-mantenimiento { min-height: 44px; }
 
       // El valor del mantenimiento: arriba a la derecha de la ficha y sin partirse.
       .table-card.fichas td.cifra-ficha.mat-mdc-cell { white-space: nowrap; font-size: 1rem; font-weight: 700; }
@@ -289,6 +308,18 @@ export class VehiculoDetailDialog {
     }
   }
 
+  /** «Chevrolet NPR»: la marca y la línea que se hayan anotado; vacío si no hay ninguna. */
+  marcaYLinea(): string {
+    const { marca, linea } = this.data.vehiculo;
+    return [marca, linea].filter(Boolean).join(' ');
+  }
+
+  /** La capacidad es opcional: sin ella la casilla no se pinta. */
+  tieneCapacidad(): boolean {
+    const capacidad = this.data.vehiculo.capacidad_kg;
+    return capacidad !== null && capacidad !== undefined && capacidad !== '';
+  }
+
   etiquetaDocumento(tipo: string): string {
     return this.etiquetasDocumento[tipo] ?? tipo;
   }
@@ -331,5 +362,11 @@ export class VehiculoDetailDialog {
           this.snackbar.open('Gasto guardado', 'OK', { duration: 3000 });
         }
       });
+  }
+
+  /** Salta a la pantalla de Mantenimiento (y cierra la ficha), donde se registran y se ven todos. */
+  irAMantenimiento(): void {
+    this.cerrar();
+    this.router.navigate(['/transporte/mantenimiento']);
   }
 }

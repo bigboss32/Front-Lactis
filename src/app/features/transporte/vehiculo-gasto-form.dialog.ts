@@ -60,7 +60,7 @@ export interface VehiculoGastoFormData {
     <mat-dialog-content>
       @if (!gastoGuardado()) {
         <form [formGroup]="form" class="form-grid" id="form-gasto-vehiculo" (ngSubmit)="guardar()">
-          @if (pideVehiculo) {
+          @if (mostrarVehiculo()) {
             <app-select-buscable
               class="full"
               formControlName="vehiculo_id"
@@ -68,13 +68,15 @@ export interface VehiculoGastoFormData {
               label="Vehículo"
             />
           }
-          <mat-form-field>
+          <!-- Sin pistas de «Opcional»: lo obligatorio ya lleva su asterisco. En el celular van de a
+               dos (clase «mitad») las parejas cortas: fecha y categoría, valor y odómetro. -->
+          <mat-form-field class="mitad">
             <mat-label>Fecha</mat-label>
             <input matInput [matDatepicker]="pFecha" (click)="pFecha.open()" formControlName="fecha" required />
             <mat-datepicker-toggle matSuffix [for]="pFecha" />
             <mat-datepicker #pFecha />
           </mat-form-field>
-          <mat-form-field>
+          <mat-form-field class="mitad">
             <mat-label>Categoría</mat-label>
             <mat-select formControlName="categoria" required>
               @for (categoria of categorias; track categoria) {
@@ -85,19 +87,17 @@ export interface VehiculoGastoFormData {
           <mat-form-field class="full">
             <mat-label>Concepto</mat-label>
             <input matInput formControlName="concepto" maxlength="200" cdkFocusInitial />
-            <mat-hint>Opcional; detalle del gasto</mat-hint>
           </mat-form-field>
-          <mat-form-field>
+          <mat-form-field class="mitad">
             <mat-label>Valor</mat-label>
             <input matInput type="text" inputmode="numeric" appMiles formControlName="valor" required />
             <span matTextPrefix>$&nbsp;</span>
           </mat-form-field>
-          <mat-form-field>
+          <mat-form-field class="mitad">
             <mat-label>Odómetro</mat-label>
             <!-- appMiles y no type="number": en un campo numérico nativo «130.000» se lee 130 km. -->
             <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro" />
             <span matTextSuffix>km</span>
-            <mat-hint>Opcional; útil al tanquear</mat-hint>
           </mat-form-field>
           <app-pagador-campos
             [pagadoPor]="form.controls.pagado_por"
@@ -145,10 +145,6 @@ export interface VehiculoGastoFormData {
         </button>
       }
     </mat-dialog-actions>
-  `,
-  styles: `
-    // Espacio extra entre filas: las pistas ocupan una línea más.
-    .form-grid { row-gap: 22px; }
   `,
 })
 export class VehiculoGastoFormDialog {
@@ -215,6 +211,20 @@ export class VehiculoGastoFormDialog {
     initialValue: this.form.controls.vehiculo_id.value,
   });
 
+  /** Ya llegó la lista de vehículos (o falló): hasta entonces no se sabe si hay que preguntar. */
+  private readonly vehiculosCargados = signal(false);
+
+  /**
+   * Cuando hay que preguntar el vehículo, el campo solo se pinta si hay de dónde escoger: con uno
+   * solo activo (el caso real: la turbo) queda elegido solo, y el valor viaja igual sin mostrarlo.
+   * Mientras carga la lista tampoco se pinta, para que no aparezca y desaparezca en un parpadeo.
+   */
+  readonly mostrarVehiculo = computed(() => {
+    if (!this.pideVehiculo || !this.vehiculosCargados()) return false;
+    const lista = this.vehiculos();
+    return !(lista.length === 1 && this.vehiculoDelGasto() === lista[0].id);
+  });
+
   constructor() {
     if (this.pideVehiculo) {
       firstValueFrom(this.vehiculosService.list({ page_size: 100, estado: 'activo' })).then(
@@ -224,10 +234,14 @@ export class VehiculoGastoFormDialog {
             // Con un solo vehículo (el caso real: la turbo) se preselecciona.
             this.form.controls.vehiculo_id.setValue(pagina.items[0].id);
           }
+          this.vehiculosCargados.set(true);
         },
-        // Sin la lista no se puede elegir el vehículo: se dice por qué, no un «Sin resultados»
-        (err: unknown) =>
-          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible cargar los vehículos'),
+        // Sin la lista no se puede elegir el vehículo: se dice por qué, no un «Sin resultados»,
+        // y el campo se muestra igual (vacío) para que se vea qué falta.
+        (err: unknown) => {
+          this.vehiculosCargados.set(true);
+          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible cargar los vehículos');
+        },
       );
     }
 

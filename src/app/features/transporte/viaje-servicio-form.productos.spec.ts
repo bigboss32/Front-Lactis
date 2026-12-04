@@ -10,6 +10,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { ViajeDetalle, ViajeServicio } from '../../core/models';
 import { ClientesService } from '../clientes/clientes.service';
 import { ConfirmData, ConfirmDialog } from '../../shared/confirm-dialog';
+import { pesosExactos } from '../../shared/pipes';
 import { VehiculosService } from './vehiculos.service';
 import { ViajeServicioFormData, ViajeServicioFormDialog } from './viaje-servicio-form.dialog';
 import { ViajesService } from './viajes.service';
@@ -200,6 +201,72 @@ describe('ViajeServicioFormDialog: productos del flete', () => {
     expect(producto(0).controls.precio.value).toBe(1200);
   });
 
+  // ------------------------------------------- cómo se ve: recuadros, subtotales y el total
+  const raiz = (): HTMLElement => fixture.nativeElement as HTMLElement;
+  /** Texto sin los espacios de más (la plata lleva un espacio duro entre «$» y la cifra). */
+  const limpio = (texto: string | null | undefined): string => (texto ?? '').replace(/\s+/g, ' ').trim();
+
+  it('con un solo producto no hay recuadro ni subtotal (sería el total repetido); el total sí se ve', async () => {
+    await abrirNuevo();
+    producto(0).patchValue({ descripcion: 'Queso', unidad: 'kg', cantidad: 30, precio: 1200 });
+    await estabilizar();
+
+    expect(dialogo.variosProductos()).toBeFalse();
+    expect(raiz().querySelector('.productos.varios')).toBeNull();
+    expect(raiz().querySelectorAll('.producto-pie').length).toBe(0);
+    expect(raiz().querySelector('button[aria-label="Quitar este producto"]')).toBeNull();
+    // Etiqueta y cifra son dos elementos, una a cada lado del renglón (Angular no deja espacio entre ellos).
+    const total = raiz().querySelector('.total-flete');
+    expect(limpio(total?.querySelector('span')?.textContent)).toBe('Total del flete');
+    expect(limpio(total?.querySelector('strong')?.textContent)).toBe(limpio(pesosExactos(36_000)));
+  });
+
+  it('con varios, cada uno con su recuadro y su subtotal, y el total es la suma EXACTA de lo que se ve', async () => {
+    await abrirNuevo();
+    producto(0).patchValue({ descripcion: 'Cajas de tomate', unidad: 'caja', cantidad: 200, precio: 5000 });
+    dialogo.agregarProducto();
+    producto(1).patchValue({ descripcion: 'Cajas de huevos', unidad: 'caja', cantidad: 12, precio: 33_333.33 });
+    await estabilizar();
+
+    expect(dialogo.variosProductos()).toBeTrue();
+    expect(raiz().querySelector('.productos.varios')).not.toBeNull();
+    const subtotales = Array.from(raiz().querySelectorAll('.producto-pie .subtotal strong')).map((s) =>
+      limpio(s.textContent),
+    );
+    expect(subtotales).toEqual([limpio(pesosExactos(1_000_000)), limpio(pesosExactos(399_999.96))]);
+    // $1.000.000 + $399.999,96 = $1.399.999,96, al centavo.
+    expect(dialogo.totalProductos()).toBe(1_399_999.96);
+    expect(limpio(raiz().querySelector('.total-flete strong')?.textContent)).toBe(
+      limpio(pesosExactos(1_399_999.96)),
+    );
+    expect(raiz().querySelectorAll('button[aria-label="Quitar este producto"]').length).toBe(2);
+
+    // Al quitar uno vuelve a verse como un solo producto, y el total sigue la cuenta.
+    dialogo.quitarProducto(1);
+    await estabilizar();
+    expect(raiz().querySelector('.productos.varios')).toBeNull();
+    expect(raiz().querySelectorAll('.producto-pie').length).toBe(0);
+    expect(limpio(raiz().querySelector('.total-flete strong')?.textContent)).toBe(
+      limpio(pesosExactos(1_000_000)),
+    );
+  });
+
+  it('el botón de quitar de cada recuadro quita ESE producto', async () => {
+    await abrirNuevo();
+    producto(0).patchValue({ descripcion: 'Cajas de tomate', unidad: 'caja', cantidad: 200, precio: 5000 });
+    dialogo.agregarProducto();
+    producto(1).patchValue({ descripcion: 'Bultos', unidad: 'fijo', cantidad: null, precio: 200_000 });
+    await estabilizar();
+
+    const quitar = raiz().querySelectorAll<HTMLButtonElement>('button[aria-label="Quitar este producto"]');
+    quitar[0].click();
+    await estabilizar();
+
+    expect(dialogo.lineas.length).toBe(1);
+    expect(producto(0).getRawValue().descripcion).toBe('Bultos');
+    expect(dialogo.totalProductos()).toBe(200_000);
+  });
+
   it('no se puede quitar el único producto, pero sí uno de varios', async () => {
     await abrirNuevo();
     dialogo.quitarProducto(0);
@@ -258,7 +325,7 @@ describe('ViajeServicioFormDialog: productos del flete', () => {
   });
 
   // ------------------------------------- «Pasar a varios productos» con kilos anotados a precio fijo
-  /** Un flete de antes a precio fijo, con los kilos anotados en «Kilos — Opcional a precio fijo». */
+  /** Un flete de antes a precio fijo, con los kilos anotados en «Kilos» (opcional a precio fijo). */
   const fijoConKilos = (valor: string, kilos: string): ViajeServicio =>
     ({
       ...fleteDeAntes(),
@@ -355,6 +422,25 @@ describe('ViajeServicioFormDialog: productos del flete', () => {
 
     expect(dialogo.form.controls.kilos.value).toBe(1500);
     expect(dialogo.form.controls.valor_total.value).toBe(1_800_000); // 1.500 kg × $1.200
+  });
+
+  it('el formulario clásico solo pone la pista que explica el valor bloqueado', async () => {
+    await abrir(viajesFalso(), { servicio: fleteDeAntes() });
+    const pistas = (): string[] =>
+      Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('mat-hint')).map((h) =>
+        (h.textContent ?? '').trim(),
+      );
+    // Por kilo: el valor se calcula y no se deja escribir; eso sí se dice. La del cliente ocasional
+    // (evita dejarlo a crédito) también sigue.
+    expect(pistas()).toEqual([
+      'Los fletes a crédito van al directorio; el ocasional paga de contado',
+      'Calculado: kilos × tarifa',
+    ]);
+
+    // A precio fijo el valor se escribe: nada que explicar (ni «Opcional a precio fijo»).
+    dialogo.form.controls.tipo_cobro.setValue('precio_fijo');
+    await estabilizar();
+    expect(pistas()).toEqual(['Los fletes a crédito van al directorio; el ocasional paga de contado']);
   });
 
   it('la cantidad de un producto lee «1.500» como mil quinientas, y admite decimales con coma', async () => {

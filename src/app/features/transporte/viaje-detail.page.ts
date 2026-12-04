@@ -24,10 +24,9 @@ import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { AbonoFleteFormDialog } from './abono-flete-form.dialog';
 import { AbonosFleteListDialog } from './abonos-flete-list.dialog';
-import { aNumero, choferQuePusoMas, deudaCon, etiquetaPagador, hayPagoAjeno } from './caja-calculos';
+import { aNumero, choferQuePusoMas, deudaCon, etiquetaPagador, explicacionPagador, hayPagoAjeno } from './caja-calculos';
 import { CajaTurboService } from './caja.service';
 import { MovimientoFormDialog } from './movimiento-form.dialog';
-import { PagoChip } from './pago-chip';
 import { ProductosFlete } from './productos-flete';
 import { ETIQUETAS_CATEGORIA_GASTO, TransporteGastosService } from './transporte-gastos.service';
 import { VehiculoGastoFormDialog } from './vehiculo-gasto-form.dialog';
@@ -64,6 +63,26 @@ interface AccionesFlete {
   menu: boolean;
 }
 
+/** Un renglón de las cuentas de «Plata del viaje». */
+interface RenglonPlata {
+  rotulo: string;
+  /** Vacío en el renglón con que arranca la cuenta; «+» o «−» en los demás. */
+  signo: '' | '+' | '−';
+  valor: Monto;
+  /** Lo que puso el chofer: debajo va «Reintegrar al chofer». */
+  chofer?: boolean;
+}
+
+/** ¿Trae dato? (null o undefined = no). */
+function hayValor(valor: unknown): boolean {
+  return valor !== null && valor !== undefined;
+}
+
+/** ¿Trae texto? Uno de puros espacios se ve igual de vacío. */
+function hayTexto(valor: string | null | undefined): boolean {
+  return !!valor?.trim();
+}
+
 /**
  * Detalle del viaje: la pantalla de trabajo del módulo. Aquí se cargan los fletes (ida y regreso)
  * y los gastos, se cobra la cartera y se cierra el viaje. Es el reporte de rentabilidad por
@@ -73,6 +92,12 @@ interface AccionesFlete {
  * En el PC se ve todo a la vez; en el celular (≤ 700 px) un selector elige qué sección se ve. Las
  * cuatro secciones están siempre en el DOM: la que no está elegida lleva `.fuera-de-vista`, que
  * solo oculta en el celular.
+ *
+ * A la vista va lo que responde «¿cómo va este viaje?»: cada cifra grande sola (su cuenta está
+ * abajo, en los fletes y en el pie de gastos), sin renglones en $ 0 ni columnas que no dicen nada
+ * en ningún gasto. Lo que vale para cualquier viaje va plegado en «¿Qué es esto?». Un solo botón
+ * relleno por pantalla: «Finalizar viaje» en el PC y el botón flotante en el celular; los
+ * «Agregar…» van con borde y lo poco usado (anular) en el menú «Más».
  */
 @Component({
   selector: 'app-viaje-detail',
@@ -80,43 +105,41 @@ interface AccionesFlete {
     DatePipe, RouterLink,
     MatCardModule, MatTableModule, MatButtonModule, MatIconModule, MatMenuModule,
     MatProgressBarModule, MatTooltipModule,
-    PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, PagoChip, ProductosFlete,
+    PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, ProductosFlete,
   ],
   templateUrl: './viaje-detail.page.html',
   styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, `
-    .ficha {
-      margin-bottom: 16px;
-      padding: 18px;
-      border-radius: 16px;
-      border: 1px solid var(--mat-sys-outline-variant);
-      box-shadow: none;
-    }
+    /* — datos del viaje: una franja sin caja; son datos del viaje, no una cifra más — */
+    .datos-viaje { margin: 0 0 16px; }
+    /* Cada dato con su ancho natural: en columnas iguales «16/11/2026 → 02/12/2026» no cabía y la
+       fecha se partía en dos renglones mientras «Estado» sobraba. */
     .info-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-      gap: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 40px;
 
-      div { display: flex; flex-direction: column; gap: 2px; }
-      .etq { font-size: 0.75rem; color: var(--mat-sys-on-surface-variant); }
+      div { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+      .etq, .dato-sub { font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
     }
-    /* En el celular la ficha del viaje va en dos columnas y más compacta. */
+    /* En el celular los datos van en dos columnas parejas. */
     @media (max-width: 700px) {
-      .ficha { padding: 14px; margin-bottom: 12px; border-radius: 14px; }
-      .info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
-      .info-grid .etq { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; }
+      .datos-viaje { margin-bottom: 14px; }
+      .info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+      .info-grid .dato-ancho { grid-column: 1 / -1; }
     }
     .observaciones {
-      margin: 12px 0 0;
+      margin: 10px 0 0;
       font-size: 0.85rem;
       color: var(--mat-sys-on-surface-variant);
       white-space: pre-line;
     }
+    /* Las secciones se separan con espacio y un título, no con más cajas. */
     .seccion-header {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 12px;
-      margin: 20px 0 8px;
+      margin: 24px 0 8px;
 
       h2 { margin: 0; font-size: 1.1rem; font-weight: 500; }
     }
@@ -139,10 +162,9 @@ interface AccionesFlete {
     @media (min-width: 701px) { :host .solo-celular { display: none; } }
     @media (max-width: 700px) {
       :host .solo-escritorio, :host .fuera-de-vista { display: none; }
-      /* La regla del celular de ESTILOS_CIFRAS (.total-card .sub = 0,4,0 con los atributos) le gana a la genérica. */
-      :host .total-card .sub.solo-escritorio { display: none; }
-      /* Esa misma regla recorta los subtítulos a 3 renglones. Un aviso «No cuadra» se lee entero
-         (con la cifra y el «Recargue la página»): (0,6,0) le gana a su (0,4,0). */
+      /* La regla del celular de ESTILOS_CIFRAS (.total-card .sub = 0,4,0 con los atributos) recorta
+         los subtítulos a 2 renglones. Un aviso «No cuadra» se lee entero (con la cifra y el
+         «Recargue la página»): (0,6,0) le gana a su (0,4,0). */
       :host .total-card .sub.aviso-cuadre { display: block; -webkit-line-clamp: unset; overflow: visible; }
     }
     .solo-lectores {
@@ -173,7 +195,6 @@ interface AccionesFlete {
     .aviso-estado mat-icon { flex: none; color: var(--mat-sys-on-surface-variant); }
     .aviso-cuadre { margin: 8px 0 0; color: var(--mat-sys-error); font-size: 0.82rem; font-weight: 500; }
     .total-card .sub.aviso-cuadre { color: var(--mat-sys-error); }
-    .info-grid .dato-sub { font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
 
     /* — cifras: 4 columnas sin hueco; DENTRO de su media query para no pisar las 2 columnas del celular — */
     @media (min-width: 1100px) { :host .kpi-grid.cifras-viaje { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -244,40 +265,23 @@ interface AccionesFlete {
     }
 
     /* — fletes — */
-    .encabezado-fletes .leyenda { font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
     .seccion-sentido { margin-bottom: 16px; }
-    .tarjeta-sentido { --tono-sentido: var(--mat-sys-primary); }
-    .tarjeta-sentido.es-regreso { --tono-sentido: var(--mat-sys-tertiary); }
+    /* Ida y regreso se distinguen por su nombre y su ruta, no por un color. Con el fondo de la
+       tabla en toda la tarjeta, el encabezado del tramo no se lee como otra caja encima de ella
+       (en el celular las fichas dejan la tarjeta transparente). */
+    .tarjeta-sentido { background: var(--mat-sys-surface); }
     .cabeza-sentido {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 8px 16px;
-      padding: 14px 16px 12px 18px;
+      min-height: 40px;
+      padding: 12px 16px;
       border-bottom: 1px solid var(--mat-sys-outline-variant);
+
+      h3 { flex: 1 1 240px; min-width: 0; margin: 0; font-size: 1rem; font-weight: 600; }
+      .ruta { margin-left: 4px; font-weight: 400; color: var(--mat-sys-on-surface-variant); }
     }
-    .titulos-sentido { flex: 1 1 260px; min-width: 0; }
-    .cabeza-sentido h3 {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      gap: 4px 10px;
-      margin: 0;
-      font-size: 1.02rem;
-      font-weight: 600;
-    }
-    .marca-sentido {
-      padding: 2px 10px;
-      border-radius: 10px;
-      font-size: 0.76rem;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: var(--tono-sentido);
-      background: color-mix(in srgb, var(--tono-sentido) 14%, transparent);
-    }
-    .ruta { font-weight: 500; }
-    .cabeza-sentido .meta, .seccion-header .meta { margin: 2px 0 0; font-size: 0.8rem; color: var(--mat-sys-on-surface-variant); }
     .carga-desc, .carga-cuenta, .carga-obs { display: block; }
     .carga-cuenta { font-size: 0.82rem; color: var(--mat-sys-on-surface-variant); font-variant-numeric: tabular-nums; }
     .carga-obs { font-size: 0.78rem; font-style: italic; color: var(--mat-sys-on-surface-variant); }
@@ -286,7 +290,8 @@ interface AccionesFlete {
     .table-card tr.mat-mdc-row.fila-anulada td.mat-mdc-cell { color: var(--mat-sys-on-surface-variant); }
     .pie-nota { font-size: 0.8rem; color: var(--mat-sys-on-surface-variant); }
     td.mat-mdc-footer-cell.pie-nota { font-weight: 400; }
-    .vacio-sentido {
+    /* Un tramo o la lista de gastos sin nada: una línea (y, en el PC, el botón para agregar). */
+    .vacio-seccion {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -294,7 +299,12 @@ interface AccionesFlete {
       padding: 18px 16px;
       color: var(--mat-sys-on-surface-variant);
     }
-    .vacio-sentido p { flex: 1 1 260px; margin: 0; }
+    .vacio-seccion p { flex: 1 1 260px; margin: 0; }
+    /* Un tramo sin fletes es un título y una línea: sin la raya que separa el título de la tabla. */
+    @media (min-width: 701px) {
+      :host .tarjeta-sentido.sin-fletes .cabeza-sentido { border-bottom: 0; }
+      :host .tarjeta-sentido.sin-fletes .vacio-seccion { padding-top: 0; }
+    }
     .motivo-menu {
       max-width: 280px;
       margin: 4px 16px 10px;
@@ -320,7 +330,6 @@ interface AccionesFlete {
        lleva» sube a ~225 px a 1.280 y ~365 px a 1.440, y las columnas siguen alineadas entre la ida
        y el regreso porque todo lo de la derecha es fijo. */
     @media (min-width: 701px) {
-      :host .tarjeta-sentido { border-left: 4px solid var(--tono-sentido); }
       :host .fletes th.c-cliente, :host .fletes td.c-cliente { width: 15%; }
       :host .fletes th.c-num, :host .fletes td.c-num { width: 120px; padding-left: 4px; padding-right: 12px; }
       :host .fletes th.c-estado, :host .fletes td.c-estado { width: 104px; padding-right: 8px; }
@@ -334,18 +343,37 @@ interface AccionesFlete {
       :host .gastos td.mat-mdc-footer-cell.num { white-space: nowrap; }
     }
 
+    /* — gastos — */
+    /* Mismo fondo que la tabla: la línea «Sin gastos registrados» no queda en otra caja. El pie es
+       un poco más bajo que una fila de gasto: son tres renglones de cuenta, no tres gastos más. */
+    .gastos { background: var(--mat-sys-surface); --mat-table-footer-container-height: 44px; }
+    /* «Pagó» no es un estado: texto pequeño atenuado, sin fondo de color (los chips de color quedan
+       para los estados), igual que en las listas de gastos del vehículo. */
+    .pago { font-size: 0.82rem; color: var(--mat-sys-on-surface-variant); }
+    /* En el pie, lo que se suma va en letra normal y el total en negrita, con su raya encima:
+       así se lee como una cuenta (parte + parte = total) y no como tres totales. */
+    :host .gastos tr.pie-linea td.mat-mdc-footer-cell { font-weight: 400; }
+    :host .gastos tr.pie-linea.pie-total td.mat-mdc-footer-cell { font-weight: 600; }
+    @media (min-width: 701px) {
+      :host .gastos tr.pie-total td.mat-mdc-footer-cell { border-top: 1px solid var(--mat-sys-outline-variant); }
+    }
+
     /* — plata del viaje — */
+    /* El enlace de la explicación con el color del tema (sin esto salía el azul del navegador,
+       que en el tema oscuro casi no se lee). */
+    .seccion-plata details.explicacion a { color: var(--mat-sys-primary); }
     .plata-card {
-      margin-bottom: 16px;
+      margin: 8px 0 16px;
       padding: 18px;
-      border-radius: 16px;
+      border-radius: 12px;
       border: 1px solid var(--mat-sys-outline-variant);
+      background: var(--mat-sys-surface);
       box-shadow: none;
     }
-    .plata-card h2 { margin: 0; font-size: 1.1rem; font-weight: 500; }
-    .plata-sub { margin: 2px 0 14px; font-size: 0.85rem; color: var(--mat-sys-on-surface-variant); }
     .plata-cuentas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 48px; align-items: start; }
     .cuenta h3 { margin: 0 0 6px; font-size: 0.92rem; font-weight: 600; }
+    /* Toda una cuenta en $ 0: una línea en vez de renglones en cero. */
+    .cuenta-vacia { margin: 6px 0 0; font-size: 0.9rem; color: var(--mat-sys-on-surface-variant); }
     table.plata { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
     table.plata th { padding: 6px 8px 6px 0; font-weight: 400; text-align: left; }
     table.plata td.signo { width: 1.5ch; padding: 6px; text-align: center; color: var(--mat-sys-on-surface-variant); }
@@ -358,24 +386,24 @@ interface AccionesFlete {
       display: flex;
       flex-direction: column;
       gap: 4px;
-      margin: 12px 0 0;
+      margin: 14px 0 0;
       padding: 0 0 0 18px;
-      font-size: 0.8rem;
+      font-size: 0.82rem;
       color: var(--mat-sys-on-surface-variant);
     }
     @media (max-width: 900px) { .plata-cuentas { grid-template-columns: minmax(0, 1fr); } }
 
     /* — celular: :host + clases repetidas para ganarle a las fichas del parcial (0,4,1)–(0,5,1) — */
     @media (max-width: 700px) {
-      :host .cabeza-sentido { padding: 0 2px 10px; border-bottom: 0; }
+      :host .cabeza-sentido { min-height: 0; padding: 0 2px 10px; border-bottom: 0; }
       :host .fletes tr.mat-mdc-row.fila-anulada { border-style: dashed; opacity: 0.8; }
       :host .fletes td.mat-mdc-cell.col-acciones { gap: 8px; }
       :host .fletes td.mat-mdc-footer-cell.pie-titulo { flex-basis: 100%; font-size: 1rem; }
       :host .fletes td.mat-mdc-footer-cell.pie-nota { flex-basis: 100%; font-size: 0.8rem; font-weight: 400; }
       :host .fletes td.mat-mdc-footer-cell.pie-vacia { display: none; }
-      :host .vacio-sentido { padding: 8px 2px 16px; }
+      :host .vacio-seccion { padding: 8px 2px 16px; }
       :host .gastos tr.mat-mdc-footer-row.pie-linea { margin-bottom: 4px; border-radius: 12px; }
-      .plata-card { padding: 14px; border-radius: 14px; }
+      .plata-card { padding: 14px; }
       .plata-cuentas { gap: 18px; }
     }
   `],
@@ -404,6 +432,9 @@ export class ViajeDetailPage implements OnInit {
   /** Para la plantilla: la misma regla con que se suma es la que pinta cada fila. */
   readonly cuentaEnCobrado = cuentaEnCobrado;
   readonly porCobrarDe = porCobrarDe;
+  /** Y la misma con que se decide si una columna sale es la que dice si su casilla está vacía. */
+  readonly hayValor = hayValor;
+  readonly hayTexto = hayTexto;
 
   readonly ida = computed(() => grupoDeSentido(this.viaje()?.servicios ?? [], 'ida'));
   readonly regreso = computed(() => grupoDeSentido(this.viaje()?.servicios ?? [], 'regreso'));
@@ -425,18 +456,100 @@ export class ViajeDetailPage implements OnInit {
     const d = cts(v.odometro_regreso) - cts(v.odometro_salida);
     return d > 0 ? d / 100 : null;
   });
+  /** Sin ninguna lectura del odómetro, la franja de datos no lo muestra: solo diría «— → —». */
+  readonly hayOdometro = computed(() => {
+    const v = this.viaje();
+    return !!v && (hayValor(v.odometro_salida) || hayValor(v.odometro_regreso));
+  });
+
+  // ------------------------------------------------------------------- tarjetas
+  /** Ingresos − gastos del viaje, en centavos: contra esto se comprueba la utilidad del servidor. */
+  readonly utilidadCalculadaCts = computed(() => {
+    const v = this.viaje();
+    return v ? cts(v.total_ingresos) - cts(v.total_gastos_viaje) : 0;
+  });
+  /** Por cobrar en $ 0 exactos: la tarjeta dice por qué (todo pagado, o no hay fletes de terceros). */
+  readonly nadaPorCobrar = computed(() => cts(this.viaje()?.saldo_cartera) === 0);
 
   // -------------------------------------------------------------------- gastos
   /**
-   * La columna «Pagó» solo sale cuando algún gasto del viaje no lo pagó la caja de la turbo.
+   * Las columnas opcionales (Concepto, Pagó, Odómetro, Adjunto) solo salen si algún gasto del
+   * viaje tiene algo que decir en ellas: una columna entera de «—» es ruido. «Pagó» sale cuando
+   * algún gasto no lo pagó la caja de la turbo. Fecha, categoría, valor y acciones van siempre.
    * «Valor» va al final, junto a las cifras del pie; la etiqueta del pie ocupa todo lo de antes.
    */
   readonly columnasGastos = computed(() => {
-    const base = ['fecha', 'categoria', 'concepto'];
-    if (hayPagoAjeno(this.viaje()?.gastos ?? [])) base.push('pago');
-    return [...base, 'odometro', 'adjunto', 'valor', 'acciones'];
+    const gastos = this.viaje()?.gastos ?? [];
+    const columnas = ['fecha', 'categoria'];
+    if (gastos.some((g) => hayTexto(g.concepto))) columnas.push('concepto');
+    if (hayPagoAjeno(gastos)) columnas.push('pago');
+    if (gastos.some((g) => hayValor(g.odometro))) columnas.push('odometro');
+    if (gastos.some((g) => hayTexto(g.adjunto_url))) columnas.push('adjunto');
+    return [...columnas, 'valor', 'acciones'];
   });
   readonly colspanPieGastos = computed(() => this.columnasGastos().indexOf('valor'));
+
+  /**
+   * Qué renglones del pie de gastos se ven. Uno en $ 0 que no es el total no dice nada, y quitarlo
+   * no cambia la suma: «Gastos registrados» sale si hay gastos en la lista (cada uno vale más de
+   * cero) y «Pago del conductor» si no es $ 0. El total sale siempre, salvo que todo sea cero:
+   * entonces basta con «Sin gastos registrados en este viaje».
+   */
+  readonly pieGastos = computed(() => {
+    const v = this.viaje();
+    const registrados = (v?.gastos.length ?? 0) > 0;
+    const conductor = cts(v?.pago_conductor) !== 0;
+    return { registrados, conductor, total: registrados || conductor || cts(v?.total_gastos_viaje) !== 0 };
+  });
+
+  // ------------------------------------------------------------ plata del viaje
+  /**
+   * «¿Quién puso la plata de los gastos?» sin los renglones en $ 0: no dicen nada y quitarlos no
+   * cambia la suma (el cuadre se hace con TODAS las partes, en cuadresDelViaje). El primer renglón
+   * que se ve va sin signo; los demás, con «+».
+   */
+  readonly quienPuso = computed<RenglonPlata[]>(() => {
+    const v = this.viaje();
+    if (!v) return [];
+    const partes: Omit<RenglonPlata, 'signo'>[] = [
+      { rotulo: 'Pago al conductor', valor: v.pago_conductor },
+      { rotulo: 'Gastos pagados con la caja', valor: v.gastos_pagados_caja ?? 0 },
+      { rotulo: 'Puestos por el chofer, de su bolsillo', valor: v.puesto_por_conductor ?? 0, chofer: true },
+      { rotulo: 'Puestos por la quesera', valor: v.puesto_por_quesera ?? 0 },
+      // Un servidor de antes de lo fiado no manda puesto_por_proveedor: vale 0 (el cuadre también lo toma así).
+      { rotulo: 'Quedó debiendo (fiado)', valor: v.puesto_por_proveedor ?? 0 },
+    ];
+    return partes
+      .filter((p) => cts(p.valor) !== 0)
+      .map((p, i): RenglonPlata => ({ ...p, signo: i === 0 ? '' : '+' }));
+  });
+
+  /**
+   * «¿Cuánto efectivo le dejó el viaje a la caja?» sin los renglones en $ 0. Cada uno conserva su
+   * signo: si no hubo cobros quedan dos restas, y la cuenta da lo mismo.
+   */
+  readonly cuentaCaja = computed<RenglonPlata[]>(() => {
+    const v = this.viaje();
+    if (!v) return [];
+    const renglones: RenglonPlata[] = [
+      { rotulo: 'Cobrado (lo que ya entró)', signo: '', valor: v.total_cobrado ?? 0 },
+      { rotulo: 'Pago al conductor', signo: '−', valor: v.pago_conductor },
+      { rotulo: 'Gastos pagados con la caja', signo: '−', valor: v.gastos_pagados_caja ?? 0 },
+    ];
+    return renglones.filter((r) => cts(r.valor) !== 0);
+  });
+
+  /** Ni un gasto ni pago del conductor: una línea en vez de cinco renglones en $ 0. */
+  readonly sinGastos = computed(() => {
+    const v = this.viaje();
+    return !!v && v.gastos.length === 0 && this.quienPuso().length === 0 && cts(v.total_gastos_viaje) === 0;
+  });
+
+  /** Por el viaje no entró ni salió plata de la caja: una línea en vez de renglones en $ 0. */
+  readonly sinMovimientoDeCaja = computed(() => {
+    const v = this.viaje();
+    return !!v && this.cuentaCaja().length === 0 && cts(v.caja_del_viaje) === 0;
+  });
 
   // ------------------------------------------------------------ selector (celular)
   readonly opcionesVista = computed(() => {
@@ -558,12 +671,13 @@ export class ViajeDetailPage implements OnInit {
     return cts(m) > 0;
   }
 
-  puede(accion: string): boolean {
-    return this.auth.hasPermission('transporte', accion);
+  /** $ 0 exactos (al centavo): lo único que se puede dejar de mostrar sin cambiar una suma. */
+  cero(m: Monto | null | undefined): boolean {
+    return cts(m) === 0;
   }
 
-  plural(n: number, uno: string, varios: string): string {
-    return n === 1 ? uno : varios;
+  puede(accion: string): boolean {
+    return this.auth.hasPermission('transporte', accion);
   }
 
   nombreCliente(f: ViajeServicio): string {
@@ -582,12 +696,6 @@ export class ViajeDetailPage implements OnInit {
     return rutaDe(v, s);
   }
 
-  metaSentido(g: GrupoSentido): string {
-    const base = `${g.vigentes} ${this.plural(g.vigentes, 'flete', 'fletes')}`;
-    if (g.anulados === 0) return base;
-    return `${base} · ${g.anulados} ${g.anulados === 1 ? 'anulado (no suma)' : 'anulados (no suman)'}`;
-  }
-
   textoSinAnulados(g: GrupoSentido): string {
     if (g.anulados === 0) return '';
     return g.anulados === 1 ? ' (sin el anulado)' : ` (sin los ${g.anulados} anulados)`;
@@ -597,9 +705,7 @@ export class ViajeDetailPage implements OnInit {
     if (!this.enCurso()) {
       return s === 'ida' ? 'No se registraron fletes de ida.' : 'No se registraron fletes de regreso.';
     }
-    return s === 'ida'
-      ? 'Todavía no hay fletes de ida.'
-      : 'Todavía no hay fletes de regreso. Si la turbo vuelve con carga, agréguela aquí.';
+    return s === 'ida' ? 'Todavía no hay fletes de ida.' : 'Todavía no hay fletes de regreso.';
   }
 
   accionesFlete(f: ViajeServicio): AccionesFlete {
@@ -636,11 +742,16 @@ export class ViajeDetailPage implements OnInit {
   }
 
   /**
-   * ¿No lo pagó la caja de la turbo (lo puso otro o quedó fiado)? Si lo pagó la caja, la casilla
-   * «Pagó» no dice nada (y en el celular se oculta).
+   * Quién puso la plata cuando NO fue la caja de la turbo («Chofer: Yojan», «Fiado: Bomba…»).
+   * Null si la pagó la caja: la casilla «Pagó» no dice nada (y en el celular se oculta).
    */
-  pagoAjeno(gasto: { pagado_por?: string | null; pagado_por_nombre?: string | null }): boolean {
-    return etiquetaPagador(gasto.pagado_por, gasto.pagado_por_nombre) !== null;
+  textoPago(gasto: Pick<VehiculoGasto, 'pagado_por' | 'pagado_por_nombre'>): string | null {
+    return etiquetaPagador(gasto.pagado_por, gasto.pagado_por_nombre);
+  }
+
+  /** Lo que dice «Pagó» al pasar el mouse (lo fiado no lo «puso» nadie: quedó como deuda). */
+  explicacionPago(gasto: Pick<VehiculoGasto, 'pagado_por' | 'pagado_por_nombre'>): string | null {
+    return explicacionPagador(gasto.pagado_por, gasto.pagado_por_nombre);
   }
 
   etiquetaCategoria(categoria: string): string {

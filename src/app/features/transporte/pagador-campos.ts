@@ -54,6 +54,10 @@ let contador = 0;
  *
  * Se mete dentro de un `.form-grid` con `display: contents`, para que sus campos sean celdas de
  * la rejilla del formulario como cualquier otro.
+ *
+ * Una sola pista, bajo el selector, y de un renglón: dice qué pasa con la plata según la opción.
+ * Los campos del nombre no repiten esa cuenta (antes «A este chofer se le debe devolver la plata»
+ * decía lo mismo dos veces); el ejemplo de lo fiado va como texto de ejemplo dentro del campo.
  */
 @Component({
   selector: 'app-pagador-campos',
@@ -83,7 +87,6 @@ let contador = 0;
             <option [value]="sugerido"></option>
           }
         </datalist>
-        <mat-hint>A este chofer se le debe devolver la plata</mat-hint>
       </mat-form-field>
     } @else if (quien() === 'proveedor') {
       <mat-form-field class="full campo-nombre-proveedor">
@@ -93,6 +96,7 @@ let contador = 0;
           [formControl]="nombre()"
           maxlength="150"
           autocomplete="off"
+          placeholder="Ej.: Bomba Texaco, Taller Don José"
           [attr.list]="idListaProveedores"
         />
         <datalist [id]="idListaProveedores">
@@ -100,7 +104,6 @@ let contador = 0;
             <option [value]="sugerido"></option>
           }
         </datalist>
-        <mat-hint>Ej.: Bomba Texaco, Taller Don José</mat-hint>
         <mat-error>{{ mensajeFaltaProveedor }}</mat-error>
       </mat-form-field>
     }
@@ -148,14 +151,18 @@ export class PagadorCampos implements OnInit {
     sinRepetir([this.proveedorSugerido(), ...this.proveedoresConocidos()]),
   );
 
+  /**
+   * Qué pasa con la plata según quién la puso, en un renglón (≤ 70 letras: cabe bajo el selector en
+   * el PC). Dónde se devuelve o se paga no se repite aquí: es «Pagar deuda», en «Caja y deudas».
+   */
   readonly ayuda = computed(() => {
     switch (this.quien()) {
       case 'conductor':
-        return 'La turbo le queda debiendo este valor al chofer; se le devuelve desde «Caja y deudas».';
+        return 'La turbo le queda debiendo este valor al chofer.';
       case 'quesera':
         return 'La turbo le queda debiendo este valor a la quesera.';
       case 'proveedor':
-        return 'No sale de la caja: la turbo le queda debiendo este valor a quien se lo fió; se le paga desde «Caja y deudas».';
+        return 'No sale de la caja: la turbo le queda debiendo a quien se lo fió.';
       default:
         return 'Sale de la caja de la turbo.';
     }

@@ -3,30 +3,41 @@ import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/cor
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { EMPTY, of } from 'rxjs';
+import { EMPTY, Observable, of, throwError } from 'rxjs';
 
-import { Vehiculo } from '../../core/models';
+import { Page, Vehiculo, Viaje } from '../../core/models';
 import { VehiculosService } from './vehiculos.service';
-import { ViajeFormDialog } from './viaje-form.dialog';
+import { ViajeFormData, ViajeFormDialog } from './viaje-form.dialog';
 import { ViajesService } from './viajes.service';
 
 /**
  * El odómetro de salida se escribe como todo lo demás («130.000» son 130.000 km, no 130) y las
- * observaciones no pasan del tope del servidor (500).
+ * observaciones no pasan del tope del servidor (500). Con un solo vehículo no se pregunta cuál.
  */
-describe('ViajeFormDialog: odómetro y observaciones', () => {
+const LA_TURBO = { id: 'veh-1', placa: 'ABC123', nombre: 'La turbo', odometro_actual: '130000.00' } as Vehiculo;
+const LA_OTRA = { id: 'veh-2', placa: 'XYZ789', nombre: 'La otra', odometro_actual: '5000.00' } as Vehiculo;
+
+const pagina = (items: Vehiculo[]): Observable<Page<Vehiculo>> =>
+  of({ items, total: items.length, page: 1, page_size: 100, pages: 1 });
+
+describe('ViajeFormDialog', () => {
   let fixture: ComponentFixture<ViajeFormDialog>;
   let dialogo: ViajeFormDialog;
   let crear: jasmine.Spy;
+  let actualizar: jasmine.Spy;
 
-  const abrir = async (): Promise<void> => {
+  const abrir = async (
+    vehiculos: Observable<Page<Vehiculo>> = pagina([LA_TURBO]),
+    data: ViajeFormData | null = null,
+  ): Promise<void> => {
     crear = jasmine.createSpy('create').and.returnValue(of({ id: 'v-9' }));
+    actualizar = jasmine.createSpy('update').and.returnValue(of({ id: 'v-1' }));
     await TestBed.configureTestingModule({
       imports: [ViajeFormDialog, NoopAnimationsModule],
       providers: [
         provideNativeDateAdapter(),
         { provide: MAT_DATE_LOCALE, useValue: 'es-CO' },
-        { provide: MAT_DIALOG_DATA, useValue: null },
+        { provide: MAT_DIALOG_DATA, useValue: data },
         {
           provide: MatDialogRef,
           useValue: {
@@ -37,20 +48,8 @@ describe('ViajeFormDialog: odómetro y observaciones', () => {
           },
         },
         { provide: MatSnackBar, useValue: { open: jasmine.createSpy('snack') } },
-        {
-          provide: VehiculosService,
-          useValue: {
-            list: () =>
-              of({
-                items: [{ id: 'veh-1', placa: 'ABC123', nombre: 'La turbo', odometro_actual: '130000.00' } as Vehiculo],
-                total: 1,
-                page: 1,
-                page_size: 100,
-                pages: 1,
-              }),
-          },
-        },
-        { provide: ViajesService, useValue: { create: crear, update: crear } },
+        { provide: VehiculosService, useValue: { list: () => vehiculos } },
+        { provide: ViajesService, useValue: { create: crear, update: actualizar } },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(ViajeFormDialog);
@@ -59,10 +58,15 @@ describe('ViajeFormDialog: odómetro y observaciones', () => {
       fixture.detectChanges();
       await fixture.whenStable();
     }
+    fixture.detectChanges();
   };
 
+  const raiz = (): HTMLElement => fixture.nativeElement as HTMLElement;
+
   const campoOdometro = (): HTMLInputElement =>
-    (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[formcontrolname="odometro_salida"]')!;
+    raiz().querySelector<HTMLInputElement>('input[formcontrolname="odometro_salida"]')!;
+
+  const selectorVehiculo = (): HTMLElement | null => raiz().querySelector('app-select-buscable');
 
   it('sugiere el odómetro del vehículo con puntos de miles', async () => {
     await abrir();
@@ -84,7 +88,87 @@ describe('ViajeFormDialog: odómetro y observaciones', () => {
 
   it('las observaciones no pasan de 500 letras, el tope del servidor', async () => {
     await abrir();
-    const area = (fixture.nativeElement as HTMLElement).querySelector('textarea');
+    const area = raiz().querySelector('textarea');
     expect(area?.getAttribute('maxlength')).toBe('500');
+  });
+
+  // ------------------------------------------------------------------ el vehículo
+  it('con un solo vehículo no pregunta cuál: queda elegido, el campo no se pinta y viaja igual', async () => {
+    await abrir();
+
+    expect(dialogo.mostrarVehiculo()).toBeFalse();
+    expect(selectorVehiculo()).toBeNull();
+    expect(dialogo.form.controls.vehiculo_id.value).toBe('veh-1');
+
+    dialogo.form.patchValue({ origen: 'Nápoles', destino: 'Cali' });
+    await dialogo.guardar();
+    expect(crear.calls.mostRecent().args[0].vehiculo_id).toBe('veh-1');
+  });
+
+  it('con dos vehículos sí lo pregunta, y sin elegir no deja guardar', async () => {
+    await abrir(pagina([LA_TURBO, LA_OTRA]));
+
+    expect(dialogo.mostrarVehiculo()).toBeTrue();
+    expect(selectorVehiculo()).not.toBeNull();
+    expect(dialogo.form.controls.vehiculo_id.value).toBeNull();
+
+    dialogo.form.patchValue({ origen: 'Nápoles', destino: 'Cali' });
+    expect(dialogo.form.valid).toBeFalse();
+    await dialogo.guardar();
+    expect(crear).not.toHaveBeenCalled();
+
+    dialogo.form.controls.vehiculo_id.setValue('veh-2');
+    await dialogo.guardar();
+    expect(crear.calls.mostRecent().args[0].vehiculo_id).toBe('veh-2');
+  });
+
+  it('al editar un viaje de un vehículo que ya no está activo, el campo se muestra', async () => {
+    const viaje = {
+      id: 'v-1',
+      vehiculo_id: 'veh-viejo',
+      fecha_salida: '2026-11-23',
+      origen: 'Nápoles',
+      destino: 'Bogotá',
+      conductor_nombre: null,
+      pago_conductor: '0',
+      odometro_salida: null,
+      observaciones: null,
+    } as unknown as Viaje;
+    await abrir(pagina([LA_TURBO]), { item: viaje });
+
+    expect(selectorVehiculo()).not.toBeNull();
+    expect(dialogo.form.controls.vehiculo_id.value).toBe('veh-viejo');
+  });
+
+  it('al editar un viaje de la turbo (el único vehículo) tampoco lo pregunta, y lo manda igual', async () => {
+    const viaje = {
+      id: 'v-1',
+      vehiculo_id: 'veh-1',
+      fecha_salida: '2026-11-23',
+      origen: 'Nápoles',
+      destino: 'Bogotá',
+      conductor_nombre: 'Yojan',
+      pago_conductor: '200000',
+      odometro_salida: '54780',
+      observaciones: null,
+    } as unknown as Viaje;
+    await abrir(pagina([LA_TURBO]), { item: viaje });
+
+    expect(selectorVehiculo()).toBeNull();
+    await dialogo.guardar();
+    const [id, payload] = actualizar.calls.mostRecent().args;
+    expect(id).toBe('v-1');
+    expect(payload.vehiculo_id).toBe('veh-1');
+  });
+
+  it('si la lista de vehículos no carga, el campo se muestra (no se esconde lo que falta)', async () => {
+    await abrir(throwError(() => new Error('sin red')));
+    expect(selectorVehiculo()).not.toBeNull();
+  });
+
+  it('una sola pista: la del pago del conductor (evita anotarlo otra vez como gasto)', async () => {
+    await abrir();
+    const pistas = Array.from(raiz().querySelectorAll('mat-hint')).map((h) => (h.textContent ?? '').trim());
+    expect(pistas).toEqual(['Por el viaje; cuenta como gasto']);
   });
 });

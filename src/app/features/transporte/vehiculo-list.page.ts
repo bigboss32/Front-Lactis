@@ -7,6 +7,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
@@ -15,6 +16,7 @@ import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { debounceTime, firstValueFrom } from 'rxjs';
 
+import { AuthService } from '../../core/auth/auth.service';
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
 import { AlertasTransporte, Vehiculo } from '../../core/models';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
@@ -34,20 +36,34 @@ interface ConteoDocumentos {
   porVencer: number;
 }
 
+/** El vehículo tiene anotada la marca, la línea o el año (lo que sale en «Marca / línea»). */
+function tieneMarca(vehiculo: Vehiculo): boolean {
+  return !!(vehiculo.marca || vehiculo.linea || vehiculo.anio);
+}
+
+/** El vehículo tiene anotada la capacidad (es opcional: muchos no la registran). */
+function tieneCapacidad(vehiculo: Vehiculo): boolean {
+  return vehiculo.capacidad_kg !== null && vehiculo.capacidad_kg !== undefined && vehiculo.capacidad_kg !== '';
+}
+
 @Component({
   selector: 'app-vehiculo-list',
   imports: [
     ReactiveFormsModule, MatCardModule, MatTableModule, MatPaginatorModule,
     MatFormFieldModule, MatInputModule, MatSelectModule, MatButtonModule,
-    MatIconModule, MatProgressBarModule, MatTooltipModule,
+    MatIconModule, MatMenuModule, MatProgressBarModule, MatTooltipModule,
     PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective,
   ],
   templateUrl: './vehiculo-list.page.html',
   styles: [ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, `
     .fila-click { cursor: pointer; }
-    .fila-click:hover td { background: color-mix(in srgb, currentColor 5%, transparent); }
+    /* Solo donde hay cursor: en pantalla táctil el «hover» se queda pegado tras tocar una ficha. */
+    @media (hover: hover) {
+      .fila-click:hover td { background: color-mix(in srgb, currentColor 5%, transparent); }
+    }
 
-    // Badges de documentos: mismo molde de color que el chip de estado.
+    // Badges de documentos: son estados (vencido / por vencer), por eso llevan color; mismo molde
+    // que el chip de estado.
     .badge {
       display: inline-block;
       padding: 2px 8px;
@@ -79,11 +95,8 @@ export class VehiculoListPage implements OnInit {
   private readonly snackbar = inject(MatSnackBar);
   private readonly estadoFiltros = inject(EstadoFiltrosService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly auth = inject(AuthService);
 
-  readonly columnas = [
-    'placa', 'nombre', 'marca', 'capacidad', 'tarifa_kilo', 'odometro',
-    'documentos', 'estado', 'acciones',
-  ];
   readonly filas = signal<Vehiculo[]>([]);
   readonly total = signal(0);
   readonly cargando = signal(false);
@@ -94,6 +107,8 @@ export class VehiculoListPage implements OnInit {
   readonly errorCarga = signal<string | null>(null);
   readonly page = signal(1);
   readonly pageSize = signal(20);
+  /** El paginador solo hace falta si no caben todos en una página (o si ya se está en otra). */
+  readonly hayVariasPaginas = computed(() => this.total() > this.pageSize() || this.page() > 1);
 
   private readonly alertas = signal<AlertasTransporte | null>(null);
   /** Función de consulta: badges de documentos vencidos / por vencer por vehículo. */
@@ -107,6 +122,38 @@ export class VehiculoListPage implements OnInit {
     }
     return (id: string): ConteoDocumentos => mapa.get(id) ?? { vencidos: 0, porVencer: 0 };
   });
+
+  /** Algún vehículo de la lista tiene anotada la capacidad. */
+  readonly hayCapacidad = computed(() => this.filas().some(tieneCapacidad));
+
+  /**
+   * Las columnas a la vista. Marca / línea, Capacidad y Documentos son opcionales: si ningún
+   * vehículo de la lista tiene el dato (o ningún documento está vencido ni por vencer), la columna
+   * entera solo diría «—» y no sale. En cuanto uno lo tiene, vuelve. La placa, el nombre, la
+   * tarifa, el odómetro, el estado y las acciones salen siempre.
+   */
+  readonly columnas = computed(() => {
+    const filas = this.filas();
+    const documentosDe = this.documentosDe();
+    const columnas = ['placa', 'nombre'];
+    if (filas.some(tieneMarca)) columnas.push('marca');
+    if (this.hayCapacidad()) columnas.push('capacidad');
+    columnas.push('tarifa_kilo', 'odometro');
+    const hayAvisos = filas.some((fila) => {
+      const docs = documentosDe(fila.id);
+      return docs.vencidos > 0 || docs.porVencer > 0;
+    });
+    if (hayAvisos) columnas.push('documentos');
+    columnas.push('estado', 'acciones');
+    return columnas;
+  });
+
+  /** El «⋮» de cada fila (editar / eliminar) solo sale si el usuario puede hacer alguna de las dos. */
+  readonly puedeEditarOEliminar = computed(
+    () =>
+      this.auth.hasPermission('transporte', 'editar') ||
+      this.auth.hasPermission('transporte', 'eliminar'),
+  );
 
   readonly buscar = new FormControl('', { nonNullable: true });
   readonly estado = new FormControl<string | null>(null);
@@ -161,6 +208,21 @@ export class VehiculoListPage implements OnInit {
   sinAvisosDeDocumentos(id: string): boolean {
     const docs = this.documentosDe()(id);
     return docs.vencidos === 0 && docs.porVencer === 0;
+  }
+
+  tieneMarca(vehiculo: Vehiculo): boolean {
+    return tieneMarca(vehiculo);
+  }
+
+  tieneCapacidad(vehiculo: Vehiculo): boolean {
+    return tieneCapacidad(vehiculo);
+  }
+
+  /** «Chevrolet NPR (2015)»: lo que haya de marca, línea y año; «—» si no hay nada. */
+  marcaDe(vehiculo: Vehiculo): string {
+    const nombre = [vehiculo.marca, vehiculo.linea].filter(Boolean).join(' ');
+    if (!vehiculo.anio) return nombre || '—';
+    return nombre ? `${nombre} (${vehiculo.anio})` : String(vehiculo.anio);
   }
 
   async cargar(): Promise<void> {
@@ -219,7 +281,9 @@ export class VehiculoListPage implements OnInit {
 
   abrirFicha(vehiculo: Vehiculo): void {
     this.dialog
-      .open(VehiculoDetailDialog, { data: { vehiculo }, width: '760px' })
+      // Es una consulta, no un formulario: el foco va al diálogo y no a «Nuevo viaje», que se veía
+      // resaltado como si ya estuviera escogido.
+      .open(VehiculoDetailDialog, { data: { vehiculo }, width: '760px', autoFocus: 'dialog' })
       .afterClosed()
       .subscribe((huboCambios) => {
         if (huboCambios) {

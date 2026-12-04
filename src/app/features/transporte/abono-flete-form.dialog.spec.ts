@@ -94,4 +94,17 @@ describe('AbonoFleteFormDialog: saldo con centavos y fecha', () => {
     await abrir('100000');
     expect(raiz().querySelector('textarea')?.getAttribute('maxlength')).toBe('300');
   });
+
+  it('la única pista es la del saldo (evita pagar de más); lo opcional lo dice el nombre del campo', async () => {
+    await abrir('100000');
+    const pistas = Array.from(raiz().querySelectorAll('mat-hint')).map((p) => normal(p.textContent));
+    expect(pistas).toEqual(['Saldo pendiente: $ 100.000']);
+    const etiquetas = Array.from(raiz().querySelectorAll('mat-label')).map((e) => normal(e.textContent));
+    expect(etiquetas).toContain('Referencia (opcional)');
+    expect(etiquetas).toContain('Observaciones (opcional)');
+    // Qué va en la referencia lo dice el campo al tocarlo.
+    expect(raiz().querySelector('input[formcontrolname="referencia"]')?.getAttribute('placeholder')).toBe(
+      'Nº de la transferencia',
+    );
+  });
 });

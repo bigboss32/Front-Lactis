@@ -85,13 +85,14 @@ export interface AbonoFleteDialogData {
             <mat-option value="otro">Otro</mat-option>
           </mat-select>
         </mat-form-field>
+        <!-- Sin pista: qué va aquí lo dice el texto de ayuda que aparece al tocar el campo. Los dos
+             campos de texto dicen «(opcional)»: si solo uno lo dijera, el otro parecería obligatorio. -->
         <mat-form-field>
-          <mat-label>Referencia</mat-label>
-          <input matInput formControlName="referencia" maxlength="100" />
-          <mat-hint>Opcional; nº de la transferencia</mat-hint>
+          <mat-label>Referencia (opcional)</mat-label>
+          <input matInput formControlName="referencia" maxlength="100" placeholder="Nº de la transferencia" />
         </mat-form-field>
         <mat-form-field class="full">
-          <mat-label>Observaciones</mat-label>
+          <mat-label>Observaciones (opcional)</mat-label>
           <textarea matInput formControlName="observaciones" rows="2" maxlength="300"></textarea>
         </mat-form-field>
       </form>
@@ -113,7 +114,8 @@ export interface AbonoFleteDialogData {
     </mat-dialog-actions>
   `,
   styles: `
-    // Espacio extra entre filas: las pistas del saldo y la referencia ocupan una línea más.
+    // Espacio extra entre filas: el aviso de un valor que pasa del saldo, o de una fecha futura, puede
+    // ocupar dos renglones en la media columna y se metería en el campo de abajo.
     .form-grid { row-gap: 22px; }
   `,
 })

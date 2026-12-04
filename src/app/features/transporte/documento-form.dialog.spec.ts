@@ -5,7 +5,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { Observable, Subject, of } from 'rxjs';
 
-import { EstadoCajaTurbo, VehiculoDocumento } from '../../core/models';
+import { EstadoCajaTurbo, Vehiculo, VehiculoDocumento } from '../../core/models';
 import { CajaTurboService } from './caja.service';
 import { DocumentoFormData, DocumentoFormDialog } from './documento-form.dialog';
 import { VehiculoDocumentosService } from './vehiculo-documentos.service';
@@ -34,6 +34,23 @@ class DocumentosFalso {
   update = jasmine.createSpy('update').and.callFake((): Observable<VehiculoDocumento> => of(GUARDADO));
 }
 
+const LA_TURBO = { id: 'veh-1', placa: 'ABC123', nombre: 'La Turbo' } as Vehiculo;
+const LA_OTRA = { id: 'veh-2', placa: 'XYZ789', nombre: 'La Otra' } as Vehiculo;
+
+/** Un SOAT ya guardado, para los casos de «Editar documento». */
+const SOAT = {
+  id: 'd-9',
+  vehiculo_id: 'veh-1',
+  tipo: 'soat',
+  numero: '123',
+  descripcion: null,
+  fecha_expedicion: '2026-07-05',
+  fecha_vencimiento: '2027-07-05',
+  valor: '100000',
+  pagado_por: 'caja',
+  pagado_por_nombre: null,
+} as unknown as VehiculoDocumento;
+
 describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
   let fixture: ComponentFixture<DocumentoFormDialog>;
   let dialogo: DocumentoFormDialog;
@@ -41,6 +58,12 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
   let fondo: Subject<MouseEvent>;
   let teclas: Subject<KeyboardEvent>;
   let cerrar: jasmine.Spy;
+  /** Los vehículos activos que devuelve el servidor (de fábrica, solo la turbo). */
+  let vehiculosActivos: Vehiculo[];
+
+  beforeEach(() => {
+    vehiculosActivos = [LA_TURBO];
+  });
 
   const estabilizar = async (): Promise<void> => {
     for (let i = 0; i < 3; i++) {
@@ -75,8 +98,7 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
         {
           provide: VehiculosService,
           useValue: {
-            list: () =>
-              of({ items: [{ id: 'veh-1', placa: 'ABC123', nombre: 'La Turbo' }], total: 1 }),
+            list: () => of({ items: vehiculosActivos, total: vehiculosActivos.length }),
           },
         },
         { provide: CajaTurboService, useValue: { estado: () => of(ESTADO) } },
@@ -138,7 +160,7 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
   it('la pista de la expedición dice para qué es: cuándo se pagó o, si quedó fiado, desde cuándo se debe', async () => {
     await abrir({ vehiculoId: 'veh-1' });
     await llenarSinExpedicion(100000);
-    expect(dialogo.ayudaExpedicion()).toBe('Opcional; con ella el valor entra al resumen del período');
+    expect(dialogo.ayudaExpedicion()).toBe('Con ella, el valor entra al resumen');
 
     await elegir('quesera');
     expect(dialogo.ayudaExpedicion()).toBe('Obligatoria: de ahí se sabe cuándo se pagó');
@@ -215,5 +237,94 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
     expect(preguntar).not.toHaveBeenCalled();
     expect(cerrar).toHaveBeenCalledWith(true);
     expect(cerrar.calls.allArgs().every(([resultado]) => resultado === true)).toBeTrue();
+  });
+
+  // ------------------------------------------------------------------ el vehículo
+  describe('el vehículo', () => {
+    const selectorVehiculo = (): HTMLElement | null =>
+      fixture.nativeElement.querySelector('app-select-buscable');
+
+    it('con un solo vehículo no pregunta cuál: queda elegido, el campo no se pinta y viaja igual', async () => {
+      await abrir({});
+      expect(dialogo.form.controls.vehiculo_id.value).toBe('veh-1');
+      expect(dialogo.mostrarVehiculo()).toBeFalse();
+      expect(selectorVehiculo()).toBeNull();
+
+      await llenarSinExpedicion(100000);
+      expect(botonGuardar().disabled).toBeFalse();
+      await dialogo.guardar();
+      expect(documentos.create.calls.mostRecent().args[0].vehiculo_id).toBe('veh-1');
+    });
+
+    it('con dos vehículos sí lo pregunta, y sin elegir no deja guardar', async () => {
+      vehiculosActivos = [LA_TURBO, LA_OTRA];
+      await abrir({});
+      await llenarSinExpedicion(100000);
+
+      expect(selectorVehiculo()).not.toBeNull();
+      expect(dialogo.form.controls.vehiculo_id.value).toBeNull();
+      expect(botonGuardar().disabled).toBeTrue();
+
+      dialogo.form.controls.vehiculo_id.setValue('veh-2');
+      await estabilizar();
+      expect(botonGuardar().disabled).toBeFalse();
+      await dialogo.guardar();
+      expect(documentos.create.calls.mostRecent().args[0].vehiculo_id).toBe('veh-2');
+    });
+
+    it('al editar el documento de un vehículo que ya no está activo, el campo se muestra', async () => {
+      await abrir({ item: { ...SOAT, vehiculo_id: 'veh-viejo' } as VehiculoDocumento });
+      expect(selectorVehiculo()).not.toBeNull();
+      expect(dialogo.form.controls.vehiculo_id.value).toBe('veh-viejo');
+    });
+
+    it('al editar uno de la turbo (el único vehículo) tampoco lo pregunta, y lo manda igual', async () => {
+      await abrir({ item: SOAT });
+      expect(selectorVehiculo()).toBeNull();
+      await dialogo.guardar();
+      const [id, cuerpo] = documentos.update.calls.mostRecent().args;
+      expect(id).toBe('d-9');
+      expect(cuerpo.vehiculo_id).toBe('veh-1');
+    });
+  });
+
+  // ------------------------------------------------------------------ menos texto a la vista
+  describe('las pistas', () => {
+    const pistas = (): string[] =>
+      Array.from(fixture.nativeElement.querySelectorAll('mat-hint') as NodeListOf<HTMLElement>).map((h) =>
+        (h.textContent ?? '').trim(),
+      );
+
+    it('al registrar uno nuevo solo quedan la de la expedición y la de quién puso la plata', async () => {
+      await abrir({});
+      expect(pistas()).toEqual(['Con ella, el valor entra al resumen', 'Sale de la caja de la turbo.']);
+      // El número dice qué es dentro del campo, no con un renglón «Opcional; …» debajo.
+      const numero = fixture.nativeElement.querySelector('input[formcontrolname="numero"]') as HTMLInputElement;
+      expect(numero.placeholder).toBe('Nº de la póliza o del recibo');
+      expect(fixture.nativeElement.textContent).not.toContain('Opcional');
+    });
+
+    it('al editar, la fecha de vencimiento recuerda que para renovar se registra uno nuevo', async () => {
+      await abrir({ item: SOAT });
+      expect(pistas()).toContain('Para renovar, registre uno nuevo');
+    });
+
+    it('si la expedición se vuelve obligatoria lo dice con las palabras del servidor', async () => {
+      await abrir({});
+      await llenarSinExpedicion(100000);
+      await elegir('quesera');
+      expect(pistas()).toContain('Obligatoria: de ahí se sabe cuándo se pagó');
+    });
+
+    it('cómo cuenta el valor va plegado (cerrado), y el texto sigue en el diálogo', async () => {
+      await abrir({});
+      const plegado = fixture.nativeElement.querySelector('details.explicacion') as HTMLDetailsElement | null;
+      expect(plegado).not.toBeNull();
+      expect(plegado!.open).toBeFalse();
+      expect((plegado!.querySelector('summary')?.textContent ?? '').trim()).toBe('¿Cómo cuenta el valor?');
+      const texto = (plegado!.textContent ?? '').replace(/\s+/g, ' ');
+      expect(texto).toContain('Como documento, no como gasto del vehículo');
+      expect(texto).toContain('Sin esa fecha no entra al resumen ni sale de la caja');
+    });
   });
 });

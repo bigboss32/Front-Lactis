@@ -3,88 +3,94 @@
 @if (alertas().length > 0) {
   <div class="banner-alertas" role="alert">
     <mat-icon aria-hidden="true">warning</mat-icon>
-    <span>
+    <div>
       <strong>Documentos vencidos o por vencer:</strong>
-      @for (alerta of alertas(); track alerta.documento_id) {
-        <span class="chip" [class.vencido]="alerta.estado === 'vencido'">
-          {{ etiquetaTipo(alerta.tipo) }} {{ alerta.vehiculo_placa }} — {{ textoVencimiento(alerta) }}
-        </span>
-      }
-    </span>
+      <ul class="avisos">
+        @for (alerta of alertas(); track alerta.documento_id) {
+          <li [class.vencido]="alerta.estado === 'vencido'">{{ textoAviso(alerta) }}</li>
+        }
+      </ul>
+    </div>
   </div>
 }
 
-<!-- En el celular solo se ve el buscador y el botón «Filtros» (con cuántos hay puestos); el resto se
-     despliega al tocarlo. En escritorio todo va a la vista como siempre (.filtros-extra no genera caja
-     propia). El botón «Nuevo documento» va FUERA de .filtros-extra: en el celular es el botón flotante
-     de la pestaña y no debe esconderse con los filtros. -->
+<!-- Una sola banda: los filtros a la izquierda y «Nuevo documento» arriba a la derecha. En el
+     celular solo se ven el buscador y el botón «Filtros» (con cuántos hay puestos); el resto se
+     despliega al tocarlo (allí .filtros y .filtros-extra no generan caja propia). El botón «Nuevo
+     documento» va FUERA de .filtros: en el celular es el botón flotante de la pestaña y no debe
+     esconderse con los filtros. -->
 <div class="page-toolbar filtros-plegables" [class.filtros-abiertos]="filtrosAbiertos()">
-  <mat-form-field subscriptSizing="dynamic" class="campo-buscar">
-    <mat-label>Buscar</mat-label>
-    <input matInput [formControl]="buscar" placeholder="Número, descripción…" />
-    @if (buscar.value) {
-      <button matSuffix mat-icon-button aria-label="Limpiar" (click)="buscar.setValue('')">
-        <mat-icon>close</mat-icon>
-      </button>
-    } @else {
-      <mat-icon matSuffix>search</mat-icon>
-    }
-  </mat-form-field>
-  <button
-    mat-stroked-button
-    type="button"
-    class="btn-filtros"
-    [attr.aria-expanded]="filtrosAbiertos()"
-    aria-controls="filtros-documentos"
-    (click)="filtrosAbiertos.set(!filtrosAbiertos())"
-  >
-    <mat-icon>{{ filtrosAbiertos() ? 'expand_less' : 'tune' }}</mat-icon>
-    Filtros
-    @if (contarFiltros() > 0) {
-      <span class="contador-filtros" aria-label="{{ contarFiltros() }} filtros puestos">{{ contarFiltros() }}</span>
-    }
-  </button>
-  <div class="filtros-extra" id="filtros-documentos">
-    <mat-form-field subscriptSizing="dynamic">
-      <mat-label>Vehículo</mat-label>
-      <mat-select [formControl]="vehiculoId">
-        <mat-option [value]="null">Todos</mat-option>
-        @for (vehiculo of vehiculos(); track vehiculo.id) {
-          <mat-option [value]="vehiculo.id">
-            {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
-          </mat-option>
-        }
-      </mat-select>
+  <div class="filtros">
+    <mat-form-field subscriptSizing="dynamic" class="campo-buscar">
+      <mat-label>Buscar</mat-label>
+      <input matInput [formControl]="buscar" placeholder="Número, descripción…" />
+      @if (buscar.value) {
+        <button matSuffix mat-icon-button aria-label="Limpiar" (click)="buscar.setValue('')">
+          <mat-icon>close</mat-icon>
+        </button>
+      } @else {
+        <mat-icon matSuffix>search</mat-icon>
+      }
     </mat-form-field>
-    <mat-form-field subscriptSizing="dynamic">
-      <mat-label>Tipo</mat-label>
-      <mat-select [formControl]="tipo">
-        <mat-option [value]="null">Todos</mat-option>
-        @for (tipoDocumento of tipos; track tipoDocumento) {
-          <mat-option [value]="tipoDocumento">{{ etiquetasTipo[tipoDocumento] }}</mat-option>
-        }
-      </mat-select>
-    </mat-form-field>
-    <mat-form-field subscriptSizing="dynamic">
-      <mat-label>Vence desde</mat-label>
-      <input matInput [matDatepicker]="pDesde" (click)="pDesde.open()" [formControl]="desde" />
-      <mat-datepicker-toggle matSuffix [for]="pDesde" />
-      <mat-datepicker #pDesde />
-    </mat-form-field>
-    <mat-form-field subscriptSizing="dynamic">
-      <mat-label>Vence hasta</mat-label>
-      <input matInput [matDatepicker]="pHasta" (click)="pHasta.open()" [formControl]="hasta" />
-      <mat-datepicker-toggle matSuffix [for]="pHasta" />
-      <mat-datepicker #pHasta />
-    </mat-form-field>
-    <app-rango-fechas-rapido [desde]="desde" [hasta]="hasta" />
-    @if (contarFiltros() > 0 || buscar.value) {
-      <button mat-button type="button" class="btn-limpiar ancho" (click)="limpiarFiltros()">
-        <mat-icon>filter_alt_off</mat-icon> Quitar filtros
-      </button>
-    }
+    <button
+      mat-stroked-button
+      type="button"
+      class="btn-filtros"
+      [attr.aria-expanded]="filtrosAbiertos()"
+      aria-controls="filtros-documentos"
+      (click)="filtrosAbiertos.set(!filtrosAbiertos())"
+    >
+      <mat-icon>{{ filtrosAbiertos() ? 'expand_less' : 'tune' }}</mat-icon>
+      Filtros
+      @if (contarFiltros() > 0) {
+        <span class="contador-filtros" aria-label="{{ contarFiltros() }} filtros puestos">{{ contarFiltros() }}</span>
+      }
+    </button>
+    <div class="filtros-extra" id="filtros-documentos">
+      <!-- Con un solo vehículo no hay qué elegir: el filtro sale con dos o más, o si quedó puesto. -->
+      @if (mostrarFiltroVehiculo()) {
+        <mat-form-field subscriptSizing="dynamic">
+          <mat-label>Vehículo</mat-label>
+          <mat-select [formControl]="vehiculoId">
+            <mat-option [value]="null">Todos</mat-option>
+            @for (vehiculo of vehiculos(); track vehiculo.id) {
+              <mat-option [value]="vehiculo.id">
+                {{ vehiculo.placa }}{{ vehiculo.nombre ? ' — ' + vehiculo.nombre : '' }}
+              </mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+      }
+      <!-- Sin el de vehículo, en el celular el tipo va solo en su renglón y las dos fechas quedan juntas. -->
+      <mat-form-field subscriptSizing="dynamic" [class.ancho]="!mostrarFiltroVehiculo()">
+        <mat-label>Tipo</mat-label>
+        <mat-select [formControl]="tipo">
+          <mat-option [value]="null">Todos</mat-option>
+          @for (tipoDocumento of tipos; track tipoDocumento) {
+            <mat-option [value]="tipoDocumento">{{ etiquetasTipo[tipoDocumento] }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+      <mat-form-field subscriptSizing="dynamic" class="filtro-fecha">
+        <mat-label>Vence desde</mat-label>
+        <input matInput [matDatepicker]="pDesde" (click)="pDesde.open()" [formControl]="desde" />
+        <mat-datepicker-toggle matSuffix [for]="pDesde" />
+        <mat-datepicker #pDesde />
+      </mat-form-field>
+      <mat-form-field subscriptSizing="dynamic" class="filtro-fecha">
+        <mat-label>Vence hasta</mat-label>
+        <input matInput [matDatepicker]="pHasta" (click)="pHasta.open()" [formControl]="hasta" />
+        <mat-datepicker-toggle matSuffix [for]="pHasta" />
+        <mat-datepicker #pHasta />
+      </mat-form-field>
+      <app-rango-fechas-rapido [desde]="desde" [hasta]="hasta" />
+      @if (contarFiltros() > 0 || buscar.value) {
+        <button mat-button type="button" class="btn-limpiar ancho" (click)="limpiarFiltros()">
+          <mat-icon>filter_alt_off</mat-icon> Quitar filtros
+        </button>
+      }
+    </div>
   </div>
-  <span class="spacer"></span>
   <button mat-flat-button class="accion-principal" *hasPermission="'transporte:crear'" (click)="abrirFormulario()">
     <mat-icon>add</mat-icon> Nuevo documento
   </button>
@@ -95,18 +101,19 @@
     <mat-progress-bar mode="indeterminate" />
   }
 
-  <!-- La tabla se oculta si la consulta falló: una tabla con solo el
-       encabezado se lee igual que "no hay documentos". -->
-  @if (!errorCarga()) {
+  <!-- La tabla solo sale con filas: si la consulta falló, una tabla con solo el encabezado se
+       leería igual que "no hay documentos"; y sin filas, el aviso de abajo ya lo dice. -->
+  @if (!errorCarga() && filas().length > 0) {
     <!-- .zona-tabla es lo único que se desplaza: el encabezado fijo necesita
          un antecesor con scroll al que pegarse, y el paginador queda fuera de
          este div para no irse de vista al bajar. -->
     <div class="zona-tabla">
       <table mat-table [dataSource]="filas()">
         <!-- Las clases f-* acomodan la fila como ficha en el celular (ver _transporte-movil.scss): tipo de
-             documento y su vigencia arriba, la descripción como renglón pequeño, vehículo/expedición/
-             vencimiento en tres casillas (el vencimiento, en negrita y con el color de su aviso), el
-             valor y, al pie, el adjunto con las acciones. En escritorio no hacen nada. -->
+             documento y su vigencia arriba, la descripción como renglón pequeño, vehículo (solo si hay
+             varios)/expedición/vencimiento en casillas de un tercio (el vencimiento, en negrita y con el
+             color de su aviso), el valor y, al pie, el adjunto con las acciones. En escritorio no hacen
+             nada. Las columnas que nadie llenó no salen (ver `columnas`), ni en la tabla ni en la ficha. -->
         <ng-container matColumnDef="vehiculo">
           <th mat-header-cell *matHeaderCellDef>Vehículo</th>
           <td mat-cell *matCellDef="let fila" class="f-tercio" [attr.data-label]="'Vehículo'">{{ placaDe(fila.vehiculo_id) }}</td>
@@ -121,7 +128,7 @@
 
         <ng-container matColumnDef="descripcion">
           <th mat-header-cell *matHeaderCellDef>Descripción</th>
-          <td mat-cell *matCellDef="let fila" class="f-sub" [class.f-vacia]="!fila.descripcion" [attr.data-label]="'Descripción'">{{ fila.descripcion ?? '—' }}</td>
+          <td mat-cell *matCellDef="let fila" class="f-sub" [class.f-vacia]="!fila.descripcion?.trim()" [attr.data-label]="'Descripción'">{{ fila.descripcion?.trim() || '—' }}</td>
         </ng-container>
 
         <ng-container matColumnDef="expedicion">
@@ -159,10 +166,14 @@
           <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Valor'">{{ fila.valor | money }}</td>
         </ng-container>
 
+        <!-- Quién puso la plata si no fue la caja: un dato y no un estado, así que va como texto
+             atenuado (sin chip de color). Lo pagado por la caja, lo normal, queda en blanco. -->
         <ng-container matColumnDef="pago">
           <th mat-header-cell *matHeaderCellDef>Pagó</th>
           <td mat-cell *matCellDef="let fila" class="f-tercio" [class.f-vacia]="!textoPago(fila)" [attr.data-label]="'Pagó'">
-            <app-pago-chip [pagadoPor]="fila.pagado_por" [nombre]="fila.pagado_por_nombre" />
+            @if (textoPago(fila); as pago) {
+              <span class="pago" [attr.title]="explicacionPago(fila)">{{ pago }}</span>
+            }
           </td>
         </ng-container>
 
@@ -232,7 +243,9 @@
     </div>
   }
 
-  @if (!cargando() && !errorCarga() && filas().length === 0) {
+  <!-- Con total > 0 y la página vacía (se borró lo último de la última página) sí hay documentos:
+       no se dice que no los hay; el paginador lleva a las otras páginas. -->
+  @if (!cargando() && !errorCarga() && filas().length === 0 && total() === 0) {
     <div class="empty-state">
       <mat-icon>description</mat-icon>
       @if (contarFiltros() > 0 || buscar.value) {
@@ -242,19 +255,23 @@
         </button>
       } @else {
         <p>Todavía no hay documentos registrados (SOAT, tecnomecánica, seguro…).</p>
-        <button mat-flat-button type="button" *hasPermission="'transporte:crear'" (click)="abrirFormulario()">
+        <!-- Delineado: el botón relleno de la pantalla es «Nuevo documento». -->
+        <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="abrirFormulario()">
           <mat-icon>add</mat-icon> Agregar el primer documento
         </button>
       }
     </div>
   }
 
-  <mat-paginator
-    [length]="total()"
-    [pageIndex]="page() - 1"
-    [pageSize]="pageSize()"
-    [pageSizeOptions]="[10, 20, 50, 100]"
-    (page)="cambiarPagina($event)"
-    showFirstLastButtons
-  />
+  <!-- Solo con más de una página: con todo a la vista el paginador solo diría «1 – 3 de 3». -->
+  @if (hayVariasPaginas()) {
+    <mat-paginator
+      [length]="total()"
+      [pageIndex]="page() - 1"
+      [pageSize]="pageSize()"
+      [pageSizeOptions]="[10, 20, 50, 100]"
+      (page)="cambiarPagina($event)"
+      showFirstLastButtons
+    />
+  }
 </mat-card>

@@ -81,4 +81,18 @@ describe('ViajeFinalizarDialog', () => {
     const pista = (raiz().querySelector('mat-hint')?.textContent ?? '').replace(/\s+/g, ' ').trim();
     expect(pista).toBe('Salió con 125.300 km');
   });
+
+  it('lo que pasa al finalizar va plegado (cerrado), pero el texto sigue en el diálogo', async () => {
+    await abrir();
+    const plegado = raiz().querySelector('details.explicacion') as HTMLDetailsElement | null;
+    expect(plegado).not.toBeNull();
+    expect(plegado!.open).toBeFalse();
+    expect((plegado!.querySelector('summary')?.textContent ?? '').trim()).toBe('¿Qué pasa al finalizar?');
+    const texto = (plegado!.textContent ?? '').replace(/\s+/g, ' ');
+    expect(texto).toContain('Los fletes y los gastos del viaje quedan bloqueados');
+    expect(texto).toContain('se puede reabrir');
+    expect(texto).toContain('Los abonos de cartera se pueden seguir registrando');
+    // Ya no hay párrafo suelto encima de los campos.
+    expect(raiz().querySelector('mat-dialog-content > p')).toBeNull();
+  });
 });

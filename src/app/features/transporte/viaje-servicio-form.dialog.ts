@@ -84,6 +84,10 @@ export interface ViajeServicioFormData {
  *   por kilo o a precio fijo— conservan el formulario clásico: por kilo el valor
  *   se calcula (kilos × tarifa) y queda bloqueado; a precio fijo se digita.
  *   Un flete de antes se puede pasar a productos con un botón.
+ *
+ * Presentación: con UN producto no hay recuadro ni subtotal (el subtotal sería el mismo total
+ * escrito dos veces); con varios, cada uno va en su recuadro con su subtotal, y el total del flete
+ * (siempre a la vista) es la suma exacta de esos subtotales. Un solo botón relleno: «Guardar».
  */
 @Component({
   selector: 'app-viaje-servicio-form',
@@ -122,7 +126,9 @@ export interface ViajeServicioFormData {
               label="Cliente"
             />
             <!-- ¿No está en el directorio? Se crea aquí mismo, sin salir del servicio: basta el nombre
-                 (lo demás se completa después en «Clientes»). Queda elegido al crearlo. -->
+                 (lo demás se completa después en «Clientes»). Queda elegido al crearlo. Sin recuadro
+                 alrededor (una caja dentro del diálogo): el campo y sus dos botones van juntos, y el
+                 relleno queda solo para «Guardar». -->
             <ng-container *hasPermission="'clientes:crear'">
               @if (!creandoCliente()) {
                 <button mat-button type="button" class="full btn-nuevo-cliente" (click)="abrirNuevoCliente()">
@@ -140,12 +146,11 @@ export interface ViajeServicioFormData {
                       autocomplete="off"
                       (keydown.enter)="$event.preventDefault(); crearClienteNuevo()"
                     />
-                    <mat-hint>Queda guardado en el directorio de clientes</mat-hint>
                   </mat-form-field>
                   <div class="acciones-nuevo-cliente">
                     <button mat-button type="button" (click)="cerrarNuevoCliente()">Cancelar</button>
                     <button
-                      mat-flat-button
+                      mat-stroked-button
                       type="button"
                       [disabled]="!nombreNuevoValido() || creandoEnCurso()"
                       (click)="crearClienteNuevo()"
@@ -164,7 +169,12 @@ export interface ViajeServicioFormData {
             <mat-form-field class="full">
               <mat-label>Nombre del cliente ocasional</mat-label>
               <input matInput formControlName="cliente_nombre" maxlength="150" />
-              <mat-hint>Los fletes a crédito van al directorio; el ocasional paga de contado</mat-hint>
+              <!-- Solo al editar: en un flete nuevo lo dice el aviso de «Pagado de contado» (con su
+                   atajo para pasarlo al directorio), y decirlo dos veces era ruido. Al editar no hay
+                   casilla ni aviso, y el servidor rechaza un ocasional que quede debiendo. -->
+              @if (data.servicio) {
+                <mat-hint>Los fletes a crédito van al directorio; el ocasional paga de contado</mat-hint>
+              }
             </mat-form-field>
           }
         }
@@ -191,9 +201,6 @@ export interface ViajeServicioFormData {
                escribe la plata; en un type="number" ese punto era decimal y quedaban 1,5 kg. -->
           <input matInput type="text" inputmode="decimal" appMiles [decimales]="2" formControlName="kilos" />
           <span matTextSuffix>kg</span>
-          @if (!porKilo()) {
-            <mat-hint>Opcional a precio fijo</mat-hint>
-          }
         </mat-form-field>
         @if (porKilo()) {
           <!-- CON DECIMALES: es la TARIFA por kilo del flete, la que se hereda del
@@ -204,7 +211,6 @@ export interface ViajeServicioFormData {
                    formControlName="tarifa_kilo" />
             <span matTextPrefix>$&nbsp;</span>
             <span matTextSuffix>/kg</span>
-            <mat-hint>Se sugiere la tarifa del vehículo. Se admite coma</mat-hint>
           </mat-form-field>
         }
         <!--
@@ -220,6 +226,7 @@ export interface ViajeServicioFormData {
           <input matInput type="text" inputmode="decimal" appMiles [decimales]="2"
                  formControlName="valor_total" />
           <span matTextPrefix>$&nbsp;</span>
+          <!-- La única pista del formulario clásico: dice por qué el campo no se deja escribir. -->
           @if (form.controls.valor_total.disabled) {
             <mat-hint>Calculado: kilos × tarifa</mat-hint>
           }
@@ -232,8 +239,9 @@ export interface ViajeServicioFormData {
           </button>
         }
         } @else {
-          <!-- LOS PRODUCTOS DEL FLETE: cada uno con su unidad, cantidad y precio; el flete vale la suma. -->
-          <div class="full productos" formArrayName="lineas">
+          <!-- LOS PRODUCTOS DEL FLETE: cada uno con su unidad, cantidad y precio; el flete vale la suma.
+               Con varios, cada uno va en su recuadro con su subtotal (clase «varios»). -->
+          <div class="full productos" formArrayName="lineas" [class.varios]="variosProductos()">
             <p class="productos-titulo">¿Qué lleva este flete?</p>
             @for (producto of lineas.controls; track producto; let i = $index) {
               <div class="producto" [formGroupName]="i">
@@ -285,11 +293,13 @@ export interface ViajeServicioFormData {
                   />
                   <span matTextPrefix>$&nbsp;</span>
                 </mat-form-field>
-                <div class="producto-pie">
-                  <span class="subtotal">
-                    Subtotal <strong>{{ valoresProductos()[i] | money: true }}</strong>
-                  </span>
-                  @if (lineas.length > 1) {
+                <!-- Con un solo producto el subtotal ES el total del flete (que se ve abajo): no se
+                     repite, y tampoco hay nada que quitar. -->
+                @if (variosProductos()) {
+                  <div class="producto-pie">
+                    <span class="subtotal">
+                      Subtotal <strong>{{ valoresProductos()[i] | money: true }}</strong>
+                    </span>
                     <button
                       mat-icon-button
                       type="button"
@@ -298,8 +308,8 @@ export interface ViajeServicioFormData {
                     >
                       <mat-icon>delete</mat-icon>
                     </button>
-                  }
-                </div>
+                  </div>
+                }
               </div>
             }
             <button mat-stroked-button type="button" class="btn-agregar-producto" (click)="agregarProducto()">
@@ -312,7 +322,9 @@ export interface ViajeServicioFormData {
           </div>
         }
 
-        <mat-form-field class="full">
+        <!-- «dynamic»: no lleva pista ni error, así que no reserva el renglón vacío de debajo (antes
+             dejaba un hueco grande antes de «Pagado de contado»). -->
+        <mat-form-field class="full" subscriptSizing="dynamic">
           <mat-label>Observaciones</mat-label>
           <textarea matInput formControlName="observaciones" rows="2" maxlength="500"></textarea>
         </mat-form-field>
@@ -324,8 +336,8 @@ export interface ViajeServicioFormData {
           @if (avisoCredito()) {
             <div class="aviso full">
               <p>
-                Un cliente ocasional no puede quedar a crédito: marque "Pagado de
-                contado" o regístrelo en el directorio de clientes.
+                Un cliente ocasional no puede quedar a crédito: marque «Pagado de
+                contado» o regístrelo en el directorio de clientes.
               </p>
               <!-- El atajo: crea ese mismo nombre en el directorio y lo deja elegido, a crédito. -->
               <ng-container *hasPermission="'clientes:crear'">
@@ -364,9 +376,6 @@ export interface ViajeServicioFormData {
     </mat-dialog-actions>
   `,
   styles: `
-    // Espacio extra entre filas: las pistas ocupan una línea más.
-    .form-grid { row-gap: 22px; }
-
     .toggles {
       display: flex;
       flex-wrap: wrap;
@@ -394,17 +403,19 @@ export interface ViajeServicioFormData {
         color: var(--mat-sys-primary);
       }
     }
-    /* La lista de productos del flete: una tarjeta por producto, el total al final. */
-    .productos { display: flex; flex-direction: column; gap: 14px; }
+    /*
+     * La lista de productos del flete. Con uno solo, sus campos van sueltos como los demás del
+     * formulario; con varios, cada producto lleva un borde fino (sin fondo) para ver dónde empieza
+     * y termina cada uno. El total cierra la lista con una raya encima, como el total de una tabla:
+     * sin fondo de color, que no significaba nada.
+     */
+    .productos { display: flex; flex-direction: column; gap: 14px; margin-bottom: 6px; }
     .productos-titulo { margin: 0; font-size: 0.95rem; font-weight: 600; }
-    .producto {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
+    .producto { display: flex; flex-direction: column; gap: 14px; }
+    .productos.varios .producto {
       padding: 14px;
       border: 1px solid var(--mat-sys-outline-variant);
       border-radius: 14px;
-      background: var(--mat-sys-surface-container-low);
     }
     .producto-fila { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     .producto-fila:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
@@ -423,23 +434,15 @@ export interface ViajeServicioFormData {
       align-items: baseline;
       justify-content: space-between;
       gap: 12px;
-      padding: 12px 14px;
-      border-radius: 14px;
-      background: color-mix(in srgb, var(--mat-sys-primary) 12%, transparent);
+      padding: 12px 2px 0;
+      border-top: 1px solid var(--mat-sys-outline-variant);
       font-size: 0.95rem;
 
       strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
     }
-    /* Crear un cliente sin salir del servicio. */
+    /* Crear un cliente sin salir del servicio: el campo y, debajo a la derecha, sus dos botones. */
     .btn-nuevo-cliente { justify-self: start; margin-top: -10px; }
-    .nuevo-cliente {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      padding: 12px;
-      border: 1px dashed var(--mat-sys-outline-variant);
-      border-radius: 12px;
-    }
+    .nuevo-cliente { display: flex; flex-direction: column; gap: 8px; }
     .acciones-nuevo-cliente { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
     /* Celular: los botoncitos de crear cliente miden lo que un dedo (≥ 44 px). */
@@ -544,6 +547,16 @@ export class ViajeServicioFormDialog {
   readonly esClasico = computed(() => {
     if (this.esInterno()) return true;
     return !!this.data.servicio && !this.data.servicio.lineas?.length && !this.pasoAProductos();
+  });
+
+  /**
+   * Hay más de un producto: cada uno va en su recuadro, con su subtotal y su botón de quitar. Con
+   * uno solo el subtotal sería el total del flete repetido. (Agregar, quitar y pasar a productos
+   * avisan el cambio al formulario, así que `cambios` lo sigue.)
+   */
+  readonly variosProductos = computed(() => {
+    this.cambios();
+    return this.lineas.length > 1;
   });
 
   /** Valor de cada producto (cantidad × precio) y el total, para ver la cuenta mientras se escribe. */

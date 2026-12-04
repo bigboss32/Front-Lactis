@@ -22,6 +22,9 @@ import { ViajesService } from './viajes.service';
  * Con el odómetro el backend actualiza el del vehículo y el resumen puede
  * calcular los kilómetros. La fecha es obligatoria (arranca en hoy); el
  * odómetro es opcional. Cierra devolviendo el detalle actualizado del viaje.
+ *
+ * Lo que pasa al finalizar (qué se bloquea, que se puede reabrir) va plegado debajo de los
+ * campos: no hace falta leerlo cada vez, pero sigue ahí para quien lo busque.
  */
 @Component({
   selector: 'app-viaje-finalizar',
@@ -34,10 +37,6 @@ import { ViajesService } from './viajes.service';
   template: `
     <h2 mat-dialog-title>Finalizar viaje Nº {{ data.viaje.numero }}</h2>
     <mat-dialog-content>
-      <p class="ayuda">
-        Al finalizar se bloquean los servicios y los gastos (se puede reabrir
-        para corregir); los abonos de cartera siguen permitidos.
-      </p>
       <form [formGroup]="form" class="form-grid" id="form-finalizar" (ngSubmit)="finalizar()">
         <mat-form-field>
           <mat-label>Fecha de regreso</mat-label>
@@ -72,6 +71,13 @@ import { ViajesService } from './viajes.service';
           }
         </mat-form-field>
       </form>
+      <details class="explicacion">
+        <summary>¿Qué pasa al finalizar?</summary>
+        <p>
+          Los fletes y los gastos del viaje quedan bloqueados (se puede reabrir para corregir). Los
+          abonos de cartera se pueden seguir registrando.
+        </p>
+      </details>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button mat-dialog-close type="button">Cancelar</button>
@@ -88,14 +94,6 @@ import { ViajesService } from './viajes.service';
         }
       </button>
     </mat-dialog-actions>
-  `,
-  styles: `
-    .ayuda {
-      margin: 0 0 10px;
-      font-size: 0.84rem;
-      line-height: 1.45;
-      color: var(--mat-sys-on-surface-variant);
-    }
   `,
 })
 export class ViajeFinalizarDialog {
