@@ -27,7 +27,10 @@
         <span class="titulo">Debe la turbo</span>
         <span class="valor">{{ caja.total_deuda | money: true }}</span>
       </div>
-      <div class="franja-item tono-cobrar">
+      <div
+        class="franja-item tono-cobrar"
+        matTooltip="Lo que se debe al día de hoy. No cuenta los fletes de viajes con salida después de hoy; la cartera sí los muestra."
+      >
         <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
         <span class="titulo">Por cobrar</span>
         <span class="valor">{{ caja.por_cobrar | money: true }}</span>
@@ -172,18 +175,20 @@
             <th mat-header-cell *matHeaderCellDef class="num" mat-sort-header>Gastos</th>
             <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Gastos'">
               {{ fila.total_gastos_viaje | money }}
+              <!-- La cifra es lo que se puso EN EL VIAJE, no lo que se debe hoy: el texto de ayuda no
+                   afirma una deuda vigente (ver ayudaChip). -->
               @if (puestoPorChofer(fila) > 0) {
-                <span class="chip-puso" matTooltip="El chofer puso esta plata de su bolsillo: la turbo se la debe">
+                <span class="chip-puso" [matTooltip]="ayudaChip(fila, 'chofer')">
                   Chofer puso {{ fila.puesto_por_conductor | money }}
                 </span>
               }
               @if (puestoPorQuesera(fila) > 0) {
-                <span class="chip-puso" matTooltip="La quesera puso esta plata directamente: la turbo se la debe">
+                <span class="chip-puso" [matTooltip]="ayudaChip(fila, 'quesera')">
                   Quesera puso {{ fila.puesto_por_quesera | money }}
                 </span>
               }
               @if (puestoPorProveedor(fila) > 0) {
-                <span class="chip-puso" matTooltip="Gastos que quedaron fiados (la bomba, el taller…): no salieron de la caja y quedaron como deuda de la turbo">
+                <span class="chip-puso" [matTooltip]="ayudaChip(fila, 'fiado')">
                   Fiado {{ fila.puesto_por_proveedor | money }}
                 </span>
               }

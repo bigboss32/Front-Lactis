@@ -221,7 +221,9 @@ const METODOS = [
       </form>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button mat-button mat-dialog-close type="button">Cancelar</button>
+      <!-- Mientras guarda no se cierra: cerrar no detiene el registro, que igual quedaría guardado sin
+           que la pantalla de la caja se enterara (y quien lo registró lo repetiría). -->
+      <button mat-button mat-dialog-close type="button" [disabled]="guardando()">Cancelar</button>
       <button mat-flat-button type="submit" form="form-movimiento" [disabled]="!puedeGuardar()">
         @if (guardando()) {
           <app-spinner-boton /> Guardando…
@@ -423,13 +425,18 @@ export class MovimientoFormDialog {
           this.form.controls.vehiculo_id.setValue(pagina.items[0].id);
         }
       },
-      () => this.vehiculos.set([]),
+      (err: unknown) => {
+        this.vehiculos.set([]);
+        // Sin la lista no se puede elegir el vehículo: se dice por qué, no un «Sin resultados».
+        avisarErrorAlGuardar(this.snackbar, err, 'No fue posible cargar los vehículos');
+      },
     );
 
     // Al cambiar de tipo, lo elegido para otro tipo ya no aplica.
     this.form.controls.tipo.valueChanges.subscribe(() => this.avisoSinDeuda.set(null));
 
-    protegerCambios(this.dialogRef, () => this.form);
+    // Mientras guarda, el clic afuera y Escape tampoco cierran (igual que «Cancelar», apagado).
+    protegerCambios(this.dialogRef, () => this.form, { ocupado: () => this.guardando() });
   }
 
   llave(deuda: DeudaTurbo): string {
@@ -516,9 +523,11 @@ export class MovimientoFormDialog {
       this.dialogRef.close(movimiento);
     } catch (err) {
       avisarErrorAlGuardar(this.snackbar, err, 'No fue posible registrar el movimiento');
-    } finally {
       this.guardando.set(false);
     }
+    // Si se guardó, sigue «ocupado» a propósito: el diálogo ya se está cerrando con el
+    // movimiento, y un Escape durante la animación no debe preguntar por «cambios sin
+    // guardar» ni cerrarlo otra vez sin resultado (la pantalla no recargaría).
   }
 
   /**

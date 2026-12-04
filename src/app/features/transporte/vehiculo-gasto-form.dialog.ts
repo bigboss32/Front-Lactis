@@ -1,4 +1,5 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDatepickerModule } from '@angular/material/datepicker';
@@ -10,11 +11,12 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom } from 'rxjs';
 
-import { Pagador, VehiculoGasto, ViajeDetalle } from '../../core/models';
+import { Pagador, Vehiculo, VehiculoGasto, ViajeDetalle } from '../../core/models';
 import { dateToIso, hoyDate, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
 import { protegerCambios } from '../../shared/proteger-cambios';
+import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
 import { cuerpoPagador, normalizarPagador } from './caja-calculos';
 import { PagadorCampos } from './pagador-campos';
@@ -23,12 +25,16 @@ import {
   ETIQUETAS_CATEGORIA_GASTO,
   TransporteGastosService,
 } from './transporte-gastos.service';
+import { VehiculosService } from './vehiculos.service';
 import { ViajesService } from './viajes.service';
 
 export interface VehiculoGastoFormData {
   /** Viaje al que se ata el gasto (registro desde el detalle del viaje). */
   viaje?: ViajeDetalle;
-  /** Gasto general del vehículo, sin viaje (desde la ficha del vehículo). */
+  /**
+   * Gasto general del vehículo, sin viaje (desde la ficha del vehículo o el filtro de la lista).
+   * Si no llega ni este ni el viaje ni el gasto, el formulario pregunta el vehículo.
+   */
   vehiculoId?: string;
   /** Gasto a editar; si falta, se crea uno nuevo. */
   item?: VehiculoGasto;
@@ -45,7 +51,7 @@ export interface VehiculoGastoFormData {
   imports: [
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
     MatSelectModule, MatButtonModule, MatIconModule, MatDatepickerModule,
-    MilesInputDirective, SpinnerBoton, PagadorCampos,
+    MilesInputDirective, SelectBuscable, SpinnerBoton, PagadorCampos,
   ],
   // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
   host: { class: 'dlg-transporte' },
@@ -54,6 +60,14 @@ export interface VehiculoGastoFormData {
     <mat-dialog-content>
       @if (!gastoGuardado()) {
         <form [formGroup]="form" class="form-grid" id="form-gasto-vehiculo" (ngSubmit)="guardar()">
+          @if (pideVehiculo) {
+            <app-select-buscable
+              class="full"
+              formControlName="vehiculo_id"
+              [opciones]="opcionesVehiculos()"
+              label="Vehículo"
+            />
+          }
           <mat-form-field>
             <mat-label>Fecha</mat-label>
             <input matInput [matDatepicker]="pFecha" (click)="pFecha.open()" formControlName="fecha" required />
@@ -80,14 +94,15 @@ export interface VehiculoGastoFormData {
           </mat-form-field>
           <mat-form-field>
             <mat-label>Odómetro</mat-label>
-            <input matInput type="number" min="0" step="1" formControlName="odometro" />
+            <!-- appMiles y no type="number": en un campo numérico nativo «130.000» se lee 130 km. -->
+            <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro" />
             <span matTextSuffix>km</span>
             <mat-hint>Opcional; útil al tanquear</mat-hint>
           </mat-form-field>
           <app-pagador-campos
             [pagadoPor]="form.controls.pagado_por"
             [nombre]="form.controls.pagado_por_nombre"
-            [vehiculoId]="vehiculoDelGasto"
+            [vehiculoId]="vehiculoDelGasto()"
             [conductorDelViaje]="data.viaje?.conductor_nombre ?? null"
           />
         </form>
@@ -98,7 +113,7 @@ export interface VehiculoGastoFormData {
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       @if (!gastoGuardado()) {
-        <button mat-button mat-dialog-close type="button">Cancelar</button>
+        <button mat-button mat-dialog-close type="button" [disabled]="guardando()">Cancelar</button>
         <button
           mat-flat-button
           type="submit"
@@ -140,6 +155,7 @@ export class VehiculoGastoFormDialog {
   private readonly fb = inject(FormBuilder).nonNullable;
   private readonly gastosService = inject(TransporteGastosService);
   private readonly viajesService = inject(ViajesService);
+  private readonly vehiculosService = inject(VehiculosService);
   private readonly dialogRef = inject(MatDialogRef<VehiculoGastoFormDialog>);
   private readonly snackbar = inject(MatSnackBar);
 
@@ -151,7 +167,29 @@ export class VehiculoGastoFormDialog {
   readonly archivo = signal<File | null>(null);
   readonly subiendo = signal(false);
 
+  /**
+   * El vehículo solo se pregunta cuando no llega de ninguna parte: ni del viaje, ni del gasto que
+   * se edita, ni de la ficha del vehículo o del filtro de la lista (con el filtro en «Todos»).
+   * Sin él el servidor rechaza el gasto.
+   */
+  readonly pideVehiculo = !this.data.viaje && !this.data.item && !this.data.vehiculoId;
+  readonly vehiculos = signal<Vehiculo[]>([]);
+
+  readonly opcionesVehiculos = computed(() =>
+    this.vehiculos().map((v) => ({
+      id: v.id,
+      nombre: v.nombre ? `${v.placa} — ${v.nombre}` : v.placa,
+    })),
+  );
+
   readonly form = this.fb.group({
+    vehiculo_id: [
+      (this.data.viaje?.vehiculo_id ??
+        this.data.item?.vehiculo_id ??
+        this.data.vehiculoId ??
+        null) as string | null,
+      this.pideVehiculo ? [Validators.required] : [],
+    ],
     fecha: [
       this.data.item ? (isoToDate(this.data.item.fecha) ?? hoyDate()) : hoyDate(),
       Validators.required,
@@ -169,12 +207,38 @@ export class VehiculoGastoFormDialog {
     pagado_por_nombre: [this.data.item?.pagado_por_nombre ?? ''],
   });
 
-  /** El vehículo del gasto: de él salen los choferes con deuda que se sugieren como pagadores. */
-  readonly vehiculoDelGasto: string | null =
-    this.data.viaje?.vehiculo_id ?? this.data.item?.vehiculo_id ?? this.data.vehiculoId ?? null;
+  /**
+   * El vehículo del gasto (el que llegó o el elegido): de él salen los choferes y proveedores con
+   * deuda que se sugieren como pagadores.
+   */
+  readonly vehiculoDelGasto = toSignal(this.form.controls.vehiculo_id.valueChanges, {
+    initialValue: this.form.controls.vehiculo_id.value,
+  });
 
   constructor() {
-    protegerCambios(this.dialogRef, () => this.form);
+    if (this.pideVehiculo) {
+      firstValueFrom(this.vehiculosService.list({ page_size: 100, estado: 'activo' })).then(
+        (pagina) => {
+          this.vehiculos.set(pagina.items);
+          if (pagina.items.length === 1 && !this.form.controls.vehiculo_id.value) {
+            // Con un solo vehículo (el caso real: la turbo) se preselecciona.
+            this.form.controls.vehiculo_id.setValue(pagina.items[0].id);
+          }
+        },
+        // Sin la lista no se puede elegir el vehículo: se dice por qué, no un «Sin resultados»
+        (err: unknown) =>
+          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible cargar los vehículos'),
+      );
+    }
+
+    protegerCambios(this.dialogRef, () => this.form, {
+      // Mientras guarda (o sube el adjunto), tocar afuera o Escape no cierra: cerrar no detiene
+      // el envío, y la pantalla de origen se quedaría sin saber que sí se guardó.
+      ocupado: () => this.guardando() || this.subiendo(),
+      // Ya guardado (fase «adjunte el recibo»): no hay cambios que descartar; se cierra como
+      // «guardado» y la pantalla de origen recarga.
+      resultadoGuardado: () => (this.gastoGuardado() ? true : undefined),
+    });
   }
 
   async guardar(): Promise<void> {
@@ -198,7 +262,7 @@ export class VehiculoGastoFormDialog {
         guardado = await firstValueFrom(this.viajesService.agregarGasto(this.data.viaje.id, base));
       } else {
         guardado = await firstValueFrom(
-          this.gastosService.create({ ...base, vehiculo_id: this.data.vehiculoId! }),
+          this.gastosService.create({ ...base, vehiculo_id: valores.vehiculo_id! }),
         );
       }
       this.gastoGuardado.set(guardado);

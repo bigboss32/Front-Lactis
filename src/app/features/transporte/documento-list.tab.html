@@ -95,129 +95,144 @@
     <mat-progress-bar mode="indeterminate" />
   }
 
-  <!-- .zona-tabla es lo único que se desplaza: el encabezado fijo necesita
-       un antecesor con scroll al que pegarse, y el paginador queda fuera de
-       este div para no irse de vista al bajar. -->
-  <div class="zona-tabla">
-    <table mat-table [dataSource]="filas()">
-      <!-- Las clases f-* acomodan la fila como ficha en el celular (ver _transporte-movil.scss): tipo de
-           documento y su vigencia arriba, la descripción como renglón pequeño, vehículo/expedición/
-           vencimiento en tres casillas (el vencimiento, en negrita y con el color de su aviso), el
-           valor y, al pie, el adjunto con las acciones. En escritorio no hacen nada. -->
-      <ng-container matColumnDef="vehiculo">
-        <th mat-header-cell *matHeaderCellDef>Vehículo</th>
-        <td mat-cell *matCellDef="let fila" class="f-tercio" [attr.data-label]="'Vehículo'">{{ placaDe(fila.vehiculo_id) }}</td>
-      </ng-container>
+  <!-- La tabla se oculta si la consulta falló: una tabla con solo el
+       encabezado se lee igual que "no hay documentos". -->
+  @if (!errorCarga()) {
+    <!-- .zona-tabla es lo único que se desplaza: el encabezado fijo necesita
+         un antecesor con scroll al que pegarse, y el paginador queda fuera de
+         este div para no irse de vista al bajar. -->
+    <div class="zona-tabla">
+      <table mat-table [dataSource]="filas()">
+        <!-- Las clases f-* acomodan la fila como ficha en el celular (ver _transporte-movil.scss): tipo de
+             documento y su vigencia arriba, la descripción como renglón pequeño, vehículo/expedición/
+             vencimiento en tres casillas (el vencimiento, en negrita y con el color de su aviso), el
+             valor y, al pie, el adjunto con las acciones. En escritorio no hacen nada. -->
+        <ng-container matColumnDef="vehiculo">
+          <th mat-header-cell *matHeaderCellDef>Vehículo</th>
+          <td mat-cell *matCellDef="let fila" class="f-tercio" [attr.data-label]="'Vehículo'">{{ placaDe(fila.vehiculo_id) }}</td>
+        </ng-container>
 
-      <ng-container matColumnDef="tipo">
-        <th mat-header-cell *matHeaderCellDef>Tipo</th>
-        <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Tipo'">
-          {{ etiquetaTipo(fila.tipo) }}{{ fila.numero ? ' · ' + fila.numero : '' }}
-        </td>
-      </ng-container>
+        <ng-container matColumnDef="tipo">
+          <th mat-header-cell *matHeaderCellDef>Tipo</th>
+          <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Tipo'">
+            {{ etiquetaTipo(fila.tipo) }}{{ fila.numero ? ' · ' + fila.numero : '' }}
+          </td>
+        </ng-container>
 
-      <ng-container matColumnDef="descripcion">
-        <th mat-header-cell *matHeaderCellDef>Descripción</th>
-        <td mat-cell *matCellDef="let fila" class="f-sub" [class.f-vacia]="!fila.descripcion" [attr.data-label]="'Descripción'">{{ fila.descripcion ?? '—' }}</td>
-      </ng-container>
+        <ng-container matColumnDef="descripcion">
+          <th mat-header-cell *matHeaderCellDef>Descripción</th>
+          <td mat-cell *matCellDef="let fila" class="f-sub" [class.f-vacia]="!fila.descripcion" [attr.data-label]="'Descripción'">{{ fila.descripcion ?? '—' }}</td>
+        </ng-container>
 
-      <ng-container matColumnDef="expedicion">
-        <th mat-header-cell *matHeaderCellDef>Expedición</th>
-        <td
-          mat-cell
-          *matCellDef="let fila"
-          class="f-tercio"
-          [class.f-vacia]="!fila.fecha_expedicion"
-          [attr.data-label]="'Expedición'"
-        >
-          {{ fila.fecha_expedicion ? (fila.fecha_expedicion | date: 'dd/MM/yyyy') : '—' }}
-        </td>
-      </ng-container>
+        <ng-container matColumnDef="expedicion">
+          <th mat-header-cell *matHeaderCellDef>Expedición</th>
+          <td
+            mat-cell
+            *matCellDef="let fila"
+            class="f-tercio"
+            [class.f-vacia]="!fila.fecha_expedicion"
+            [attr.data-label]="'Expedición'"
+          >
+            {{ fila.fecha_expedicion ? (fila.fecha_expedicion | date: 'dd/MM/yyyy') : '—' }}
+          </td>
+        </ng-container>
 
-      <ng-container matColumnDef="vencimiento">
-        <th mat-header-cell *matHeaderCellDef>Vence</th>
-        <td
-          mat-cell
-          *matCellDef="let fila"
-          class="f-tercio f-fuerte"
-          [class.vence-vencido]="vigenciaDe(fila) === 'vencido'"
-          [class.vence-pronto]="vigenciaDe(fila) === 'por vencer'"
-          [attr.data-label]="'Vence'"
-        >{{ fila.fecha_vencimiento | date: 'dd/MM/yyyy' }}</td>
-      </ng-container>
+        <ng-container matColumnDef="vencimiento">
+          <th mat-header-cell *matHeaderCellDef>Vence</th>
+          <td
+            mat-cell
+            *matCellDef="let fila"
+            class="f-tercio f-fuerte"
+            [class.vence-vencido]="vigenciaDe(fila) === 'vencido'"
+            [class.vence-pronto]="vigenciaDe(fila) === 'por vencer'"
+            [attr.data-label]="'Vence'"
+          >{{ fila.fecha_vencimiento | date: 'dd/MM/yyyy' }}</td>
+        </ng-container>
 
-      <ng-container matColumnDef="vigencia">
-        <th mat-header-cell *matHeaderCellDef>Vigencia</th>
-        <td mat-cell *matCellDef="let fila" class="f-estado" [attr.data-label]="'Vigencia'"><app-estado-chip [estado]="vigenciaDe(fila)" /></td>
-      </ng-container>
+        <ng-container matColumnDef="vigencia">
+          <th mat-header-cell *matHeaderCellDef>Vigencia</th>
+          <td mat-cell *matCellDef="let fila" class="f-estado" [attr.data-label]="'Vigencia'"><app-estado-chip [estado]="vigenciaDe(fila)" /></td>
+        </ng-container>
 
-      <ng-container matColumnDef="valor">
-        <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-        <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Valor'">{{ fila.valor | money }}</td>
-      </ng-container>
+        <ng-container matColumnDef="valor">
+          <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
+          <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Valor'">{{ fila.valor | money }}</td>
+        </ng-container>
 
-      <ng-container matColumnDef="pago">
-        <th mat-header-cell *matHeaderCellDef>Pagó</th>
-        <td mat-cell *matCellDef="let fila" class="f-tercio" [class.f-vacia]="!textoPago(fila)" [attr.data-label]="'Pagó'">
-          <app-pago-chip [pagadoPor]="fila.pagado_por" [nombre]="fila.pagado_por_nombre" />
-        </td>
-      </ng-container>
+        <ng-container matColumnDef="pago">
+          <th mat-header-cell *matHeaderCellDef>Pagó</th>
+          <td mat-cell *matCellDef="let fila" class="f-tercio" [class.f-vacia]="!textoPago(fila)" [attr.data-label]="'Pagó'">
+            <app-pago-chip [pagadoPor]="fila.pagado_por" [nombre]="fila.pagado_por_nombre" />
+          </td>
+        </ng-container>
 
-      <ng-container matColumnDef="adjunto">
-        <th mat-header-cell *matHeaderCellDef>Adjunto</th>
-        <td
-          mat-cell
-          *matCellDef="let fila"
-          [class.f-pie]="!!fila.adjunto_url"
-          [class.f-vacia]="!fila.adjunto_url"
-          [attr.data-label]="'Adjunto'"
-        >
-          @if (fila.adjunto_url) {
-            <a
+        <ng-container matColumnDef="adjunto">
+          <th mat-header-cell *matHeaderCellDef>Adjunto</th>
+          <td
+            mat-cell
+            *matCellDef="let fila"
+            [class.f-pie]="!!fila.adjunto_url"
+            [class.f-vacia]="!fila.adjunto_url"
+            [attr.data-label]="'Adjunto'"
+          >
+            @if (fila.adjunto_url) {
+              <a
+                mat-icon-button
+                [href]="uploadsBase + '/' + fila.adjunto_url"
+                target="_blank"
+                matTooltip="Ver adjunto"
+                aria-label="Ver adjunto"
+              >
+                <mat-icon>attach_file</mat-icon>
+              </a>
+            } @else {
+              —
+            }
+          </td>
+        </ng-container>
+
+        <ng-container matColumnDef="acciones">
+          <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
+          <td mat-cell *matCellDef="let fila" class="col-acciones" [class.f-pie-acciones]="!!fila.adjunto_url">
+            <button
               mat-icon-button
-              [href]="uploadsBase + '/' + fila.adjunto_url"
-              target="_blank"
-              matTooltip="Ver adjunto"
-              aria-label="Ver adjunto"
+              *hasPermission="'transporte:editar'"
+              matTooltip="Editar"
+              [attr.aria-label]="'Editar el documento ' + etiquetaTipo(fila.tipo)"
+              (click)="abrirFormulario(fila)"
             >
-              <mat-icon>attach_file</mat-icon>
-            </a>
-          } @else {
-            —
-          }
-        </td>
-      </ng-container>
+              <mat-icon>edit</mat-icon>
+            </button>
+            <button
+              mat-icon-button
+              *hasPermission="'transporte:eliminar'"
+              matTooltip="Eliminar"
+              [attr.aria-label]="'Eliminar el documento ' + etiquetaTipo(fila.tipo)"
+              (click)="eliminar(fila)"
+            >
+              <mat-icon>delete</mat-icon>
+            </button>
+          </td>
+        </ng-container>
 
-      <ng-container matColumnDef="acciones">
-        <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
-        <td mat-cell *matCellDef="let fila" class="col-acciones" [class.f-pie-acciones]="!!fila.adjunto_url">
-          <button
-            mat-icon-button
-            *hasPermission="'transporte:editar'"
-            matTooltip="Editar"
-            [attr.aria-label]="'Editar el documento ' + etiquetaTipo(fila.tipo)"
-            (click)="abrirFormulario(fila)"
-          >
-            <mat-icon>edit</mat-icon>
-          </button>
-          <button
-            mat-icon-button
-            *hasPermission="'transporte:eliminar'"
-            matTooltip="Eliminar"
-            [attr.aria-label]="'Eliminar el documento ' + etiquetaTipo(fila.tipo)"
-            (click)="eliminar(fila)"
-          >
-            <mat-icon>delete</mat-icon>
-          </button>
-        </td>
-      </ng-container>
+        <tr mat-header-row *matHeaderRowDef="columnas(); sticky: true"></tr>
+        <tr mat-row *matRowDef="let fila; columns: columnas()"></tr>
+      </table>
+    </div>
+  }
 
-      <tr mat-header-row *matHeaderRowDef="columnas(); sticky: true"></tr>
-      <tr mat-row *matRowDef="let fila; columns: columnas()"></tr>
-    </table>
-  </div>
+  @if (errorCarga(); as error) {
+    <div class="error-state" role="alert">
+      <mat-icon aria-hidden="true">cloud_off</mat-icon>
+      <p>{{ error }}</p>
+      <p class="aclara">Esto no quiere decir que no haya documentos: la consulta no alcanzó a llegar.</p>
+      <button mat-stroked-button type="button" (click)="cargar()">
+        <mat-icon>refresh</mat-icon> Reintentar
+      </button>
+    </div>
+  }
 
-  @if (!cargando() && filas().length === 0) {
+  @if (!cargando() && !errorCarga() && filas().length === 0) {
     <div class="empty-state">
       <mat-icon>description</mat-icon>
       @if (contarFiltros() > 0 || buscar.value) {

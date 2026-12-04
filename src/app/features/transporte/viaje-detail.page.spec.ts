@@ -122,7 +122,14 @@ describe('ViajeDetailPage: la plata del viaje y el reintegro al chofer', () => {
       imports: [ViajeDetailPage, NoopAnimationsModule],
       providers: [
         provideRouter([]),
-        { provide: ViajesService, useValue: { detalle: () => of(viaje) } },
+        {
+          provide: ViajesService,
+          useValue: {
+            detalle: () => of(viaje),
+            // Anular no toca los gastos: el servidor devuelve el viaje anulado con lo mismo puesto por el chofer.
+            anular: () => of({ ...viaje, estado: 'anulado' }),
+          },
+        },
         { provide: TransporteGastosService, useValue: {} },
         { provide: CajaTurboService, useValue: { estado } },
         { provide: MatDialog, useValue: { open: abrirDialogo } },
@@ -187,6 +194,32 @@ describe('ViajeDetailPage: la plata del viaje y el reintegro al chofer', () => {
   it('si la consulta falla lo ofrece igual: el diálogo vuelve a consultar y decide', async () => {
     await armar(detalle(), () => throwError(() => new Error('sin red')));
     expect(boton()).not.toBeNull();
+  });
+
+  it('en un viaje anulado no consulta ni ofrece el reintegro: sus gastos ya no cuentan en las deudas', async () => {
+    await armar(detalle({ estado: 'anulado' }), () => of(estadoCon('120000')));
+    expect(boton()).toBeNull();
+    expect(texto()).not.toContain('Hoy la turbo le debe');
+    expect(estado).not.toHaveBeenCalled();
+  });
+
+  it('al anular el viaje deja de ofrecer «Reintegrar» y de decir que se le debe (la cifra de antes ya es falsa)', async () => {
+    await armar(detalle({ estado: 'en_curso' }), () => of(estadoCon('120000')));
+    expect(boton()).not.toBeNull();
+    expect(texto()).toContain('Hoy la turbo le debe a Yojan Pérez');
+
+    abrirDialogo.and.callFake(() => ({ afterClosed: () => of(true) })); // confirma «Anular viaje»
+    fixture.componentInstance.anular();
+    for (let i = 0; i < 4; i++) {
+      fixture.detectChanges();
+      await fixture.whenStable();
+    }
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.viaje()?.estado).toBe('anulado');
+    expect(boton()).toBeNull();
+    expect(texto()).not.toContain('Hoy la turbo le debe');
+    expect(fixture.componentInstance.deudaConElChofer()).toBeNull();
   });
 
   it('abre el pago ya llenado con el chofer, su vehículo y el valor que él puso', async () => {

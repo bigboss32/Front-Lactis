@@ -4,7 +4,7 @@ import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/cor
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { EMPTY, NEVER, Observable, of, throwError } from 'rxjs';
+import { EMPTY, NEVER, Observable, Subject, of, throwError } from 'rxjs';
 
 import {
   DeudaTurbo,
@@ -105,6 +105,8 @@ describe('MovimientoFormDialog', () => {
   let caja: CajaFalsa;
   let cerrar: jasmine.Spy;
   let avisar: jasmine.Spy;
+  /** Las teclas que llegan al diálogo (para probar Escape). */
+  let teclas: Subject<KeyboardEvent>;
 
   const abrir = async (
     data: MovimientoFormData | null,
@@ -114,6 +116,7 @@ describe('MovimientoFormDialog', () => {
     preparar?.(caja);
     cerrar = jasmine.createSpy('close');
     avisar = jasmine.createSpy('open');
+    teclas = new Subject<KeyboardEvent>();
     await TestBed.configureTestingModule({
       imports: [MovimientoFormDialog, NoopAnimationsModule],
       providers: [
@@ -125,7 +128,7 @@ describe('MovimientoFormDialog', () => {
           useValue: {
             disableClose: false,
             backdropClick: () => EMPTY,
-            keydownEvents: () => EMPTY,
+            keydownEvents: () => teclas,
             close: cerrar,
           },
         },
@@ -558,6 +561,26 @@ describe('MovimientoFormDialog', () => {
       expect(dialogo.puedeGuardar()).toBeTrue();
       expect(caja.registrarMovimiento).not.toHaveBeenCalled();
     });
+
+    it('mientras guarda no se cierra: «Cancelar» apagado y Escape no hace nada (el registro igual quedaría)', async () => {
+      const respuesta = new Subject<MovimientoTurbo>();
+      await abrir({ tipo: 'prestamo', vehiculoId: 'veh-1' }, (c) => (c.respuestaRegistro = respuesta));
+      await ponerValor(500000);
+      expect(botonPorTexto('Cancelar')!.disabled).toBeFalse();
+
+      void dialogo.guardar();
+      await estabilizar();
+      expect(botonPorTexto('Cancelar')!.disabled).toBeTrue();
+      teclas.next(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(cerrar).not.toHaveBeenCalled();
+
+      // Al llegar la respuesta cierra con el movimiento: la pantalla de la caja avisa y recarga.
+      respuesta.next(MOVIMIENTO_CREADO);
+      respuesta.complete();
+      await estabilizar();
+      expect(cerrar).toHaveBeenCalledOnceWith(MOVIMIENTO_CREADO);
+      expect(caja.registrarMovimiento).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('al abrir', () => {
@@ -579,6 +602,8 @@ describe('MovimientoFormDialog', () => {
     it('sin tocar nada no queda sucio: cerrar no pide confirmar', async () => {
       await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera' });
       expect(dialogo.form.dirty).toBeFalse();
+      teclas.next(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(cerrar).toHaveBeenCalledTimes(1);
     });
   });
 });

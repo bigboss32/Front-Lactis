@@ -40,16 +40,42 @@ export interface AbonoFleteDialogData {
       <form [formGroup]="form" class="form-grid" id="form-abono-flete" (ngSubmit)="guardar()">
         <mat-form-field>
           <mat-label>Fecha</mat-label>
-          <input matInput [matDatepicker]="pFecha" (click)="pFecha.open()" formControlName="fecha" required />
+          <!-- [max]: un abono es plata que YA entró; con fecha futura la caja de hoy no lo cuenta y
+               la cartera sí lo da por cobrado. -->
+          <input
+            matInput
+            [matDatepicker]="pFecha"
+            [max]="hoy"
+            (click)="pFecha.open()"
+            formControlName="fecha"
+            required
+          />
           <mat-datepicker-toggle matSuffix [for]="pFecha" />
           <mat-datepicker #pFecha />
+          @if (form.controls.fecha.hasError('matDatepickerMax')) {
+            <mat-error>La fecha del abono no puede ser futura</mat-error>
+          }
         </mat-form-field>
         <mat-form-field>
           <mat-label>Valor</mat-label>
-          <!-- cdkFocusInitial: el foco arranca en el valor, no en la fecha (que se llena con el calendario). -->
-          <input matInput type="text" inputmode="numeric" appMiles formControlName="valor" required cdkFocusInitial />
+          <!-- cdkFocusInitial: el foco arranca en el valor, no en la fecha (que se llena con el calendario).
+               CON DECIMALES: el saldo de un flete por kilo trae centavos (100,5 kg a $242,76), y en
+               pesos enteros el campo y la pista mostraban otra cifra y el último peso no se podía pagar. -->
+          <input
+            matInput
+            type="text"
+            inputmode="decimal"
+            appMiles
+            [decimales]="2"
+            formControlName="valor"
+            required
+            cdkFocusInitial
+          />
           <span matTextPrefix>$&nbsp;</span>
-          <mat-hint>Saldo pendiente: {{ data.saldo | money }}</mat-hint>
+          <mat-hint>Saldo pendiente: {{ data.saldo | money: true }}</mat-hint>
+          @if (form.controls.valor.hasError('max')) {
+            <mat-error>No puede pasar del saldo pendiente ({{ data.saldo | money: true }})</mat-error>
+          }
         </mat-form-field>
         <mat-form-field>
           <mat-label>Método</mat-label>
@@ -66,7 +92,7 @@ export interface AbonoFleteDialogData {
         </mat-form-field>
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
-          <textarea matInput formControlName="observaciones" rows="2"></textarea>
+          <textarea matInput formControlName="observaciones" rows="2" maxlength="300"></textarea>
         </mat-form-field>
       </form>
     </mat-dialog-content>
@@ -99,6 +125,8 @@ export class AbonoFleteFormDialog {
 
   readonly data = inject<AbonoFleteDialogData>(MAT_DIALOG_DATA);
   readonly guardando = signal(false);
+  /** Tope del calendario: no se anotan abonos con fecha futura. */
+  readonly hoy = hoyDate();
 
   readonly form = this.fb.group({
     fecha: [hoyDate(), Validators.required],

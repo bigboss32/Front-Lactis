@@ -1524,6 +1524,11 @@ export interface VehiculoMantenimiento extends TenantFields {
   adjunto_url: string | null;
   pagado_por: Pagador | string;
   pagado_por_nombre: string | null;
+  /**
+   * Solo en el listado: su «próximo» ya lo reemplazó otro más reciente del mismo vehículo y
+   * tipo (las alertas ya no lo vigilan). Un servidor viejo no lo manda.
+   */
+  reemplazado?: boolean;
 }
 
 export interface VehiculoDocumento extends TenantFields {
@@ -1646,23 +1651,37 @@ export interface AlertasTransporte {
 }
 
 // ------------------------------------------- caja y deudas de la turbo (transporte)
+/** Lo que se registra con «Registrar préstamo», «Pagar deuda» y «Otros movimientos». */
 export type TipoMovimientoTurbo = 'prestamo' | 'pago' | 'aporte' | 'retiro';
+/**
+ * Los ajustes para cuadrar la caja con el banco (solo se crean con POST /transporte/caja/cuadre):
+ * 'ajuste_entra' = en el banco había MÁS de lo que decía Lactis (entra a la caja);
+ * 'ajuste_sale' = había MENOS (sale de la caja). Solo mueven la caja: no tocan deudas ni utilidad.
+ */
+export type TipoAjusteCaja = 'ajuste_entra' | 'ajuste_sale';
+/** Todo lo que puede llegar en la lista de movimientos. */
+export type TipoMovimientoLeido = TipoMovimientoTurbo | TipoAjusteCaja;
 /**
  * 'admin' = el administrador del negocio cuando presta de su bolsillo (una sola cuenta, sin nombre).
  * 'proveedor' = a quien se le quedó debiendo un gasto fiado (la bomba, el taller…), una deuda por
  * nombre como el chofer. A un proveedor solo se le paga: no presta, no aporta ni retira.
  */
 export type ContraparteTurbo = 'quesera' | 'conductor' | 'admin' | 'proveedor';
+/** 'ninguna' = un ajuste para cuadrar con el banco: no es plata de nadie. Solo se lee. */
+export type ContraparteLeida = ContraparteTurbo | 'ninguna';
 export type GranularidadCaja = 'dia' | 'semana' | 'mes';
 
-/** Un préstamo, un pago de deuda, un aporte o un retiro de la cuenta de la turbo. */
+/**
+ * Un préstamo, un pago de deuda, un aporte, un retiro o un ajuste para cuadrar con el banco de la
+ * cuenta de la turbo.
+ */
 export interface MovimientoTurbo extends TenantFields {
   vehiculo_id: string;
   vehiculo_placa: string | null;
   vehiculo_nombre: string | null;
   fecha: string;
-  tipo: TipoMovimientoTurbo | string;
-  contraparte: ContraparteTurbo | string;
+  tipo: TipoMovimientoLeido | string;
+  contraparte: ContraparteLeida | string;
   /** Solo cuando la contraparte es un chofer o un proveedor (lo fiado). */
   contraparte_nombre: string | null;
   valor: Monto;
@@ -1680,6 +1699,34 @@ export interface MovimientoTurboPayload {
   valor: number;
   metodo: string;
   concepto: string | null;
+}
+
+/** Cuerpo de POST /transporte/caja/cuadre: cuadrar la caja de un vehículo con el banco. */
+export interface CuadreCajaPayload {
+  vehiculo_id: string;
+  /** Al cierre de qué día se cuadra (no puede ser futura). */
+  fecha: string;
+  /** Lo que hay de verdad en el banco (≥ 0). */
+  saldo_real: number;
+  /**
+   * La caja que la pantalla le mostró al usuario para ese vehículo y esa fecha. Si el servidor
+   * calcula otra (alguien registró algo mientras tanto), rechaza el cuadre en vez de ajustar a ciegas.
+   */
+  caja_vista: number;
+  concepto: string | null;
+}
+
+/** Respuesta de POST /transporte/caja/cuadre. */
+export interface CuadreCaja {
+  /** El ajuste anotado ('ajuste_entra' o 'ajuste_sale', valor siempre positivo). */
+  movimiento: MovimientoTurbo;
+  /** Lo que decía Lactis antes del ajuste. */
+  caja_antes: Monto;
+  saldo_real: Monto;
+  /** saldo_real − caja_antes, con signo. */
+  diferencia: Monto;
+  /** = saldo_real. */
+  caja_despues: Monto;
 }
 
 /**
@@ -1718,6 +1765,11 @@ export interface EntradasCaja {
   cobros_fletes: Monto;
   prestamos: Monto;
   aportes: Monto;
+  /**
+   * Ajustes para cuadrar con el banco que METIERON plata a la caja (en el banco había más).
+   * Opcional: un servidor de antes del cuadre no lo manda (vale 0).
+   */
+  ajustes?: Monto;
   total: Monto;
 }
 
@@ -1729,6 +1781,11 @@ export interface SalidasCaja {
   /** Devoluciones a la quesera y al administrador, reintegros a choferes y pagos de lo fiado. */
   pagos_deudas: Monto;
   retiros: Monto;
+  /**
+   * Ajustes para cuadrar con el banco que SACARON plata de la caja (en el banco había menos).
+   * Opcional: un servidor de antes del cuadre no lo manda (vale 0).
+   */
+  ajustes?: Monto;
   total: Monto;
 }
 

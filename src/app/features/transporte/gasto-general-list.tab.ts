@@ -25,7 +25,7 @@ import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso } from '../../shared/date-utils';
-import { avisarErrorAlGuardar } from '../../shared/errores-ui';
+import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { etiquetaPagador, hayPagoAjeno } from './caja-calculos';
 import { PagoChip } from './pago-chip';
 import {
@@ -80,6 +80,11 @@ export class GastoGeneralListTab implements OnInit {
   });
   readonly total = signal(0);
   readonly cargando = signal(false);
+  /**
+   * Mensaje de la consulta fallida. Mientras esté puesto NO se muestra el
+   * estado vacío: un fallo de red no es lo mismo que no tener gastos.
+   */
+  readonly errorCarga = signal<string | null>(null);
   readonly page = signal(1);
   readonly pageSize = signal(20);
   readonly vehiculos = signal<Vehiculo[]>([]);
@@ -160,6 +165,7 @@ export class GastoGeneralListTab implements OnInit {
 
   async cargar(): Promise<void> {
     this.cargando.set(true);
+    this.errorCarga.set(null);
     try {
       const respuesta = await firstValueFrom(
         this.servicio.filtrar({
@@ -176,6 +182,16 @@ export class GastoGeneralListTab implements OnInit {
       );
       this.filas.set(respuesta.items);
       this.total.set(respuesta.total);
+    } catch (err) {
+      // Se limpia lo anterior: las filas del filtro de antes se leerían como el resultado nuevo.
+      this.filas.set([]);
+      this.total.set(0);
+      this.errorCarga.set(
+        detalleDeError(
+          err,
+          'No se pudieron cargar los gastos generales. Revise la conexión e intente de nuevo.',
+        ),
+      );
     } finally {
       this.cargando.set(false);
     }

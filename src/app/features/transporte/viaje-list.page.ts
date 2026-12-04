@@ -24,14 +24,14 @@ import { EstadoCajaTurbo, Monto, MovimientoTurbo, Vehiculo, Viaje } from '../../
 import { EstadoChip } from '../../shared/estado-chip';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { PageHeader } from '../../shared/page-header';
-import { MoneyPipe } from '../../shared/pipes';
+import { MoneyPipe, pesosExactos } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { comoFecha, dateToIso, hoyDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { ordenarFilas } from '../../shared/ordenar-tabla';
 import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
-import { aNumero, centavos, pesosEnteros } from './caja-calculos';
+import { aNumero, centavos } from './caja-calculos';
 import { CajaTurboService } from './caja.service';
 import { MovimientoFormDialog } from './movimiento-form.dialog';
 import { VehiculosService } from './vehiculos.service';
@@ -153,7 +153,7 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       color: var(--mat-sys-on-surface-variant);
     }
 
-    /* "Chofer puso $X": el viaje tiene plata que se le debe devolver a alguien. */
+    /* "Chofer puso $X": en el viaje alguien puso plata que no salió de la caja (o quedó fiada). */
     .chip-puso {
       display: inline-block;
       margin: 2px 0 0 6px;
@@ -372,7 +372,7 @@ export class ViajeListPage implements OnInit {
     return Number(valor) < 0;
   }
 
-  /** Lo que el chofer puso de su bolsillo en el viaje (la turbo se lo debe). */
+  /** Lo que el chofer puso de su bolsillo en el viaje (lo que puso, no lo que se le debe hoy). */
   puestoPorChofer(viaje: Viaje): number {
     return aNumero(viaje.puesto_por_conductor);
   }
@@ -384,6 +384,35 @@ export class ViajeListPage implements OnInit {
   /** Lo que quedó fiado en el viaje (0 si el servidor no lo manda: uno de antes de lo fiado). */
   puestoPorProveedor(viaje: Viaje): number {
     return aNumero(viaje.puesto_por_proveedor);
+  }
+
+  /**
+   * Lo que explica cada chip («Chofer puso», «Quesera puso», «Fiado»). La cifra del chip es lo que
+   * se puso EN EL VIAJE, no lo que se debe hoy: pudo devolverse después con «Pagar deuda». Por eso
+   * el texto no afirma una deuda vigente y manda a «Caja y deudas», que es donde está. En un viaje
+   * anulado lo dice: ahí esos gastos ya no cuentan en las deudas de la turbo.
+   */
+  ayudaChip(viaje: Viaje, quien: 'chofer' | 'quesera' | 'fiado'): string {
+    if (viaje.estado === 'anulado') {
+      const que = {
+        chofer: 'lo que puso el chofer',
+        quesera: 'lo que puso la quesera',
+        fiado: 'lo que quedó fiado',
+      }[quien];
+      return `Viaje anulado: ${que} ya no cuenta en las deudas de la turbo`;
+    }
+    const dondeVer = 'Lo que la turbo todavía le deba se ve en «Caja y deudas»';
+    switch (quien) {
+      case 'chofer':
+        return `El chofer puso esta plata de su bolsillo: no salió de la caja. ${dondeVer}`;
+      case 'quesera':
+        return `La quesera puso esta plata directamente: no salió de la caja. ${dondeVer}`;
+      case 'fiado':
+        return (
+          'Gastos que quedaron fiados (la bomba, el taller…): no salieron de la caja y quedaron ' +
+          'como deuda de la turbo. Si ya se pagaron, se ve en «Caja y deudas»'
+        );
+    }
   }
 
   /** La caja en rojo no se pinta como una cifra más. */
@@ -423,9 +452,9 @@ export class ViajeListPage implements OnInit {
     const conAbonos = centavos(cobrado) > 0;
     const que = `el viaje Nº ${viaje.numero} (${viaje.origen} → ${viaje.destino}, ${comoFecha(viaje.fecha_salida)})`;
     const mensaje = conAbonos
-      ? `¿Eliminar ${que}? Tiene ${pesosEnteros(cobrado)} cobrados en abonos: también se borran, y la caja ` +
-        'de la turbo baja esa cifra. El viaje deja de contar en la caja, la cartera y los resúmenes.'
-      : `¿Eliminar ${que}? Deja de contar en la caja, la cartera y los resúmenes.`;
+      ? `¿Eliminar ${que}? Tiene ${pesosExactos(cobrado)} cobrados en abonos: también se borran. ` +
+        this.efectoEnCaja(viaje)
+      : `¿Eliminar ${que}? ${this.efectoEnCaja(viaje)}`;
     this.dialog
       .open(ConfirmDialog, {
         data: { titulo: 'Eliminar viaje', mensaje, accion: 'Eliminar', peligro: true },
@@ -442,5 +471,48 @@ export class ViajeListPage implements OnInit {
           avisarErrorAlGuardar(this.snackbar, err, 'No fue posible eliminar el viaje');
         }
       });
+  }
+
+  /**
+   * Qué le pasa a la caja de la turbo si se borra el viaje, con la cifra EXACTA y su signo.
+   *
+   * Borrado, el viaje deja de contar entero: sus abonos (que habían entrado a la caja), pero también
+   * el pago del conductor y los gastos que pagó la caja (que habían salido de ella). Así que la caja
+   * se mueve en `caja_del_viaje` (lo cobrado menos lo que el viaje sacó de la caja), no en lo
+   * cobrado: si el viaje sacó más de lo que cobró, la caja SUBE. Un viaje anulado ya no cuenta en
+   * la caja, y con un servidor viejo (sin `caja_del_viaje`) no se afirma ninguna cifra.
+   */
+  private efectoEnCaja(viaje: Viaje): string {
+    if (viaje.estado === 'anulado') {
+      return 'Está anulado: ya no cuenta en la caja de la turbo, así que la caja no cambia.';
+    }
+    const resto = 'El viaje deja de contar en la caja, la cartera y los resúmenes.';
+    if (viaje.caja_del_viaje === undefined || viaje.caja_del_viaje === null) return resto;
+    if (viaje.fecha_salida > dateToIso(hoyDate())!) {
+      // La caja de hoy no lo cuenta todavía (su pago al conductor y su contado entran el día de
+      // salida): una cifra de «sube» o «baja» no se vería en la caja de hoy.
+      return `Sale el ${comoFecha(viaje.fecha_salida)}: la caja de hoy todavía no lo cuenta, así que no cambia. ${resto}`;
+    }
+    const caja = centavos(aNumero(viaje.caja_del_viaje));
+    if (caja > 0) {
+      return (
+        `La caja de la turbo baja ${pesosExactos(caja / 100)}: lo cobrado menos lo que el viaje sacó ` +
+        `de la caja (pago del conductor y gastos pagados con ella). ${resto}`
+      );
+    }
+    if (caja < 0) {
+      return (
+        `La caja de la turbo sube ${pesosExactos(-caja / 100)}: vuelve lo que el viaje sacó de la caja ` +
+        `(pago del conductor y gastos pagados con ella) menos lo cobrado. ${resto}`
+      );
+    }
+    if (centavos(aNumero(viaje.total_cobrado)) === 0) {
+      // Lo común: un viaje creado por error, sin cobros ni pagos con la caja
+      return `No movió plata de la caja: la caja de la turbo no cambia. ${resto}`;
+    }
+    return (
+      'La caja de la turbo queda igual (lo cobrado es lo mismo que el viaje sacó de la caja). ' +
+      resto
+    );
   }
 }

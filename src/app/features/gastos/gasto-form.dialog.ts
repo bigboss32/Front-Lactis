@@ -114,7 +114,7 @@ import { SpinnerBoton } from '../../shared/spinner-boton';
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       @if (!gastoGuardado()) {
-        <button mat-button mat-dialog-close type="button">Cancelar</button>
+        <button mat-button mat-dialog-close type="button" [disabled]="guardando()">Cancelar</button>
         <button
           mat-flat-button
           type="submit"
@@ -204,7 +204,14 @@ export class GastoFormDialog {
       });
 
     this.recalcularValor();
-    protegerCambios(this.dialogRef, () => this.form);
+    protegerCambios(this.dialogRef, () => this.form, {
+      // Mientras guarda, tocar afuera o Escape no cierra: el gasto se guardaría igual y la
+      // lista no se enteraría.
+      ocupado: () => this.guardando(),
+      // Ya guardado (fase «adjuntar factura»): no hay cambios que descartar; se cierra como
+      // «Omitir», para que la lista se recargue y muestre el gasto.
+      resultadoGuardado: () => (this.gastoGuardado() ? true : undefined),
+    });
   }
 
   /** Una categoría se cobra por kilo si su nombre incluye "flete". */

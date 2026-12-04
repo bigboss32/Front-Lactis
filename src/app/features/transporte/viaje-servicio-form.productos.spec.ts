@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/core';
-import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { EMPTY, of } from 'rxjs';
@@ -9,6 +9,7 @@ import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { ViajeDetalle, ViajeServicio } from '../../core/models';
 import { ClientesService } from '../clientes/clientes.service';
+import { ConfirmData, ConfirmDialog } from '../../shared/confirm-dialog';
 import { VehiculosService } from './vehiculos.service';
 import { ViajeServicioFormData, ViajeServicioFormDialog } from './viaje-servicio-form.dialog';
 import { ViajesService } from './viajes.service';
@@ -254,6 +255,124 @@ describe('ViajeServicioFormDialog: productos del flete', () => {
       precio: 1200,
     });
     expect(dialogo.totalProductos()).toBe(139_200);
+  });
+
+  // ------------------------------------- «Pasar a varios productos» con kilos anotados a precio fijo
+  /** Un flete de antes a precio fijo, con los kilos anotados en «Kilos — Opcional a precio fijo». */
+  const fijoConKilos = (valor: string, kilos: string): ViajeServicio =>
+    ({
+      ...fleteDeAntes(),
+      tipo_cobro: 'precio_fijo',
+      kilos,
+      tarifa_kilo: null,
+      valor_total: valor,
+      saldo: valor,
+    }) as unknown as ViajeServicio;
+
+  /** Espía el MatDialog QUE USA EL COMPONENTE (importa MatDialogModule: un doble en `providers` no se usaría). */
+  const espiarConfirmacion = (respuesta: boolean): jasmine.Spy =>
+    spyOn(fixture.debugElement.injector.get(MatDialog), 'open').and.returnValue({
+      afterClosed: () => of(respuesta),
+    } as ReturnType<MatDialog['open']>);
+
+  it('precio fijo con kilos que reparten exacto el valor: queda un producto en kilos, mismo valor y mismos kilos', async () => {
+    const viajes = viajesFalso();
+    await abrir(viajes, { servicio: fijoConKilos('500000', '800') });
+    const abrirDialogo = espiarConfirmacion(true);
+
+    dialogo.pasarAProductos();
+    await estabilizar();
+
+    expect(abrirDialogo).not.toHaveBeenCalled();
+    expect(producto(0).getRawValue()).toEqual({ descripcion: 'Queso', unidad: 'kg', cantidad: 800, precio: 625 });
+    expect(dialogo.totalProductos()).toBe(500_000);
+
+    await dialogo.guardar();
+    const payload = viajes.actualizarServicio.calls.mostRecent().args[2] as unknown as Record<string, unknown>;
+    // El servidor cuenta los kilos de las líneas en kilos: los 800 kg siguen contando.
+    expect(payload['lineas']).toEqual([{ descripcion: 'Queso', unidad: 'kg', cantidad: 800, precio_unitario: 625 }]);
+  });
+
+  it('si el valor no se reparte exacto en los kilos, pregunta diciendo que esos kilos dejan de contarse', async () => {
+    await abrir(viajesFalso(), { servicio: fijoConKilos('100000', '3') }); // 100.000 / 3 no da centavos exactos
+    const abrirDialogo = espiarConfirmacion(false);
+
+    dialogo.pasarAProductos();
+    await estabilizar();
+
+    expect(abrirDialogo).toHaveBeenCalledTimes(1);
+    const [componente, config] = abrirDialogo.calls.mostRecent().args as [unknown, { data: ConfirmData }];
+    expect(componente).toBe(ConfirmDialog);
+    const mensaje = config.data.mensaje.replace(/\s+/g, ' ');
+    expect(mensaje).toContain('Este flete a precio fijo ($ 100.000) tiene 3 kg anotados');
+    expect(mensaje).toContain('esos 3 kg dejan de contarse en los kilos transportados del resumen');
+    expect(mensaje).toContain('El valor del flete no cambia');
+    // Se canceló: sigue el flete de antes, sin productos.
+    expect(dialogo.esClasico()).toBeTrue();
+    expect(dialogo.lineas.length).toBe(0);
+  });
+
+  it('si confirma pasarlo sin los kilos, queda un valor fijo con el mismo valor', async () => {
+    await abrir(viajesFalso(), { servicio: fijoConKilos('100000', '3') });
+    espiarConfirmacion(true);
+
+    dialogo.pasarAProductos();
+    await estabilizar();
+
+    expect(dialogo.esClasico()).toBeFalse();
+    expect(producto(0).getRawValue()).toEqual({ descripcion: 'Queso', unidad: 'fijo', cantidad: null, precio: 100_000 });
+    expect(dialogo.totalProductos()).toBe(100_000);
+  });
+
+  it('precio fijo sin kilos anotados pasa directo a un valor fijo, sin preguntar', async () => {
+    await abrir(viajesFalso(), { servicio: { ...fijoConKilos('350000', '0'), kilos: null } as unknown as ViajeServicio });
+    const abrirDialogo = espiarConfirmacion(true);
+
+    dialogo.pasarAProductos();
+    await estabilizar();
+
+    expect(abrirDialogo).not.toHaveBeenCalled();
+    expect(producto(0).getRawValue()).toEqual({ descripcion: 'Queso', unidad: 'fijo', cantidad: null, precio: 350_000 });
+  });
+
+  // ------------------------------------------------- el valor por kilo y los campos de cantidades
+  it('por kilo el valor se calcula como el servidor (mitades al par): 1.250,5 kg × $35,25 = $44.080,12', async () => {
+    await abrir(viajesFalso(), { servicio: fleteDeAntes() });
+    dialogo.form.patchValue({ kilos: 1250.5, tarifa_kilo: 35.25 });
+    await estabilizar();
+    // Con Math.round sobre la coma flotante salía 44.080,13, un centavo más de lo que se guarda.
+    expect(dialogo.form.controls.valor_total.value).toBe(44_080.12);
+  });
+
+  it('los kilos leen «1.500» como mil quinientos (el punto es de los miles), no 1,5', async () => {
+    await abrir(viajesFalso(), { servicio: fleteDeAntes() });
+    const campo = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+      'input[formcontrolname="kilos"]',
+    )!;
+    campo.value = '1.500';
+    campo.dispatchEvent(new Event('input'));
+    await estabilizar();
+
+    expect(dialogo.form.controls.kilos.value).toBe(1500);
+    expect(dialogo.form.controls.valor_total.value).toBe(1_800_000); // 1.500 kg × $1.200
+  });
+
+  it('la cantidad de un producto lee «1.500» como mil quinientas, y admite decimales con coma', async () => {
+    await abrirNuevo();
+    producto(0).patchValue({ descripcion: 'Cajas de tomate', unidad: 'caja', precio: 5000 });
+    await estabilizar();
+    const campo = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+      '.producto-fila input',
+    )!;
+    campo.value = '1.500';
+    campo.dispatchEvent(new Event('input'));
+    await estabilizar();
+    expect(producto(0).controls.cantidad.value).toBe(1500);
+    expect(dialogo.valoresProductos()[0]).toBe(7_500_000);
+
+    campo.value = '12,5';
+    campo.dispatchEvent(new Event('input'));
+    expect(producto(0).controls.cantidad.value).toBe(12.5);
   });
 
   it('un flete que ya tiene productos abre con ellos, en su unidad, y no se puede volver interno', async () => {

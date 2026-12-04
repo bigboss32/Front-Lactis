@@ -66,7 +66,8 @@ export interface DocumentoFormData {
           </mat-form-field>
           <mat-form-field>
             <mat-label>Número</mat-label>
-            <input matInput formControlName="numero" maxlength="100" />
+            <!-- El servidor admite hasta 50 caracteres (columna String(50)). -->
+            <input matInput formControlName="numero" maxlength="50" />
             <mat-hint>Opcional; nº de la póliza o del recibo</mat-hint>
           </mat-form-field>
           <mat-form-field>
@@ -115,7 +116,7 @@ export interface DocumentoFormData {
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       @if (!documentoGuardado()) {
-        <button mat-button mat-dialog-close type="button">Cancelar</button>
+        <button mat-button mat-dialog-close type="button" [disabled]="guardando()">Cancelar</button>
         <button
           mat-flat-button
           type="submit"
@@ -239,7 +240,14 @@ export class DocumentoFormDialog {
       },
     );
 
-    protegerCambios(this.dialogRef, () => this.form);
+    protegerCambios(this.dialogRef, () => this.form, {
+      // Mientras guarda (o sube el adjunto), tocar afuera o Escape no cierra: cerrar no detiene
+      // el envío, y la pantalla de origen se quedaría sin saber que sí se guardó.
+      ocupado: () => this.guardando() || this.subiendo(),
+      // Ya guardado (fase «adjunte la copia»): no hay cambios que descartar; se cierra como
+      // «guardado» y la pantalla de origen recarga (lista y alertas).
+      resultadoGuardado: () => (this.documentoGuardado() ? true : undefined),
+    });
   }
 
   async guardar(): Promise<void> {

@@ -3,12 +3,13 @@ import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/cor
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { EMPTY, Observable, of } from 'rxjs';
+import { Observable, Subject, of } from 'rxjs';
 
-import { EstadoCajaTurbo, VehiculoGasto, ViajeDetalle } from '../../core/models';
+import { EstadoCajaTurbo, Vehiculo, VehiculoGasto, ViajeDetalle } from '../../core/models';
 import { CajaTurboService } from './caja.service';
 import { TransporteGastosService } from './transporte-gastos.service';
 import { VehiculoGastoFormData, VehiculoGastoFormDialog } from './vehiculo-gasto-form.dialog';
+import { VehiculosService } from './vehiculos.service';
 import { ViajesService } from './viajes.service';
 
 /**
@@ -45,15 +46,36 @@ class ViajesFalso {
     .and.callFake((): Observable<VehiculoGasto> => of(GASTO_GUARDADO));
 }
 
+const LA_TURBO = { id: 'veh-1', placa: 'ABC123', nombre: 'La Turbo' } as Vehiculo;
+const LA_OTRA = { id: 'veh-2', placa: 'XYZ789', nombre: 'La Otra' } as Vehiculo;
+
 describe('VehiculoGastoFormDialog: quién puso la plata', () => {
   let fixture: ComponentFixture<VehiculoGastoFormDialog>;
   let dialogo: VehiculoGastoFormDialog;
   let gastos: GastosFalso;
   let viajes: ViajesFalso;
+  /** Los vehículos activos que devuelve el servidor (de fábrica, solo la turbo). */
+  let vehiculosActivos: Vehiculo[];
+  let listarVehiculos: jasmine.Spy;
+  let estadoCaja: jasmine.Spy;
+  let fondo: Subject<MouseEvent>;
+  let teclas: Subject<KeyboardEvent>;
+  let cerrar: jasmine.Spy;
+
+  beforeEach(() => {
+    vehiculosActivos = [LA_TURBO];
+  });
 
   const abrir = async (data: VehiculoGastoFormData): Promise<void> => {
     gastos = new GastosFalso();
     viajes = new ViajesFalso();
+    listarVehiculos = jasmine
+      .createSpy('list')
+      .and.callFake(() => of({ items: vehiculosActivos, total: vehiculosActivos.length }));
+    estadoCaja = jasmine.createSpy('estado').and.callFake(() => of(ESTADO));
+    fondo = new Subject<MouseEvent>();
+    teclas = new Subject<KeyboardEvent>();
+    cerrar = jasmine.createSpy('close');
     await TestBed.configureTestingModule({
       imports: [VehiculoGastoFormDialog, NoopAnimationsModule],
       providers: [
@@ -64,15 +86,16 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
           provide: MatDialogRef,
           useValue: {
             disableClose: false,
-            backdropClick: () => EMPTY,
-            keydownEvents: () => EMPTY,
-            close: jasmine.createSpy('close'),
+            backdropClick: () => fondo.asObservable(),
+            keydownEvents: () => teclas.asObservable(),
+            close: cerrar,
           },
         },
         { provide: MatSnackBar, useValue: { open: jasmine.createSpy('open') } },
         { provide: TransporteGastosService, useValue: gastos },
         { provide: ViajesService, useValue: viajes },
-        { provide: CajaTurboService, useValue: { estado: () => of(ESTADO) } },
+        { provide: VehiculosService, useValue: { list: listarVehiculos } },
+        { provide: CajaTurboService, useValue: { estado: estadoCaja } },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(VehiculoGastoFormDialog);
@@ -299,5 +322,187 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
       } as VehiculoGasto,
     });
     expect(botonGuardar().disabled).toBeTrue();
+  });
+
+  describe('sin vehículo (Gastos generales con el filtro en «Todos»)', () => {
+    const selectorVehiculo = (): HTMLElement | null =>
+      fixture.nativeElement.querySelector('app-select-buscable');
+
+    it('REGRESIÓN: pregunta el vehículo; con uno solo activo lo preselecciona y lo manda', async () => {
+      await abrir({});
+
+      expect(dialogo.pideVehiculo).toBeTrue();
+      expect(listarVehiculos).toHaveBeenCalledWith({ page_size: 100, estado: 'activo' });
+      expect(selectorVehiculo()).not.toBeNull();
+      expect(dialogo.form.controls.vehiculo_id.value).toBe('veh-1');
+      // Preseleccionar no es un cambio del usuario: cerrar sin tocar nada no pregunta nada.
+      expect(dialogo.form.dirty).toBeFalse();
+
+      await llenarGasto();
+      expect(botonGuardar().disabled).toBeFalse();
+      await dialogo.guardar();
+      expect(gastos.create.calls.mostRecent().args[0].vehiculo_id).toBe('veh-1');
+    });
+
+    it('con varios vehículos no adivina: «Guardar» espera a que se elija, y viaja el elegido', async () => {
+      vehiculosActivos = [LA_TURBO, LA_OTRA];
+      await abrir({});
+      await llenarGasto();
+
+      expect(dialogo.form.controls.vehiculo_id.value).toBeNull();
+      expect(botonGuardar().disabled).toBeTrue();
+      await dialogo.guardar();
+      expect(gastos.create).not.toHaveBeenCalled();
+
+      dialogo.form.controls.vehiculo_id.setValue('veh-2');
+      await estabilizar();
+      expect(botonGuardar().disabled).toBeFalse();
+      // Los choferes y proveedores con deuda que se sugieren salen del vehículo elegido.
+      expect(dialogo.vehiculoDelGasto()).toBe('veh-2');
+      expect(estadoCaja).toHaveBeenCalledWith(null, 'veh-2');
+
+      await dialogo.guardar();
+      expect(gastos.create.calls.mostRecent().args[0].vehiculo_id).toBe('veh-2');
+    });
+
+    it('si el vehículo llega (ficha del vehículo o filtro), no lo pregunta ni consulta la lista', async () => {
+      await abrir({ vehiculoId: 'veh-2' });
+
+      expect(dialogo.pideVehiculo).toBeFalse();
+      expect(selectorVehiculo()).toBeNull();
+      expect(listarVehiculos).not.toHaveBeenCalled();
+      expect(dialogo.vehiculoDelGasto()).toBe('veh-2');
+      expect(estadoCaja).toHaveBeenCalledWith(null, 'veh-2');
+    });
+
+    it('en un gasto del viaje tampoco lo pregunta: es el del viaje', async () => {
+      await abrir({ viaje: VIAJE });
+
+      expect(dialogo.pideVehiculo).toBeFalse();
+      expect(selectorVehiculo()).toBeNull();
+      expect(dialogo.vehiculoDelGasto()).toBe('veh-1');
+      await llenarGasto();
+      await dialogo.guardar();
+      // Al atajo del viaje no se le repite el vehículo: lo fija el servidor.
+      expect(viajes.agregarGasto.calls.mostRecent().args[1].vehiculo_id).toBeUndefined();
+    });
+  });
+
+  describe('después de guardar (fase «adjunte el recibo»)', () => {
+    /** Guarda un gasto con cambios del usuario y deja el diálogo en la fase del adjunto. */
+    const guardarConCambios = async (): Promise<void> => {
+      await abrir({ viaje: VIAJE });
+      await llenarGasto();
+      dialogo.form.markAsDirty(); // lo que deja el usuario al escribir
+      await dialogo.guardar();
+      await estabilizar();
+      expect(fixture.nativeElement.textContent).toContain('Gasto guardado');
+    };
+
+    it('REGRESIÓN: tocar afuera cierra como «guardado» (la pantalla recarga), sin preguntar por cambios', async () => {
+      const preguntar = spyOn(window, 'confirm').and.returnValue(true);
+      await guardarConCambios();
+
+      fondo.next(new MouseEvent('click'));
+
+      expect(preguntar).not.toHaveBeenCalled();
+      expect(cerrar).toHaveBeenCalledOnceWith(true);
+    });
+
+    it('REGRESIÓN: con Escape, igual', async () => {
+      const preguntar = spyOn(window, 'confirm').and.returnValue(true);
+      await guardarConCambios();
+
+      teclas.next(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+      expect(preguntar).not.toHaveBeenCalled();
+      expect(cerrar).toHaveBeenCalledOnceWith(true);
+    });
+
+    it('«Omitir» también cierra como «guardado»', async () => {
+      await guardarConCambios();
+      dialogo.finalizar();
+      expect(cerrar).toHaveBeenCalledOnceWith(true);
+    });
+
+    it('antes de guardar, con cambios, sí pregunta; y si no se descartan, no cierra', async () => {
+      const preguntar = spyOn(window, 'confirm').and.returnValue(false);
+      await abrir({ viaje: VIAJE });
+      await llenarGasto();
+      dialogo.form.markAsDirty();
+
+      fondo.next(new MouseEvent('click'));
+
+      expect(preguntar).toHaveBeenCalled();
+      expect(cerrar).not.toHaveBeenCalled();
+    });
+
+    it('mientras guarda, ni tocar afuera ni «Cancelar» cierran', async () => {
+      const preguntar = spyOn(window, 'confirm').and.returnValue(true);
+      await abrir({ viaje: VIAJE });
+      await llenarGasto();
+      dialogo.form.markAsDirty();
+      dialogo.guardando.set(true);
+      await estabilizar();
+
+      fondo.next(new MouseEvent('click'));
+      teclas.next(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+      expect(preguntar).not.toHaveBeenCalled();
+      expect(cerrar).not.toHaveBeenCalled();
+      const cancelar = Array.from(
+        fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
+      ).find((boton) => boton.textContent?.trim() === 'Cancelar');
+      expect(cancelar?.disabled).toBeTrue();
+    });
+  });
+
+  describe('odómetro', () => {
+    const campoOdometro = (): HTMLInputElement =>
+      fixture.nativeElement.querySelector('input[formcontrolname="odometro"]') as HTMLInputElement;
+
+    const escribir = async (campo: HTMLInputElement, texto: string): Promise<void> => {
+      campo.value = texto;
+      campo.dispatchEvent(new Event('input'));
+      campo.dispatchEvent(new Event('blur'));
+      await estabilizar();
+    };
+
+    it('REGRESIÓN: «130.000» son ciento treinta mil km, no 130', async () => {
+      await abrir({ vehiculoId: 'veh-1' });
+      await llenarGasto();
+
+      await escribir(campoOdometro(), '130.000');
+
+      expect(dialogo.form.controls.odometro.value).toBe(130000);
+      expect(campoOdometro().value).toBe('130.000');
+      await dialogo.guardar();
+      expect(gastos.create.calls.mostRecent().args[0].odometro).toBe(130000);
+    });
+
+    it('al editar se ve con sus puntos de miles; y vacío se manda como null', async () => {
+      await abrir({
+        vehiculoId: 'veh-1',
+        item: {
+          id: 'g-9',
+          vehiculo_id: 'veh-1',
+          fecha: '2026-03-05',
+          categoria: 'combustible',
+          concepto: null,
+          valor: '95000',
+          odometro: '125300',
+          pagado_por: 'caja',
+          pagado_por_nombre: null,
+        } as VehiculoGasto,
+      });
+      expect(dialogo.form.controls.odometro.value).toBe(125300);
+      expect(campoOdometro().value).toBe('125.300');
+
+      await escribir(campoOdometro(), '');
+
+      expect(dialogo.form.controls.odometro.value).toBeNull();
+      await dialogo.guardar();
+      expect(gastos.update.calls.mostRecent().args[1].odometro).toBeNull();
+    });
   });
 });

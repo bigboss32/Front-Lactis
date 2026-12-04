@@ -62,19 +62,22 @@ export interface CarteraClienteDetalleData {
         </div>
       }
 
+      <!-- Todas las cifras CON centavos cuando los tienen (money: true), como el detalle del viaje: un
+           flete por kilo los tiene, y redondeados al peso los renglones no sumaban los totales ni
+           «kilos × tarifa» daba el valor que se ve. -->
       @if (detalle(); as d) {
         <div class="cifras">
           <div class="cifra">
             <span class="etq">Total facturado</span>
-            <span class="val">{{ d.total_facturado | money }}</span>
+            <span class="val">{{ d.total_facturado | money: true }}</span>
           </div>
           <div class="cifra">
             <span class="etq">Total abonado</span>
-            <span class="val">{{ d.total_abonado | money }}</span>
+            <span class="val">{{ d.total_abonado | money: true }}</span>
           </div>
           <div class="cifra">
             <span class="etq">Saldo pendiente</span>
-            <span class="val con-saldo">{{ d.saldo | money }}</span>
+            <span class="val con-saldo">{{ d.saldo | money: true }}</span>
           </div>
         </div>
 
@@ -111,7 +114,7 @@ export interface CarteraClienteDetalleData {
                     [attr.data-label]="fila.tipo_cobro !== 'por_kilo' && fila.lineas?.length ? 'Productos' : 'Cobro'"
                   >
                     @if (fila.tipo_cobro === 'por_kilo') {
-                      {{ fila.kilos | cantidad: 'kg' }} × {{ fila.tarifa_kilo | money }}
+                      {{ fila.kilos | cantidad: 'kg' : 2 }} × {{ fila.tarifa_kilo | money: true }}
                     } @else if (fila.lineas?.length) {
                       <app-productos-flete [lineas]="fila.lineas" />
                     } @else {
@@ -122,17 +125,17 @@ export interface CarteraClienteDetalleData {
 
                 <ng-container matColumnDef="valor">
                   <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-                  <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Valor'">{{ fila.valor_total | money }}</td>
+                  <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Valor'">{{ fila.valor_total | money: true }}</td>
                 </ng-container>
 
                 <ng-container matColumnDef="abonado">
                   <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
-                  <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Abonado'">{{ fila.abonado | money }}</td>
+                  <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Abonado'">{{ fila.abonado | money: true }}</td>
                 </ng-container>
 
                 <ng-container matColumnDef="saldo">
                   <th mat-header-cell *matHeaderCellDef class="num">Saldo</th>
-                  <td mat-cell *matCellDef="let fila" class="num f-grande flete-saldo" [attr.data-label]="'Saldo'">{{ fila.saldo | money }}</td>
+                  <td mat-cell *matCellDef="let fila" class="num f-grande flete-saldo" [attr.data-label]="'Saldo'">{{ fila.saldo | money: true }}</td>
                 </ng-container>
 
                 <ng-container matColumnDef="estado">

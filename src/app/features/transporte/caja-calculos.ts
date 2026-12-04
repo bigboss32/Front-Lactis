@@ -3,16 +3,22 @@ import { ChartData, ChartOptions } from 'chart.js';
 import {
   ClienteAnalisis,
   DeudaTurbo,
+  EntradasCaja,
   EstadoCajaTurbo,
   GranularidadCaja,
   Monto,
+  MovimientoTurbo,
   Pagador,
   PuntoCajaTurbo,
   ResumenTransporte,
+  SalidasCaja,
+  TipoAjusteCaja,
+  TipoMovimientoLeido,
   TipoMovimientoTurbo,
   ViajeAnalisis,
 } from '../../core/models';
 import { CHART_COLORS } from '../../shared/chart';
+import { comoFecha } from '../../shared/date-utils';
 import { pesosExactos } from '../../shared/pipes';
 import { CATEGORIAS_GASTO_VEHICULO, ETIQUETAS_CATEGORIA_GASTO } from './transporte-gastos.service';
 
@@ -151,11 +157,14 @@ export function hayPagoAjeno(filas: { pagado_por?: string | null }[]): boolean {
 }
 
 // ------------------------------------------------------------------- movimientos
-export const ETIQUETAS_MOVIMIENTO: Record<TipoMovimientoTurbo, string> = {
+/** «Qué fue» de cada movimiento en la lista (y el título del diálogo de registrar). */
+export const ETIQUETAS_MOVIMIENTO: Record<TipoMovimientoLeido, string> = {
   prestamo: 'Préstamo',
   pago: 'Pago de deuda',
   aporte: 'Aporte',
   retiro: 'Retiro',
+  ajuste_entra: 'Ajuste: sobraba en el banco',
+  ajuste_sale: 'Ajuste: faltaba en el banco',
 };
 
 /** Las frases con las que el dueño elige qué hizo (en vez de "préstamo / pago / aporte / retiro"). */
@@ -189,7 +198,12 @@ export function tipoLlevaContraparte(tipo: TipoMovimientoTurbo): boolean {
 
 /** ¿Entra plata a la caja de la turbo (true) o sale de ella (false)? */
 export function entraALaCaja(tipo: string): boolean {
-  return tipo === 'prestamo' || tipo === 'aporte';
+  return tipo === 'prestamo' || tipo === 'aporte' || tipo === 'ajuste_entra';
+}
+
+/** ¿Es un ajuste para cuadrar con el banco? (No es plata de nadie: solo mueve la caja.) */
+export function esAjusteDeCaja(tipo: string): tipo is TipoAjusteCaja {
+  return tipo === 'ajuste_entra' || tipo === 'ajuste_sale';
 }
 
 /**
@@ -200,8 +214,12 @@ export function contraparteLlevaNombre(contraparte: string | null | undefined): 
   return contraparte === 'conductor' || contraparte === 'proveedor';
 }
 
-/** "La quesera", "El administrador", el nombre del chofer o «Bomba Texaco (fiado)». */
+/**
+ * "La quesera", "El administrador", el nombre del chofer o «Bomba Texaco (fiado)». Un ajuste para
+ * cuadrar con el banco no es de nadie (contraparte 'ninguna'): «—».
+ */
 export function nombreDeLaContraparte(contraparte: string, nombre: string | null): string {
+  if (contraparte === 'ninguna') return '—';
   if (contraparte === 'admin') return 'El administrador';
   if (contraparte === 'proveedor') return `${nombre?.trim() || 'Proveedor sin nombre'} (fiado)`;
   return contraparte === 'conductor' ? (nombre?.trim() || 'Chofer sin nombre') : 'La quesera';
@@ -350,6 +368,147 @@ export function mensajeDelProblema(
     );
   }
   return null;
+}
+
+// ------------------------------------------------------- cuadrar con el banco
+/**
+ * La cifra más grande que cabe en una columna de plata del servidor: 14 dígitos con 2 decimales
+ * (Numeric(14, 2)). Es el tope del saldo del banco y del valor de UN ajuste; por encima, el
+ * servidor rechaza el cuadre.
+ */
+export const MAX_VALOR_CAJA = 999_999_999_999.99;
+
+export interface CuadreCalculado {
+  /** Lo que hay en el banco menos lo que dice Lactis, en pesos, con signo y exacto al centavo. */
+  diferencia: number;
+  /** Qué ajuste se anotará: entra (sobraba en el banco), sale (faltaba) o null si ya cuadra. */
+  tipo: TipoAjusteCaja | null;
+  /** El valor del ajuste: la diferencia sin signo. */
+  valor: number;
+  /** Cómo queda la caja después del ajuste: lo que hay en el banco. */
+  cajaDespues: number;
+}
+
+/** Centavos enteros → pesos, sin el «−0» que la resta de dos cifras iguales puede dejar. */
+function pesosDeCentavos(cts: number): number {
+  return cts === 0 ? 0 : cts / 100;
+}
+
+/**
+ * LA cuenta del cuadre, en centavos enteros (como el servidor, que trabaja con Decimal):
+ * diferencia = saldo del banco − caja de Lactis. Positiva = sobra en el banco (el ajuste mete esa
+ * plata a la caja); negativa = falta en el banco (el ajuste la saca); cero = ya cuadra.
+ */
+export function calcularCuadre(cajaLactis: number, saldoBanco: number): CuadreCalculado {
+  const banco = centavos(saldoBanco);
+  const diferencia = banco - centavos(cajaLactis);
+  return {
+    diferencia: pesosDeCentavos(diferencia),
+    tipo: diferencia > 0 ? 'ajuste_entra' : diferencia < 0 ? 'ajuste_sale' : null,
+    valor: pesosDeCentavos(Math.abs(diferencia)),
+    cajaDespues: pesosDeCentavos(banco),
+  };
+}
+
+/**
+ * ¿La diferencia no cabe en un solo ajuste? (Solo pasa con una caja en rojo de billones.) Es la
+ * misma pregunta que se hace el servidor antes de anotarlo.
+ */
+export function ajusteDemasiadoGrande(cuadre: CuadreCalculado): boolean {
+  return centavos(cuadre.valor) > centavos(MAX_VALOR_CAJA);
+}
+
+/** La diferencia del cuadre dicha en palabras, con lo que se va a anotar. */
+export function textoDelCuadre(cuadre: CuadreCalculado): string {
+  const valor = pesosExactos(cuadre.valor);
+  if (cuadre.tipo === 'ajuste_sale') {
+    return `Falta ${valor} en el banco: se anotará un ajuste que saca ${valor} de la caja.`;
+  }
+  if (cuadre.tipo === 'ajuste_entra') {
+    return `Sobra ${valor} en el banco: se anotará un ajuste que mete ${valor} a la caja.`;
+  }
+  return 'Ya cuadra: no hay nada que ajustar.';
+}
+
+/**
+ * Lo que dice la confirmación al borrar un ajuste. Borrarlo quita su efecto: la caja vuelve a ser
+ * la que sería sin él (desde su fecha), y nada más cambia.
+ */
+export function mensajeAlEliminarAjuste(
+  movimiento: Pick<MovimientoTurbo, 'tipo' | 'valor' | 'fecha'>,
+): string {
+  const valor = pesosExactos(movimiento.valor);
+  const entra = movimiento.tipo === 'ajuste_entra';
+  return (
+    `Se borrará el ajuste para cuadrar con el banco de ${valor} del ${comoFecha(movimiento.fecha)} ` +
+    `(${entra ? 'sobraba' : 'faltaba'} en el banco). La caja vuelve a quedar como antes del ajuste: ` +
+    `${valor} ${entra ? 'menos' : 'más'} desde esa fecha. No cambia lo que debe la turbo ni la utilidad de los viajes.`
+  );
+}
+
+// ------------------------------------------------------ cómo se movió la caja
+export interface FilaDelFlujo {
+  etiqueta: string;
+  valor: number;
+}
+
+export interface DesgloseDelFlujo {
+  /** Los renglones que se muestran, en orden. */
+  filas: FilaDelFlujo[];
+  /** El total que manda el servidor. */
+  total: number;
+  /** ¿Los renglones suman exacto (al centavo) el total? */
+  cuadra: boolean;
+}
+
+/** Los ajustes del período, en pesos; 0 si el servidor es de antes del cuadre y no los manda. */
+export function ajustesDe(lado: { ajustes?: Monto } | null | undefined): number {
+  return aNumero(lado?.ajustes ?? 0);
+}
+
+const ROTULO_AJUSTES = 'Ajustes para cuadrar con el banco';
+
+/**
+ * Arma un lado del flujo: los renglones fijos siempre y el de los ajustes solo si no es cero (casi
+ * siempre lo es). Se esconda o no, los renglones suman exacto el total: un renglón escondido vale 0.
+ */
+function desglose(fijas: FilaDelFlujo[], ajustes: number, total: Monto): DesgloseDelFlujo {
+  const filas = centavos(ajustes) !== 0 ? [...fijas, { etiqueta: ROTULO_AJUSTES, valor: ajustes }] : fijas;
+  const suma = filas.reduce((acumulado, fila) => acumulado + centavos(fila.valor), 0);
+  const totalNumero = aNumero(total);
+  return { filas, total: totalNumero, cuadra: suma === centavos(totalNumero) };
+}
+
+/** Las entradas de la caja del período, renglón por renglón (como las manda el servidor). */
+export function desgloseDeEntradas(entradas: EntradasCaja): DesgloseDelFlujo {
+  return desglose(
+    [
+      { etiqueta: 'Cobros de fletes', valor: aNumero(entradas.cobros_fletes) },
+      { etiqueta: 'Préstamos recibidos', valor: aNumero(entradas.prestamos) },
+      { etiqueta: 'Aportes (plata que no se devuelve)', valor: aNumero(entradas.aportes) },
+    ],
+    ajustesDe(entradas),
+    entradas.total,
+  );
+}
+
+/** Las salidas de la caja del período, renglón por renglón (como las manda el servidor). */
+export function desgloseDeSalidas(salidas: SalidasCaja): DesgloseDelFlujo {
+  return desglose(
+    [
+      { etiqueta: 'Gastos del vehículo', valor: aNumero(salidas.gastos) },
+      { etiqueta: 'Pago a conductores', valor: aNumero(salidas.pago_conductores) },
+      { etiqueta: 'Mantenimientos', valor: aNumero(salidas.mantenimientos) },
+      { etiqueta: 'Documentos', valor: aNumero(salidas.documentos) },
+      {
+        etiqueta: 'Pagos de deudas (quesera, administrador, choferes y fiados)',
+        valor: aNumero(salidas.pagos_deudas),
+      },
+      { etiqueta: 'Retiros de utilidades', valor: aNumero(salidas.retiros) },
+    ],
+    ajustesDe(salidas),
+    salidas.total,
+  );
 }
 
 // ---------------------------------------------------------------- gráficas
@@ -593,8 +752,9 @@ export function indicadoresDeTransporte(r: ResumenTransporte): IndicadoresTransp
   const kilometros = aNumero(r.kilometros);
   const kilos = aNumero(r.kilos_transportados);
   const margen = dividir(aNumero(r.utilidad_neta), ingresos);
-  // Fletes en cajas u otras unidades: los kilos del resumen no incluyen su carga, y los gastos del
-  // vehículo no se pueden repartir por flete; dividir daría cifras infladas.
+  // Fletes sin kilos (en cajas, otras unidades o a precio fijo sin kilos): los kilos del resumen
+  // no incluyen su carga, y los gastos del vehículo no se pueden repartir por flete; dividir daría
+  // cifras infladas.
   const porKiloNoAplica = aNumero(r.ingresos_sin_kilos ?? 0) > 0;
   return {
     margenPct: margen === null ? null : margen * 100,

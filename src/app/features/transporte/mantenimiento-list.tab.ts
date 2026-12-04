@@ -19,14 +19,14 @@ import { debounceTime, firstValueFrom } from 'rxjs';
 
 import { UPLOADS_BASE } from '../../core/api.service';
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
-import { Vehiculo, VehiculoMantenimiento } from '../../core/models';
+import { AlertaMantenimiento, Vehiculo, VehiculoMantenimiento } from '../../core/models';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { EstadoChip } from '../../shared/estado-chip';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import { dateToIso, isoToDate } from '../../shared/date-utils';
-import { avisarErrorAlGuardar } from '../../shared/errores-ui';
+import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { etiquetaPagador, hayPagoAjeno } from './caja-calculos';
 import { MantenimientoFormDialog } from './mantenimiento-form.dialog';
 import { ETIQUETAS_TIPO_MANTENIMIENTO, MantenimientosService } from './mantenimientos.service';
@@ -83,9 +83,24 @@ export class MantenimientoListTab implements OnInit {
   });
   readonly total = signal(0);
   readonly cargando = signal(false);
+  /**
+   * Mensaje de la consulta fallida. Mientras esté puesto NO se muestra el
+   * estado vacío: un fallo de red no es lo mismo que no tener mantenimientos.
+   */
+  readonly errorCarga = signal<string | null>(null);
   readonly page = signal(1);
   readonly pageSize = signal(20);
   readonly vehiculos = signal<Vehiculo[]>([]);
+
+  /**
+   * Los mantenimientos vencidos o por vencer según las alertas del backend, que solo vigilan
+   * el ÚLTIMO por (vehículo, tipo) que anuncia el próximo. Null mientras no se sabe (o si la
+   * consulta falló): entonces no se marca ninguno como vencido ni por vencer.
+   */
+  private readonly alertados = signal<ReadonlyMap<string, AlertaMantenimiento['estado']> | null>(
+    null,
+  );
+  private turnoAlertas = 0;
 
   readonly buscar = new FormControl('', { nonNullable: true });
   readonly vehiculoId = new FormControl<string | null>(null);
@@ -110,6 +125,7 @@ export class MantenimientoListTab implements OnInit {
     firstValueFrom(this.vehiculosService.list({ page_size: 100 })).then((pagina) =>
       this.vehiculos.set(pagina.items),
     );
+    this.cargarAlertas();
   }
 
   ngOnInit(): void {
@@ -163,6 +179,7 @@ export class MantenimientoListTab implements OnInit {
 
   async cargar(): Promise<void> {
     this.cargando.set(true);
+    this.errorCarga.set(null);
     try {
       const respuesta = await firstValueFrom(
         this.servicio.filtrar({
@@ -177,9 +194,40 @@ export class MantenimientoListTab implements OnInit {
       );
       this.filas.set(respuesta.items);
       this.total.set(respuesta.total);
+    } catch (err) {
+      // Se limpia lo anterior: las filas del filtro de antes se leerían como el resultado nuevo.
+      this.filas.set([]);
+      this.total.set(0);
+      this.errorCarga.set(
+        detalleDeError(
+          err,
+          'No se pudieron cargar los mantenimientos. Revise la conexión e intente de nuevo.',
+        ),
+      );
     } finally {
       this.cargando.set(false);
     }
+  }
+
+  /** «Reintentar» tras un fallo de red: también las alertas, si fallaron junto con la lista. */
+  reintentar(): void {
+    this.cargar();
+    if (this.alertados() === null) this.cargarAlertas();
+  }
+
+  /** Las alertas solo deciden el chip de urgencia: si la consulta falla, la lista sale sin él. */
+  private cargarAlertas(): void {
+    const mio = ++this.turnoAlertas;
+    firstValueFrom(this.vehiculosService.alertas())
+      .then((alertas) => {
+        if (mio !== this.turnoAlertas) return;
+        this.alertados.set(
+          new Map(alertas.mantenimientos.map((alerta) => [alerta.mantenimiento_id, alerta.estado])),
+        );
+      })
+      .catch(() => {
+        if (mio === this.turnoAlertas) this.alertados.set(null);
+      });
   }
 
   cambiarPagina(evento: PageEvent): void {
@@ -214,12 +262,24 @@ export class MantenimientoListTab implements OnInit {
   }
 
   /**
-   * Urgencia del próximo mantenimiento, calculada en el cliente con los mismos
-   * umbrales de las alertas del backend (30 días / 500 km): vencido si ya se
-   * pasó la fecha o el odómetro, "por vencer" si está cerca, vigente si no.
-   * Null cuando el registro no tiene "próximo" definido (no hay qué vigilar).
+   * Urgencia del próximo mantenimiento, con los mismos umbrales de las alertas
+   * del backend (30 días / 500 km): vencido si ya se pasó la fecha o el
+   * odómetro, "por vencer" si está cerca, vigente si no.
+   *
+   * Vencido y por vencer SOLO se marcan en el mantenimiento que vigilan las
+   * alertas del backend: el último por (vehículo, tipo). Un registro viejo cuyo
+   * «próximo» ya se hizo (hay otro más reciente del mismo vehículo y tipo) no
+   * lleva chip; si no, diría para siempre «vencido» de algo que ya se hizo. No
+   * se deduce de la página que se ve: el más reciente puede estar en otra página
+   * o fuera de los filtros.
+   *
+   * Null cuando no hay chip que poner: el registro no tiene "próximo" definido
+   * (no hay qué vigilar), ya lo reemplazó otro, o aún no se sabe.
    */
   urgenciaDe(mantenimiento: VehiculoMantenimiento): string | null {
+    // El servidor sabe (con todos los registros, no solo esta página) si ya lo reemplazó otro:
+    // entonces no es «vencido» ni tampoco «vigente».
+    if (mantenimiento.reemplazado) return null;
     let dias: number | null = null;
     if (mantenimiento.proxima_fecha) {
       const hoy = new Date();
@@ -234,9 +294,14 @@ export class MantenimientoListTab implements OnInit {
         km = Number(mantenimiento.proximo_odometro) - Number(vehiculo.odometro_actual);
       }
     }
+    // Lo que dicen las alertas manda: las calcula el backend con el odómetro de este momento.
+    const alerta = this.alertados()?.get(mantenimiento.id);
+    if (alerta !== undefined) return alerta === 'vencido' ? 'vencido' : 'por vencer';
     if (dias === null && km === null) return null;
-    if ((dias !== null && dias < 0) || (km !== null && km < 0)) return 'vencido';
-    if ((dias !== null && dias <= 30) || (km !== null && km <= 500)) return 'por vencer';
+    const atrasado = (dias !== null && dias < 0) || (km !== null && km < 0);
+    const cerca = (dias !== null && dias <= 30) || (km !== null && km <= 500);
+    // Vencido o cerca pero sin alerta: ya lo reemplazó otro más reciente (o aún no se sabe).
+    if (atrasado || cerca) return null;
     return 'vigente';
   }
 
@@ -251,6 +316,7 @@ export class MantenimientoListTab implements OnInit {
         if (guardado) {
           this.snackbar.open('Mantenimiento guardado', 'OK', { duration: 3000 });
           this.cargar();
+          this.cargarAlertas();
         }
       });
   }
@@ -270,6 +336,7 @@ export class MantenimientoListTab implements OnInit {
           await firstValueFrom(this.servicio.remove(item.id));
           this.snackbar.open('Mantenimiento eliminado', 'OK', { duration: 3000 });
           this.cargar();
+          this.cargarAlertas();
         } catch (err) {
           avisarErrorAlGuardar(this.snackbar, err, 'No fue posible eliminar el mantenimiento');
         }

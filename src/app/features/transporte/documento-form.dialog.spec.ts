@@ -3,7 +3,7 @@ import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/cor
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { EMPTY, Observable, of } from 'rxjs';
+import { Observable, Subject, of } from 'rxjs';
 
 import { EstadoCajaTurbo, VehiculoDocumento } from '../../core/models';
 import { CajaTurboService } from './caja.service';
@@ -38,6 +38,9 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
   let fixture: ComponentFixture<DocumentoFormDialog>;
   let dialogo: DocumentoFormDialog;
   let documentos: DocumentosFalso;
+  let fondo: Subject<MouseEvent>;
+  let teclas: Subject<KeyboardEvent>;
+  let cerrar: jasmine.Spy;
 
   const estabilizar = async (): Promise<void> => {
     for (let i = 0; i < 3; i++) {
@@ -49,6 +52,9 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
 
   const abrir = async (data: DocumentoFormData): Promise<void> => {
     documentos = new DocumentosFalso();
+    fondo = new Subject<MouseEvent>();
+    teclas = new Subject<KeyboardEvent>();
+    cerrar = jasmine.createSpy('close');
     await TestBed.configureTestingModule({
       imports: [DocumentoFormDialog, NoopAnimationsModule],
       providers: [
@@ -59,9 +65,9 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
           provide: MatDialogRef,
           useValue: {
             disableClose: false,
-            backdropClick: () => EMPTY,
-            keydownEvents: () => EMPTY,
-            close: jasmine.createSpy('close'),
+            backdropClick: () => fondo.asObservable(),
+            keydownEvents: () => teclas.asObservable(),
+            close: cerrar,
           },
         },
         { provide: MatSnackBar, useValue: { open: jasmine.createSpy('open') } },
@@ -178,5 +184,36 @@ describe('DocumentoFormDialog: fecha de expedición cuando paga otro', () => {
     await elegir('caja');
     expect(dialogo.expedicionObligatoria()).toBeFalse();
     expect(botonGuardar().disabled).toBeFalse();
+  });
+
+  it('el número admite lo mismo que el servidor (50 caracteres): con más no deja guardar', async () => {
+    await abrir({ vehiculoId: 'veh-1' });
+    await llenarSinExpedicion(100000);
+
+    dialogo.form.controls.numero.setValue('9'.repeat(50));
+    await estabilizar();
+    expect(botonGuardar().disabled).toBeFalse();
+
+    dialogo.form.controls.numero.setValue('9'.repeat(51));
+    await estabilizar();
+    expect(dialogo.form.controls.numero.hasError('maxlength')).toBeTrue();
+    expect(botonGuardar().disabled).toBeTrue();
+  });
+
+  it('REGRESIÓN: ya guardado, tocar afuera o Escape cierra como «guardado» sin preguntar por cambios', async () => {
+    const preguntar = spyOn(window, 'confirm').and.returnValue(true);
+    await abrir({ vehiculoId: 'veh-1' });
+    await llenarSinExpedicion(100000);
+    dialogo.form.markAsDirty(); // lo que deja el usuario al escribir
+    await dialogo.guardar();
+    await estabilizar();
+    expect(fixture.nativeElement.textContent).toContain('Documento guardado');
+
+    fondo.next(new MouseEvent('click'));
+    teclas.next(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+    expect(preguntar).not.toHaveBeenCalled();
+    expect(cerrar).toHaveBeenCalledWith(true);
+    expect(cerrar.calls.allArgs().every(([resultado]) => resultado === true)).toBeTrue();
   });
 });

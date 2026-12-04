@@ -11,6 +11,8 @@ import { firstValueFrom } from 'rxjs';
 import { ViajeDetalle } from '../../core/models';
 import { dateToIso, hoyDate, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
+import { MilesInputDirective } from '../../shared/miles-input.directive';
+import { CantidadPipe } from '../../shared/pipes';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SpinnerBoton } from '../../shared/spinner-boton';
 import { ViajesService } from './viajes.service';
@@ -18,14 +20,14 @@ import { ViajesService } from './viajes.service';
 /**
  * Finaliza el viaje capturando la fecha de regreso y el odómetro de llegada.
  * Con el odómetro el backend actualiza el del vehículo y el resumen puede
- * calcular los kilómetros; ambos campos son opcionales. Cierra devolviendo el
- * detalle actualizado del viaje.
+ * calcular los kilómetros. La fecha es obligatoria (arranca en hoy); el
+ * odómetro es opcional. Cierra devolviendo el detalle actualizado del viaje.
  */
 @Component({
   selector: 'app-viaje-finalizar',
   imports: [
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
-    MatDatepickerModule, MatButtonModule, SpinnerBoton,
+    MatDatepickerModule, MatButtonModule, SpinnerBoton, MilesInputDirective, CantidadPipe,
   ],
   // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
   host: { class: 'dlg-transporte' },
@@ -39,16 +41,34 @@ import { ViajesService } from './viajes.service';
       <form [formGroup]="form" class="form-grid" id="form-finalizar" (ngSubmit)="finalizar()">
         <mat-form-field>
           <mat-label>Fecha de regreso</mat-label>
-          <input matInput [matDatepicker]="pFecha" (click)="pFecha.open()" formControlName="fecha_regreso" />
+          <!-- Obligatoria: sin ella el servidor ponía la fecha de su reloj, que de noche ya es mañana. -->
+          <input
+            matInput
+            [matDatepicker]="pFecha"
+            (click)="pFecha.open()"
+            formControlName="fecha_regreso"
+            required
+          />
           <mat-datepicker-toggle matSuffix [for]="pFecha" />
           <mat-datepicker #pFecha />
+          @if (form.controls.fecha_regreso.hasError('required')) {
+            <mat-error>Indique la fecha de regreso</mat-error>
+          }
         </mat-form-field>
         <mat-form-field>
           <mat-label>Odómetro de regreso</mat-label>
-          <input matInput type="number" min="0" step="1" formControlName="odometro_regreso" cdkFocusInitial />
+          <!-- appMiles (km enteros): «130.000» son ciento treinta mil km, no 130. -->
+          <input
+            matInput
+            type="text"
+            inputmode="numeric"
+            appMiles
+            formControlName="odometro_regreso"
+            cdkFocusInitial
+          />
           <span matTextSuffix>km</span>
           @if (data.viaje.odometro_salida !== null) {
-            <mat-hint>Salió con {{ data.viaje.odometro_salida }} km</mat-hint>
+            <mat-hint>Salió con {{ data.viaje.odometro_salida | cantidad: 'km' : 2 }}</mat-hint>
           }
         </mat-form-field>
       </form>
@@ -88,9 +108,9 @@ export class ViajeFinalizarDialog {
   readonly guardando = signal(false);
 
   readonly form = this.fb.group({
-    fecha_regreso: [
-      isoToDate(this.data.viaje.fecha_regreso) ?? hoyDate(),
-    ],
+    // Obligatoria: si se borra, el botón no deja finalizar (antes se mandaba null y el servidor
+    // ponía la fecha de su reloj, que entre las 7 y las 12 de la noche ya es la de mañana).
+    fecha_regreso: [isoToDate(this.data.viaje.fecha_regreso) ?? hoyDate(), Validators.required],
     odometro_regreso: [
       (this.data.viaje.odometro_regreso !== null
         ? Number(this.data.viaje.odometro_regreso)

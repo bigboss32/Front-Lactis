@@ -12,7 +12,7 @@ import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SpinnerBoton } from '../../shared/spinner-boton';
-import { VehiculosService } from './vehiculos.service';
+import { VehiculoPayload, VehiculosService } from './vehiculos.service';
 
 @Component({
   selector: 'app-vehiculo-form',
@@ -33,7 +33,7 @@ import { VehiculosService } from './vehiculos.service';
         </mat-form-field>
         <mat-form-field>
           <mat-label>Nombre</mat-label>
-          <input matInput formControlName="nombre" maxlength="100" />
+          <input matInput formControlName="nombre" maxlength="80" />
           <mat-hint>Alias con que lo conocen ("la turbo")</mat-hint>
         </mat-form-field>
         <mat-form-field class="mitad">
@@ -50,8 +50,11 @@ import { VehiculosService } from './vehiculos.service';
         </mat-form-field>
         <mat-form-field class="mitad">
           <mat-label>Capacidad</mat-label>
+          <!-- min="0" es solo para las flechas del navegador (con 0,01 subirían a 10,01, 20,01…);
+               el cero lo rechaza el validador del formulario, igual que el backend. -->
           <input matInput type="number" min="0" step="10" formControlName="capacidad_kg" />
           <span matTextSuffix>kg</span>
+          <mat-hint>Mayor que cero, o vacía si no se sabe</mat-hint>
         </mat-form-field>
         <!-- CON DECIMALES: es una TARIFA por kilo, la misma naturaleza que la del
              transportador de leche ($242,76 el litro), y de ella salen todos los
@@ -64,15 +67,17 @@ import { VehiculosService } from './vehiculos.service';
           <span matTextSuffix>/kg</span>
           <mat-hint>Base de los fletes; editable por servicio. Se admite coma</mat-hint>
         </mat-form-field>
+        <!-- appMiles y km ENTEROS: "130.000" son ciento treinta mil km, como en la plata. Con un
+             campo numérico del navegador ese punto se leía como decimal y quedaban 130 km. -->
         <mat-form-field>
           <mat-label>Odómetro actual</mat-label>
-          <input matInput type="number" min="0" step="1" formControlName="odometro_actual" />
+          <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro_actual" />
           <span matTextSuffix>km</span>
           <mat-hint>Se actualiza solo al finalizar viajes</mat-hint>
         </mat-form-field>
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
-          <textarea matInput formControlName="observaciones" rows="2"></textarea>
+          <textarea matInput formControlName="observaciones" rows="2" maxlength="500"></textarea>
         </mat-form-field>
       </form>
     </mat-dialog-content>
@@ -108,7 +113,7 @@ export class VehiculoFormDialog {
 
   readonly form = this.fb.group({
     placa: [this.data?.item?.placa ?? '', [Validators.required, Validators.minLength(3)]],
-    nombre: [this.data?.item?.nombre ?? ''],
+    nombre: [this.data?.item?.nombre ?? '', [Validators.maxLength(80)]],
     marca: [this.data?.item?.marca ?? ''],
     linea: [this.data?.item?.linea ?? ''],
     anio: [(this.data?.item?.anio ?? null) as number | null, [Validators.min(1950)]],
@@ -116,11 +121,16 @@ export class VehiculoFormDialog {
       (this.data?.item?.capacidad_kg !== null && this.data?.item?.capacidad_kg !== undefined
         ? Number(this.data.item.capacidad_kg)
         : null) as number | null,
-      [Validators.min(0)],
+      // El backend exige capacidad mayor que cero (o ninguna): un 0 siempre lo rechazaría.
+      [Validators.min(0.01)],
     ],
     tarifa_kilo: [Number(this.data?.item?.tarifa_kilo ?? 0), [Validators.min(0)]],
-    odometro_actual: [Number(this.data?.item?.odometro_actual ?? 0), [Validators.min(0)]],
-    observaciones: [this.data?.item?.observaciones ?? ''],
+    // Obligatorio: vaciarlo no puede mandar un 0 callado que deje el odómetro en cero.
+    odometro_actual: [
+      Number(this.data?.item?.odometro_actual ?? 0) as number | null,
+      [Validators.required, Validators.min(0)],
+    ],
+    observaciones: [this.data?.item?.observaciones ?? '', [Validators.maxLength(500)]],
   });
 
   constructor() {
@@ -132,7 +142,7 @@ export class VehiculoFormDialog {
     this.guardando.set(true);
     try {
       const valores = this.form.getRawValue();
-      const payload = {
+      const payload: VehiculoPayload = {
         // El backend normaliza (mayúsculas, sin espacios) y valida el único por empresa.
         placa: valores.placa.trim(),
         nombre: valores.nombre.trim() || null,
@@ -141,9 +151,14 @@ export class VehiculoFormDialog {
         anio: valores.anio === null ? null : Number(valores.anio),
         capacidad_kg: valores.capacidad_kg === null ? null : Number(valores.capacidad_kg),
         tarifa_kilo: Number(valores.tarifa_kilo || 0),
-        odometro_actual: Number(valores.odometro_actual || 0),
         observaciones: valores.observaciones || null,
       };
+      // Al editar, el odómetro solo se manda si se corrigió AQUÍ: lo suben solos los viajes que se
+      // finalizan (y los gastos con odómetro), y mandar el de la lista ya cargada lo devolvería a
+      // un valor viejo si mientras tanto se finalizó un viaje en otro equipo.
+      if (!this.data?.item || this.form.controls.odometro_actual.dirty) {
+        payload.odometro_actual = Number(valores.odometro_actual ?? 0);
+      }
       if (this.data?.item) {
         await firstValueFrom(this.servicio.update(this.data.item.id, payload));
       } else {

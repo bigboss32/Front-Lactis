@@ -59,128 +59,143 @@
       <mat-progress-bar mode="indeterminate" />
     }
 
-    <!-- .zona-tabla es lo único que se desplaza: el encabezado fijo necesita
-         un antecesor con scroll al que pegarse, y el paginador queda fuera de
-         este div para no irse de vista al bajar. -->
-    <div class="zona-tabla">
-      <table mat-table [dataSource]="filas()">
-        <!-- Las clases f-* acomodan la fila como ficha en el celular (ver _transporte-movil.scss): placa y
-             estado arriba, nombre y marca como renglones pequeños, capacidad/tarifa/odómetro en tres
-             casillas, los avisos de documentos solo si hay alguno y, al pie, las acciones. En
-             escritorio no hacen nada. -->
-        <ng-container matColumnDef="placa">
-          <th mat-header-cell *matHeaderCellDef>Placa</th>
-          <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Placa'">{{ fila.placa }}</td>
-        </ng-container>
+    <!-- La tabla se oculta si la consulta falló: una tabla con solo el
+         encabezado se lee igual que "no hay vehículos". -->
+    @if (!errorCarga()) {
+      <!-- .zona-tabla es lo único que se desplaza: el encabezado fijo necesita
+           un antecesor con scroll al que pegarse, y el paginador queda fuera de
+           este div para no irse de vista al bajar. -->
+      <div class="zona-tabla">
+        <table mat-table [dataSource]="filas()">
+          <!-- Las clases f-* acomodan la fila como ficha en el celular (ver _transporte-movil.scss): placa y
+               estado arriba, nombre y marca como renglones pequeños, capacidad/tarifa/odómetro en tres
+               casillas, los avisos de documentos solo si hay alguno y, al pie, las acciones. En
+               escritorio no hacen nada. -->
+          <ng-container matColumnDef="placa">
+            <th mat-header-cell *matHeaderCellDef>Placa</th>
+            <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Placa'">{{ fila.placa }}</td>
+          </ng-container>
 
-        <ng-container matColumnDef="nombre">
-          <th mat-header-cell *matHeaderCellDef>Nombre</th>
-          <td mat-cell *matCellDef="let fila" class="f-sub" [class.f-vacia]="!fila.nombre" [attr.data-label]="'Nombre'">{{ fila.nombre ?? '—' }}</td>
-        </ng-container>
+          <ng-container matColumnDef="nombre">
+            <th mat-header-cell *matHeaderCellDef>Nombre</th>
+            <td mat-cell *matCellDef="let fila" class="f-sub" [class.f-vacia]="!fila.nombre" [attr.data-label]="'Nombre'">{{ fila.nombre ?? '—' }}</td>
+          </ng-container>
 
-        <ng-container matColumnDef="marca">
-          <th mat-header-cell *matHeaderCellDef>Marca / línea</th>
-          <td
-            mat-cell
-            *matCellDef="let fila"
-            class="f-sub"
-            [class.f-vacia]="!fila.marca && !fila.linea && !fila.anio"
-            [attr.data-label]="'Marca / línea'"
-          >
-            {{ fila.marca ?? '—' }}{{ fila.linea ? ' ' + fila.linea : '' }}{{ fila.anio ? ' (' + fila.anio + ')' : '' }}
-          </td>
-        </ng-container>
-
-        <ng-container matColumnDef="capacidad">
-          <th mat-header-cell *matHeaderCellDef class="num">Capacidad</th>
-          <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Capacidad'">
-            {{ fila.capacidad_kg !== null ? (fila.capacidad_kg | cantidad: 'kg') : '—' }}
-          </td>
-        </ng-container>
-
-        <ng-container matColumnDef="tarifa_kilo">
-          <th mat-header-cell *matHeaderCellDef class="num">Tarifa/kg</th>
-          <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Tarifa/kg'">{{ fila.tarifa_kilo | money }}</td>
-        </ng-container>
-
-        <ng-container matColumnDef="odometro">
-          <th mat-header-cell *matHeaderCellDef class="num">Odómetro</th>
-          <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Odómetro'">{{ fila.odometro_actual | cantidad: 'km' }}</td>
-        </ng-container>
-
-        <ng-container matColumnDef="documentos">
-          <th mat-header-cell *matHeaderCellDef>Documentos</th>
-          <td
-            mat-cell
-            *matCellDef="let fila"
-            class="f-completa"
-            [class.f-vacia]="sinAvisosDeDocumentos(fila.id)"
-            [attr.data-label]="'Documentos'"
-          >
-            @if (documentosDe()(fila.id); as docs) {
-              <span class="avisos">
-                @if (docs.vencidos > 0) {
-                  <span class="badge rojo">{{ docs.vencidos }} vencido{{ docs.vencidos === 1 ? '' : 's' }}</span>
-                }
-                @if (docs.porVencer > 0) {
-                  <span class="badge ambar">{{ docs.porVencer }} por vencer</span>
-                }
-                @if (docs.vencidos === 0 && docs.porVencer === 0) {
-                  —
-                }
-              </span>
-            }
-          </td>
-        </ng-container>
-
-        <ng-container matColumnDef="estado">
-          <th mat-header-cell *matHeaderCellDef>Estado</th>
-          <td mat-cell *matCellDef="let fila" class="f-estado" [attr.data-label]="'Estado'"><app-estado-chip [estado]="fila.estado" /></td>
-        </ng-container>
-
-        <ng-container matColumnDef="acciones">
-          <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
-          <td mat-cell *matCellDef="let fila" class="col-acciones">
-            <button
-              mat-icon-button
-              matTooltip="Ver ficha"
-              [attr.aria-label]="'Ver la ficha de ' + fila.placa"
-              (click)="abrirFicha(fila); $event.stopPropagation()"
+          <ng-container matColumnDef="marca">
+            <th mat-header-cell *matHeaderCellDef>Marca / línea</th>
+            <td
+              mat-cell
+              *matCellDef="let fila"
+              class="f-sub"
+              [class.f-vacia]="!fila.marca && !fila.linea && !fila.anio"
+              [attr.data-label]="'Marca / línea'"
             >
-              <mat-icon>visibility</mat-icon>
-            </button>
-            <button
-              mat-icon-button
-              *hasPermission="'transporte:editar'"
-              matTooltip="Editar"
-              [attr.aria-label]="'Editar el vehículo ' + fila.placa"
-              (click)="abrirFormulario(fila); $event.stopPropagation()"
-            >
-              <mat-icon>edit</mat-icon>
-            </button>
-            <button
-              mat-icon-button
-              *hasPermission="'transporte:eliminar'"
-              matTooltip="Eliminar"
-              [attr.aria-label]="'Eliminar el vehículo ' + fila.placa"
-              (click)="eliminar(fila); $event.stopPropagation()"
-            >
-              <mat-icon>delete</mat-icon>
-            </button>
-          </td>
-        </ng-container>
+              {{ fila.marca ?? '—' }}{{ fila.linea ? ' ' + fila.linea : '' }}{{ fila.anio ? ' (' + fila.anio + ')' : '' }}
+            </td>
+          </ng-container>
 
-        <tr mat-header-row *matHeaderRowDef="columnas; sticky: true"></tr>
-        <tr
-          mat-row
-          *matRowDef="let fila; columns: columnas"
-          class="fila-click"
-          (click)="abrirFicha(fila)"
-        ></tr>
-      </table>
-    </div>
+          <ng-container matColumnDef="capacidad">
+            <th mat-header-cell *matHeaderCellDef class="num">Capacidad</th>
+            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Capacidad'">
+              {{ fila.capacidad_kg !== null ? (fila.capacidad_kg | cantidad: 'kg') : '—' }}
+            </td>
+          </ng-container>
 
-    @if (!cargando() && filas().length === 0) {
+          <ng-container matColumnDef="tarifa_kilo">
+            <th mat-header-cell *matHeaderCellDef class="num">Tarifa/kg</th>
+            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Tarifa/kg'">{{ fila.tarifa_kilo | money: true }}</td>
+          </ng-container>
+
+          <ng-container matColumnDef="odometro">
+            <th mat-header-cell *matHeaderCellDef class="num">Odómetro</th>
+            <td mat-cell *matCellDef="let fila" class="num f-tercio" [attr.data-label]="'Odómetro'">{{ fila.odometro_actual | cantidad: 'km' }}</td>
+          </ng-container>
+
+          <ng-container matColumnDef="documentos">
+            <th mat-header-cell *matHeaderCellDef>Documentos</th>
+            <td
+              mat-cell
+              *matCellDef="let fila"
+              class="f-completa"
+              [class.f-vacia]="sinAvisosDeDocumentos(fila.id)"
+              [attr.data-label]="'Documentos'"
+            >
+              @if (documentosDe()(fila.id); as docs) {
+                <span class="avisos">
+                  @if (docs.vencidos > 0) {
+                    <span class="badge rojo">{{ docs.vencidos }} vencido{{ docs.vencidos === 1 ? '' : 's' }}</span>
+                  }
+                  @if (docs.porVencer > 0) {
+                    <span class="badge ambar">{{ docs.porVencer }} por vencer</span>
+                  }
+                  @if (docs.vencidos === 0 && docs.porVencer === 0) {
+                    —
+                  }
+                </span>
+              }
+            </td>
+          </ng-container>
+
+          <ng-container matColumnDef="estado">
+            <th mat-header-cell *matHeaderCellDef>Estado</th>
+            <td mat-cell *matCellDef="let fila" class="f-estado" [attr.data-label]="'Estado'"><app-estado-chip [estado]="fila.estado" /></td>
+          </ng-container>
+
+          <ng-container matColumnDef="acciones">
+            <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
+            <td mat-cell *matCellDef="let fila" class="col-acciones">
+              <button
+                mat-icon-button
+                matTooltip="Ver ficha"
+                [attr.aria-label]="'Ver la ficha de ' + fila.placa"
+                (click)="abrirFicha(fila); $event.stopPropagation()"
+              >
+                <mat-icon>visibility</mat-icon>
+              </button>
+              <button
+                mat-icon-button
+                *hasPermission="'transporte:editar'"
+                matTooltip="Editar"
+                [attr.aria-label]="'Editar el vehículo ' + fila.placa"
+                (click)="abrirFormulario(fila); $event.stopPropagation()"
+              >
+                <mat-icon>edit</mat-icon>
+              </button>
+              <button
+                mat-icon-button
+                *hasPermission="'transporte:eliminar'"
+                matTooltip="Eliminar"
+                [attr.aria-label]="'Eliminar el vehículo ' + fila.placa"
+                (click)="eliminar(fila); $event.stopPropagation()"
+              >
+                <mat-icon>delete</mat-icon>
+              </button>
+            </td>
+          </ng-container>
+
+          <tr mat-header-row *matHeaderRowDef="columnas; sticky: true"></tr>
+          <tr
+            mat-row
+            *matRowDef="let fila; columns: columnas"
+            class="fila-click"
+            (click)="abrirFicha(fila)"
+          ></tr>
+        </table>
+      </div>
+    }
+
+    @if (errorCarga(); as error) {
+      <div class="error-state" role="alert">
+        <mat-icon aria-hidden="true">cloud_off</mat-icon>
+        <p>{{ error }}</p>
+        <p class="aclara">Esto no quiere decir que no haya vehículos: la consulta no alcanzó a llegar.</p>
+        <button mat-stroked-button type="button" (click)="cargar()">
+          <mat-icon>refresh</mat-icon> Reintentar
+        </button>
+      </div>
+    }
+
+    @if (!cargando() && !errorCarga() && filas().length === 0) {
       <div class="empty-state">
         <mat-icon>directions_bus</mat-icon>
         @if (contarFiltros() > 0 || buscar.value) {

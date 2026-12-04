@@ -12,7 +12,8 @@ export interface VehiculoPayload {
   anio?: number | null;
   capacidad_kg?: number | null;
   tarifa_kilo: number;
-  odometro_actual: number;
+  /** Al editar va solo si el usuario lo corrigió: sin él, el backend deja el que tiene. */
+  odometro_actual?: number;
   observaciones?: string | null;
   estado?: string;
 }

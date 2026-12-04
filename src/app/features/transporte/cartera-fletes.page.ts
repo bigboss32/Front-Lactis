@@ -12,6 +12,7 @@ import { CarteraFleteCliente } from '../../core/models';
 import { PageHeader } from '../../shared/page-header';
 import { MoneyPipe } from '../../shared/pipes';
 import { detalleDeError } from '../../shared/errores-ui';
+import { sumarMontos } from './caja-calculos';
 import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { CarteraClienteDetalleDialog } from './cartera-cliente-detalle.dialog';
 import { ViajesService } from './viajes.service';
@@ -37,7 +38,7 @@ import { ViajesService } from './viajes.service';
           <mat-card class="total-card tono-cobrar kpi-ancho">
             <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
             <p class="titulo">Por cobrar</p>
-            <p class="valor">{{ totalSaldo() | money }}</p>
+            <p class="valor">{{ totalSaldo() | money: true }}</p>
             <p class="sub">Lo que los clientes aún deben de fletes</p>
           </mat-card>
           <mat-card class="total-card tono-dato">
@@ -55,7 +56,10 @@ import { ViajesService } from './viajes.service';
         </div>
       }
 
-      <!-- Las clases f-* y cartera-* acomodan cada cliente como ficha en el celular (ver los estilos
+      <!-- Las cifras van CON centavos cuando los tienen (money: true): un flete por kilo los tiene
+           (1.234,57 kg × $150), y redondeando cada renglón al peso la columna dejaba de sumar el
+           Total.
+           Las clases f-* y cartera-* acomodan cada cliente como ficha en el celular (ver los estilos
            de abajo y _transporte-movil.scss): el nombre arriba, el saldo grande debajo y luego una
            cifra por renglón. La ficha entera abre el detalle, y la flechita del borde lo dice. En
            escritorio no hacen nada. -->
@@ -93,20 +97,20 @@ import { ViajesService } from './viajes.service';
 
               <ng-container matColumnDef="total_facturado">
                 <th mat-header-cell *matHeaderCellDef class="num">Facturado</th>
-                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Facturado'">{{ fila.total_facturado | money }}</td>
+                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Facturado'">{{ fila.total_facturado | money: true }}</td>
                 <td mat-footer-cell *matFooterCellDef></td>
               </ng-container>
 
               <ng-container matColumnDef="total_abonado">
                 <th mat-header-cell *matHeaderCellDef class="num">Abonado</th>
-                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Abonado'">{{ fila.total_abonado | money }}</td>
+                <td mat-cell *matCellDef="let fila" class="num f-linea" [attr.data-label]="'Abonado'">{{ fila.total_abonado | money: true }}</td>
                 <td mat-footer-cell *matFooterCellDef></td>
               </ng-container>
 
               <ng-container matColumnDef="saldo">
                 <th mat-header-cell *matHeaderCellDef class="num">Saldo</th>
-                <td mat-cell *matCellDef="let fila" class="num f-grande" [attr.data-label]="'Saldo'">{{ fila.saldo | money }}</td>
-                <td mat-footer-cell *matFooterCellDef class="num">{{ totalSaldo() | money }}</td>
+                <td mat-cell *matCellDef="let fila" class="num f-grande" [attr.data-label]="'Saldo'">{{ fila.saldo | money: true }}</td>
+                <td mat-footer-cell *matFooterCellDef class="num">{{ totalSaldo() | money: true }}</td>
               </ng-container>
 
               <tr mat-header-row *matHeaderRowDef="columnas; sticky: true"></tr>
@@ -204,9 +208,8 @@ export class CarteraFletesPage implements OnInit {
    */
   readonly errorCarga = signal<string | null>(null);
 
-  readonly totalSaldo = computed(() =>
-    this.filas().reduce((acum, fila) => acum + Number(fila.saldo), 0),
-  );
+  /** Suma exacta en centavos: el Total y «Por cobrar» tienen que ser la suma de los saldos que se ven. */
+  readonly totalSaldo = computed(() => sumarMontos(this.filas().map((fila) => fila.saldo)));
 
   readonly fletesPendientes = computed(() =>
     this.filas().reduce((acum, fila) => acum + Number(fila.servicios_pendientes), 0),

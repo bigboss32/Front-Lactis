@@ -245,6 +245,13 @@ describe('TransporteResumenPage', () => {
       expect(tarjeta('Por cobrar hoy')).toBe('$ 200.000');
     });
 
+    it('«Por cobrar hoy» lleva sus centavos, como la cartera a la que enlaza', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen({ por_cobrar: '260000.50' }));
+      });
+      expect(tarjeta('Por cobrar hoy')).toBe('$ 260.000,50');
+    });
+
     it('los gastos del período suman vehículo + conductores + mantenimientos + documentos', async () => {
       await armar();
       expect(tarjeta('Gastos del período')).toBe('$ 500.000');
@@ -316,6 +323,25 @@ describe('TransporteResumenPage', () => {
       expect(tarjeta('Posición neta')).toBe('$ 800.000');
       const enlace = fixture.nativeElement.querySelector('a[href="/transporte/caja"]');
       expect(enlace).not.toBeNull();
+    });
+
+    it('muestra el por cobrar AL CORTE, que es el que suma la posición neta, aunque el de hoy sea otro', async () => {
+      // El rango terminó el 31/03 y después se facturó a crédito: la cartera de hoy (200.000) ya no
+      // es la que entra en la posición neta. Sin esta tarjeta, Caja + «Por cobrar hoy» − Debe no
+      // daba la Posición neta que se ve.
+      await armar((_, c) => {
+        c.respuestaCaja = of({
+          ...CAJA,
+          estado: { ...CAJA.estado, por_cobrar: '260000.50', posicion_neta: '860000.50' },
+        });
+      });
+      expect(tarjeta('Por cobrar hoy')).toBe('$ 200.000');
+      expect(tarjeta('Por cobrar al 31/03/2026')).toBe('$ 260.000,50');
+      expect(subTarjeta('Posición neta')).toBe('Caja + por cobrar al 31/03/2026 − lo que debe la turbo');
+      // Las tres cifras a la vista suman la grande: 850.000 + 260.000,50 − 250.000 = 860.000,50.
+      expect(tarjeta('Caja de la turbo')).toBe('$ 850.000');
+      expect(tarjeta('Debe la turbo')).toBe('$ 250.000');
+      expect(tarjeta('Posición neta')).toBe('$ 860.000,50');
     });
 
     it('si la caja falla avisa SOLO en su sección: el resto del tablero sigue y no dice "en cero"', async () => {
@@ -457,6 +483,28 @@ describe('TransporteResumenPage', () => {
       expect(filas[1]).toContain('Queso propio (valor de referencia)');
       expect(filas[1]).toContain('$ 200.000');
       expect(filas[1].match(/—/g)?.length).toBe(2);
+    });
+
+    it('los kilos de cada cliente van con sus dos decimales, y los renglones suman el total', async () => {
+      // Con un decimal cada renglón se redondeaba por su lado: «1.234,6» + «1.234,6» contra un
+      // total de «2.469,1».
+      await armar((_, c) => {
+        c.respuestaAnalisis = of(
+          analisis(
+            [viaje(1)],
+            [
+              { ...CLIENTE, kilos: '1234.57' },
+              { ...CLIENTE, cliente_id: 'c2', cliente_nombre: 'Quesos La Sierra', kilos: '1234.57' },
+            ],
+          ),
+        );
+      });
+      const kilos = (selector: string): string[] =>
+        Array.from(fixture.nativeElement.querySelectorAll(`.clientes-card ${selector}.mat-column-kilos`)).map(
+          (td) => limpio((td as HTMLElement).textContent),
+        );
+      expect(kilos('td.mat-mdc-cell')).toEqual(['1.234,57 kg', '1.234,57 kg']);
+      expect(kilos('td.mat-mdc-footer-cell')).toEqual(['2.469,14 kg']);
     });
 
     it('sin queso propio el total no lleva la aclaración', async () => {

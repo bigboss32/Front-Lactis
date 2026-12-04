@@ -1,5 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
@@ -93,7 +94,7 @@ export interface AbonosFleteDialogData {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button mat-button (click)="cerrar()">Cerrar</button>
+      <button mat-button (click)="cerrar()" [disabled]="eliminando()">Cerrar</button>
     </mat-dialog-actions>
   `,
   styles: `
@@ -144,6 +145,17 @@ export class AbonosFleteListDialog {
   /** Se pone en true si se eliminó algún abono, para que la pantalla se recargue al cerrar. */
   private cambiado = false;
 
+  constructor() {
+    // El cierre se controla a mano para devolver SIEMPRE `cambiado`, también con Escape o con el
+    // clic afuera: si se borró un abono y la pantalla de origen no se recarga, sigue mostrando el
+    // cobro borrado (y ofrece borrarlo otra vez, cosa que el servidor siempre rechaza).
+    this.dialogRef.disableClose = true;
+    this.dialogRef.backdropClick().pipe(takeUntilDestroyed()).subscribe(() => this.cerrar());
+    this.dialogRef.keydownEvents().pipe(takeUntilDestroyed()).subscribe((evento) => {
+      if (evento.key === 'Escape') this.cerrar();
+    });
+  }
+
   nombreMetodo(metodo: string): string {
     return this.metodos[metodo] ?? metodo;
   }
@@ -178,6 +190,9 @@ export class AbonosFleteListDialog {
   }
 
   cerrar(): void {
+    // Mientras se borra un abono no se cierra: si el borrado termina después, la pantalla de
+    // origen ya no se enteraría y seguiría mostrando el cobro borrado.
+    if (this.eliminando()) return;
     this.dialogRef.close(this.cambiado);
   }
 }

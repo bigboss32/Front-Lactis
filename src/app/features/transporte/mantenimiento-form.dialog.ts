@@ -80,13 +80,14 @@ export interface MantenimientoFormData {
           </mat-form-field>
           <mat-form-field>
             <mat-label>Odómetro</mat-label>
-            <input matInput type="number" min="0" step="1" formControlName="odometro" />
+            <!-- appMiles y no type="number": en un campo numérico nativo «130.000» se lee 130 km. -->
+            <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro" />
             <span matTextSuffix>km</span>
             <mat-hint>Opcional; el del vehículo al hacerlo</mat-hint>
           </mat-form-field>
           <mat-form-field>
             <mat-label>Próximo por odómetro</mat-label>
-            <input matInput type="number" min="0" step="1" formControlName="proximo_odometro" />
+            <input matInput type="text" inputmode="numeric" appMiles formControlName="proximo_odometro" />
             <span matTextSuffix>km</span>
             <mat-hint>Opcional; dispara la alerta al acercarse</mat-hint>
           </mat-form-field>
@@ -111,7 +112,7 @@ export interface MantenimientoFormData {
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       @if (!mantenimientoGuardado()) {
-        <button mat-button mat-dialog-close type="button">Cancelar</button>
+        <button mat-button mat-dialog-close type="button" [disabled]="guardando()">Cancelar</button>
         <button
           mat-flat-button
           type="submit"
@@ -229,7 +230,14 @@ export class MantenimientoFormDialog {
       },
     );
 
-    protegerCambios(this.dialogRef, () => this.form);
+    protegerCambios(this.dialogRef, () => this.form, {
+      // Mientras guarda (o sube el adjunto), tocar afuera o Escape no cierra: cerrar no detiene
+      // el envío, y la pantalla de origen se quedaría sin saber que sí se guardó.
+      ocupado: () => this.guardando() || this.subiendo(),
+      // Ya guardado (fase «adjunte la factura»): no hay cambios que descartar; se cierra como
+      // «guardado» y la pantalla de origen recarga.
+      resultadoGuardado: () => (this.mantenimientoGuardado() ? true : undefined),
+    });
   }
 
   async guardar(): Promise<void> {

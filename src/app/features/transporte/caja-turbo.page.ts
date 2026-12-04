@@ -18,14 +18,17 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
 import { debounceTime, firstValueFrom } from 'rxjs';
 
+import { AuthService } from '../../core/auth/auth.service';
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
 import {
   CajaTurbo,
   ContraparteTurbo,
+  CuadreCaja,
   DeudaTurbo,
   GranularidadCaja,
   Monto,
   MovimientoTurbo,
+  TipoMovimientoLeido,
   TipoMovimientoTurbo,
   Vehiculo,
 } from '../../core/models';
@@ -41,11 +44,16 @@ import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import {
   ETIQUETAS_MOVIMIENTO,
   aNumero,
+  ajustesDe,
   centavos,
   datosCajaYDeuda,
   datosEntradasSalidas,
+  desgloseDeEntradas,
+  desgloseDeSalidas,
   entraALaCaja,
+  esAjusteDeCaja,
   llaveDeDeuda,
+  mensajeAlEliminarAjuste,
   nombreDeLaContraparte,
   opcionesDePesos,
   resumenDeDeudas,
@@ -54,6 +62,7 @@ import {
 } from './caja-calculos';
 import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { CajaTurboService } from './caja.service';
+import { CuadreCajaData, CuadreCajaDialog } from './cuadre-caja.dialog';
 import { MovimientoFormDialog } from './movimiento-form.dialog';
 import { VehiculosService } from './vehiculos.service';
 
@@ -75,6 +84,11 @@ const TRAMO: Record<GranularidadCaja, string> = {
  * entró y qué salió en el período, y los préstamos, pagos, aportes y retiros registrados. Cada
  * proveedor que le fió a la turbo (la bomba, el taller…) es una deuda propia, «Bomba Texaco
  * (fiado)», que se paga como las demás.
+ *
+ * La caja es lo que debería haber según lo registrado. Si en el banco hay otra cifra, falta
+ * registrar algo o, si no se sabe qué fue, se cuadra con «Cuadrar con el banco»: un ajuste que
+ * solo mueve la caja (no cambia la utilidad de los viajes ni las deudas) y que se ve aparte en
+ * «Cómo se movió la caja» y en la lista de movimientos.
  *
  * Toda cifra sale de una sola lista de hechos en el servidor, así que los desgloses SUMAN EXACTO
  * la cifra grande: caja final = caja inicial + entradas − salidas, y el saldo de cada deuda =
@@ -104,6 +118,15 @@ const TRAMO: Record<GranularidadCaja, string> = {
         <button mat-stroked-button *hasPermission="'transporte:crear'" (click)="pagarDeuda()">
           <mat-icon>payments</mat-icon> Pagar deuda
         </button>
+        <!-- En el celular no cabe en la fila de botones: allá está dentro de «Otros movimientos». -->
+        <button
+          mat-stroked-button
+          class="boton-cuadrar"
+          *hasPermission="'transporte:crear'"
+          (click)="cuadrarConElBanco()"
+        >
+          <mat-icon>account_balance</mat-icon> Cuadrar con el banco
+        </button>
         <button
           mat-stroked-button
           class="accion-icono"
@@ -121,6 +144,11 @@ const TRAMO: Record<GranularidadCaja, string> = {
           </button>
           <button mat-menu-item type="button" (click)="otroMovimiento('retiro')">
             <mat-icon>output</mat-icon> Saqué utilidades de la caja
+          </button>
+          <!-- En el celular es la única entrada (el botón del encabezado no cabe allá); en el PC
+               está también aquí, junto a los otros movimientos. -->
+          <button mat-menu-item type="button" class="item-cuadrar" (click)="cuadrarConElBanco()">
+            <mat-icon>account_balance</mat-icon> Cuadrar con el banco
           </button>
         </mat-menu>
       </app-page-header>
@@ -219,19 +247,25 @@ const TRAMO: Record<GranularidadCaja, string> = {
                   <th scope="row">Caja al empezar</th>
                   <td>{{ c.caja_inicial | money: true }}</td>
                 </tr>
+                <!-- Los renglones salen de desgloseDeEntradas / desgloseDeSalidas (caja-calculos.ts): los
+                     de siempre, y «Ajustes para cuadrar con el banco» solo si hubo alguno (un servidor
+                     de antes del cuadre no los manda y valen 0). Escondido o no, suman exacto el total. -->
                 <tr class="grupo"><th colspan="2">Entradas</th></tr>
-                <tr><th scope="row">Cobros de fletes</th><td>{{ c.entradas.cobros_fletes | money: true }}</td></tr>
-                <tr><th scope="row">Préstamos recibidos</th><td>{{ c.entradas.prestamos | money: true }}</td></tr>
-                <tr><th scope="row">Aportes (plata que no se devuelve)</th><td>{{ c.entradas.aportes | money: true }}</td></tr>
+                @for (fila of entradas().filas; track fila.etiqueta) {
+                  <tr><th scope="row">{{ fila.etiqueta }}</th><td>{{ fila.valor | money: true }}</td></tr>
+                }
                 <tr class="subtotal entra"><th scope="row">Total entradas</th><td>+ {{ c.entradas.total | money: true }}</td></tr>
+                @if (!entradas().cuadra) {
+                  <tr class="no-cuadra"><td colspan="2" role="alert">No cuadra: los renglones de las entradas no suman el total. Avise para revisarlo.</td></tr>
+                }
                 <tr class="grupo"><th colspan="2">Salidas</th></tr>
-                <tr><th scope="row">Gastos del vehículo</th><td>{{ c.salidas.gastos | money: true }}</td></tr>
-                <tr><th scope="row">Pago a conductores</th><td>{{ c.salidas.pago_conductores | money: true }}</td></tr>
-                <tr><th scope="row">Mantenimientos</th><td>{{ c.salidas.mantenimientos | money: true }}</td></tr>
-                <tr><th scope="row">Documentos</th><td>{{ c.salidas.documentos | money: true }}</td></tr>
-                <tr><th scope="row">Pagos de deudas (quesera, administrador, choferes y fiados)</th><td>{{ c.salidas.pagos_deudas | money: true }}</td></tr>
-                <tr><th scope="row">Retiros de utilidades</th><td>{{ c.salidas.retiros | money: true }}</td></tr>
+                @for (fila of salidas().filas; track fila.etiqueta) {
+                  <tr><th scope="row">{{ fila.etiqueta }}</th><td>{{ fila.valor | money: true }}</td></tr>
+                }
                 <tr class="subtotal sale"><th scope="row">Total salidas</th><td>− {{ c.salidas.total | money: true }}</td></tr>
+                @if (!salidas().cuadra) {
+                  <tr class="no-cuadra"><td colspan="2" role="alert">No cuadra: los renglones de las salidas no suman el total. Avise para revisarlo.</td></tr>
+                }
                 <tr class="total final">
                   <th scope="row">Caja al final</th>
                   <td [class.negativa]="negativo(c.caja_final)">{{ c.caja_final | money: true }}</td>
@@ -242,6 +276,21 @@ const TRAMO: Record<GranularidadCaja, string> = {
               Caja al final = caja al empezar + entradas − salidas.
               Lo que puso el chofer o la quesera de su bolsillo, y lo que quedó fiado, no sale de la caja:
               queda como deuda hasta que se paga.
+              @if (hayAjustes()) {
+                Los ajustes para cuadrar con el banco solo mueven la caja: no cuentan en la utilidad de
+                los viajes ni en lo que debe la turbo.
+              }
+            </p>
+            <!-- Registrar y «Cuadrar con el banco» solo se le aconsejan a quien tiene esos botones. -->
+            <p class="nota-flujo">
+              La caja es lo que debería haber según lo registrado.
+              @if (puedeRegistrar()) {
+                Si en el banco hay otra cifra, falta registrar algo (un gasto, un préstamo, un retiro) o,
+                si no se sabe qué fue, se puede «Cuadrar con el banco».
+              } @else {
+                Si en el banco hay otra cifra, falta registrar algo: avísele a quien registra los
+                movimientos de la turbo.
+              }
             </p>
           </mat-card>
 
@@ -364,7 +413,7 @@ const TRAMO: Record<GranularidadCaja, string> = {
         </div>
       }
 
-      <h2 class="titulo-seccion">Préstamos, pagos, aportes y retiros</h2>
+      <h2 class="titulo-seccion">Préstamos, pagos, aportes, retiros y ajustes</h2>
       <!-- En el celular solo se ve el buscador y el botón «Filtros» (con cuántos hay puestos); «Qué
            fue» y «Con quién» se despliegan al tocarlo. En escritorio todo va a la vista como siempre
            (.filtros-extra no genera caja propia). Las fechas y el vehículo de arriba mandan sobre
@@ -404,6 +453,8 @@ const TRAMO: Record<GranularidadCaja, string> = {
               <mat-option value="pago">Pagos de deuda</mat-option>
               <mat-option value="aporte">Aportes</mat-option>
               <mat-option value="retiro">Retiros</mat-option>
+              <!-- «ajuste» trae los dos: el que metió plata a la caja y el que la sacó. -->
+              <mat-option value="ajuste">Ajustes con el banco</mat-option>
             </mat-select>
           </mat-form-field>
           <mat-form-field subscriptSizing="dynamic">
@@ -579,6 +630,17 @@ const TRAMO: Record<GranularidadCaja, string> = {
       font-size: 1rem;
     }
     .nota-flujo { margin: 12px 0 0; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+    .nota-flujo + .nota-flujo { margin-top: 6px; }
+    /* Solo aparece si los renglones no suman el total (no debería pasar nunca). */
+    table.flujo tr.no-cuadra td {
+      padding: 6px 8px;
+      border-radius: 6px;
+      text-align: left;
+      white-space: normal;
+      font-size: 0.8rem;
+      background: var(--mat-sys-error-container);
+      color: var(--mat-sys-on-error-container);
+    }
 
     .cabeza-tabla { padding-bottom: 4px; }
     .a-favor { color: var(--mat-sys-primary); }
@@ -623,6 +685,9 @@ const TRAMO: Record<GranularidadCaja, string> = {
     @media (max-width: 700px) {
       :host button .mat-icon.solo-celular { display: block; }
       :host button .mat-icon.solo-escritorio { display: none; }
+      /* «Cuadrar con el banco» no cabe en la fila de botones del celular (Pagar deuda + tres
+         puntos): allá se abre desde el menú «Otros movimientos». */
+      :host .boton-cuadrar.boton-cuadrar { display: none; }
 
       .titulo-seccion { margin: 20px 0 8px; font-size: 1.05rem; }
       .barra-carga { margin-bottom: 12px; }
@@ -754,6 +819,7 @@ export class CajaTurboPage implements OnInit {
   private readonly snackbar = inject(MatSnackBar);
   private readonly estadoFiltros = inject(EstadoFiltrosService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly auth = inject(AuthService);
 
   readonly columnasDeudas = ['quien', 'prestado', 'gastos', 'pagado', 'saldo', 'acciones'];
   readonly columnasMovimientos = [
@@ -784,6 +850,15 @@ export class CajaTurboPage implements OnInit {
   readonly desde = new FormControl<Date | null>(primerDiaDelMes());
   readonly hasta = new FormControl<Date | null>(hoyDate());
 
+  /**
+   * ¿Tiene los botones de registrar y de «Cuadrar con el banco» (permiso transporte:crear)? La nota
+   * del flujo solo le aconseja usarlos a quien los tiene: a quien solo consulta le diría algo falso.
+   */
+  readonly puedeRegistrar = computed(() => {
+    this.auth.perfil(); // se vuelve a evaluar cuando cambia el perfil
+    return this.auth.hasPermission('transporte', 'crear');
+  });
+
   /** En el celular «Qué fue» y «Con quién» van plegados hasta que se toca «Filtros». */
   readonly filtrosAbiertos = signal(false);
   /** Mientras se quitan los filtros de la lista no se recarga por cada uno: se recarga una sola vez al final. */
@@ -804,6 +879,21 @@ export class CajaTurboPage implements OnInit {
       gastos: sumarMontos(filas.map((d) => d.gastos_pagados)),
       pagado: sumarMontos(filas.map((d) => d.pagado)),
     };
+  });
+
+  /** Los renglones de «Cómo se movió la caja», con los ajustes con el banco si los hubo. */
+  readonly entradas = computed(() => {
+    const c = this.caja();
+    return c ? desgloseDeEntradas(c.entradas) : { filas: [], total: 0, cuadra: true };
+  });
+  readonly salidas = computed(() => {
+    const c = this.caja();
+    return c ? desgloseDeSalidas(c.salidas) : { filas: [], total: 0, cuadra: true };
+  });
+  /** ¿Hubo ajustes para cuadrar con el banco en el período? (La nota del flujo lo explica.) */
+  readonly hayAjustes = computed(() => {
+    const c = this.caja();
+    return c !== null && (ajustesDe(c.entradas) !== 0 || ajustesDe(c.salidas) !== 0);
   });
 
   readonly cajaChart = computed(() => {
@@ -989,6 +1079,27 @@ export class CajaTurboPage implements OnInit {
     this.abrirMovimiento({ tipo, vehiculoId: this.vehiculoId.value });
   }
 
+  /**
+   * «Cuadrar con el banco»: anota la diferencia entre lo que dice Lactis y lo que hay de verdad en
+   * el banco como un ajuste que solo mueve la caja. Arranca con el vehículo del filtro (si hay).
+   */
+  cuadrarConElBanco(): void {
+    const data: CuadreCajaData = { vehiculoId: this.vehiculoId.value };
+    this.dialog
+      .open(CuadreCajaDialog, { width: '600px', maxWidth: '95vw', data })
+      .afterClosed()
+      .subscribe((cuadre?: CuadreCaja) => {
+        if (!cuadre) return;
+        const placa = cuadre.movimiento.vehiculo_placa ? ` de ${cuadre.movimiento.vehiculo_placa}` : '';
+        this.despuesDeRegistrar(
+          cuadre.movimiento,
+          'Ajuste anotado',
+          `Ajuste anotado: la caja${placa} quedó en ${pesosExactos(cuadre.caja_despues)} ` +
+            `al ${comoFecha(cuadre.movimiento.fecha)}.`,
+        );
+      });
+  }
+
   private abrirMovimiento(data: {
     tipo: TipoMovimientoTurbo;
     vehiculoId: string | null;
@@ -1009,8 +1120,29 @@ export class CajaTurboPage implements OnInit {
    * Las cifras y la lista son del período que se está viendo. Un movimiento con fecha FUERA de él
    * no cambiaría nada en pantalla, y quien lo registró creería que no se guardó. Por eso se amplía
    * el período hasta incluirlo y se dice. (Cambiar una fecha ya recarga todo por su cuenta.)
+   * Solo se promete que se ve si de verdad pasa los filtros: si es de otro vehículo que el de la
+   * pantalla, las fechas no se tocan (no saldría con ninguna); si lo esconden «Qué fue», «Con quién»
+   * o la búsqueda, se dice.
+   * `rotulo` encabeza el aviso («Movimiento registrado», «Ajuste anotado») y `aviso` es el texto
+   * cuando no hubo que ampliar nada (si es más largo que el rótulo, dura más en pantalla).
    */
-  private despuesDeRegistrar(movimiento: MovimientoTurbo): void {
+  private despuesDeRegistrar(
+    movimiento: MovimientoTurbo,
+    rotulo = 'Movimiento registrado',
+    aviso = rotulo,
+  ): void {
+    const avisoConPunto = aviso.endsWith('.') ? aviso : `${aviso}.`;
+    const vehiculo = this.vehiculoId.value;
+    if (vehiculo && movimiento.vehiculo_id !== vehiculo) {
+      const deQuien = movimiento.vehiculo_placa ? `es de ${movimiento.vehiculo_placa} y ` : '';
+      this.snackbar.open(
+        `${avisoConPunto} No sale aquí: ${deQuien}la pantalla está mostrando otro vehículo.`,
+        'OK',
+        { duration: 6000 },
+      );
+      this.recargar();
+      return;
+    }
     const fecha = isoToDate(movimiento.fecha);
     const hasta = dateToIso(this.hasta.value);
     const desde = dateToIso(this.desde.value);
@@ -1022,31 +1154,66 @@ export class CajaTurboPage implements OnInit {
       this.desde.setValue(fecha);
       ampliado = true;
     }
+    const escondido = this.losFiltrosLoEsconden(movimiento);
     if (ampliado) {
       this.snackbar.open(
-        `Movimiento registrado con fecha ${comoFecha(movimiento.fecha)}: se amplió el período para que lo vea.`,
+        `${rotulo} con fecha ${comoFecha(movimiento.fecha)}: ` +
+          (escondido
+            ? 'se amplió el período, pero los filtros de la lista lo esconden.'
+            : 'se amplió el período para que lo vea.'),
         'OK',
         { duration: 6000 },
       );
       return;
     }
-    this.snackbar.open('Movimiento registrado', 'OK', { duration: 3000 });
+    if (escondido) {
+      this.snackbar.open(`${avisoConPunto} Los filtros de la lista lo esconden.`, 'OK', { duration: 6000 });
+    } else {
+      this.snackbar.open(aviso, 'OK', { duration: aviso === rotulo ? 3000 : 6000 });
+    }
     this.recargar();
+  }
+
+  /**
+   * ¿«Qué fue», «Con quién» o la búsqueda dejan este movimiento fuera de la lista? Es la misma
+   * pregunta que se hace el servidor: el tipo y la contraparte, iguales («Ajustes con el banco» trae
+   * los dos ajustes); la búsqueda, en el concepto o el nombre, sin importar mayúsculas.
+   */
+  private losFiltrosLoEsconden(movimiento: MovimientoTurbo): boolean {
+    const tipo = this.tipo.value;
+    if (tipo && (tipo === 'ajuste' ? !esAjusteDeCaja(movimiento.tipo) : movimiento.tipo !== tipo)) {
+      return true;
+    }
+    const contraparte = this.contraparte.value;
+    if (contraparte && movimiento.contraparte !== contraparte) return true;
+    const busqueda = this.buscar.value;
+    if (!busqueda) return false;
+    const buscado = busqueda.trim().toLowerCase();
+    return ![movimiento.concepto, movimiento.contraparte_nombre].some(
+      (campo) => typeof campo === 'string' && campo.toLowerCase().includes(buscado),
+    );
   }
 
   eliminar(fila: MovimientoTurbo): void {
     const quien = nombreDeLaContraparte(fila.contraparte, fila.contraparte_nombre);
-    this.dialog
-      .open(ConfirmDialog, {
-        data: {
+    // Un ajuste con el banco no es de nadie ni toca deudas: su confirmación dice lo que de verdad cambia.
+    // De los demás, solo un préstamo o un pago cambian lo que debe la turbo (como en el servidor);
+    // un aporte o un retiro solo mueven la caja.
+    const tocaDeuda = fila.tipo === 'prestamo' || fila.tipo === 'pago';
+    const data = esAjusteDeCaja(fila.tipo)
+      ? { titulo: 'Eliminar ajuste', mensaje: mensajeAlEliminarAjuste(fila), accion: 'Eliminar' }
+      : {
           titulo: 'Eliminar movimiento',
           mensaje:
             `Se borrará el ${this.etiquetaTipo(fila.tipo).toLowerCase()} de ` +
             `${pesosExactos(fila.valor)} del ${comoFecha(fila.fecha)} (${quien}). ` +
-            'Esto cambia la caja y lo que debe la turbo.',
+            (tocaDeuda
+              ? 'Esto cambia la caja y lo que debe la turbo.'
+              : 'Esto cambia la caja; no cambia lo que debe la turbo.'),
           accion: 'Eliminar',
-        },
-      })
+        };
+    this.dialog
+      .open(ConfirmDialog, { data })
       .afterClosed()
       .subscribe(async (confirmado?: boolean) => {
         if (!confirmado) return;
@@ -1092,7 +1259,7 @@ export class CajaTurboPage implements OnInit {
   }
 
   etiquetaTipo(tipo: string): string {
-    return ETIQUETAS_MOVIMIENTO[tipo as TipoMovimientoTurbo] ?? tipo;
+    return ETIQUETAS_MOVIMIENTO[tipo as TipoMovimientoLeido] ?? tipo;
   }
 
   entra(tipo: string): boolean {

@@ -480,8 +480,12 @@ export class ViajeDetailPage implements OnInit {
   private readonly deudaConsultada = signal(false);
   private consultaDeuda = 0;
 
-  /** ¿Tiene sentido ofrecer «Reintegrar al chofer»? Si la consulta falló, se deja al diálogo decidir. */
+  /**
+   * ¿Tiene sentido ofrecer «Reintegrar al chofer»? Si la consulta falló, se deja al diálogo decidir.
+   * Nunca en un viaje anulado: sus gastos ya no cuentan en las deudas de la turbo.
+   */
   readonly puedeReintegrar = computed(() => {
+    if (this.viaje()?.estado === 'anulado') return false;
     if (this.puestoPorChofer() <= 0 || !this.deudaConsultada()) return false;
     const deuda = this.deudaConElChofer();
     return deuda === null || deuda > 0;
@@ -516,14 +520,18 @@ export class ViajeDetailPage implements OnInit {
     }
   }
 
-  /** Trae lo que la turbo debe hoy al chofer del viaje (solo si puso plata de su bolsillo). */
+  /**
+   * Trae lo que la turbo debe hoy al chofer del viaje (solo si puso plata de su bolsillo). En un
+   * viaje anulado no se consulta: sus gastos ya no cuentan en las deudas, y la cifra del chofer
+   * (de otros viajes) no es algo que este viaje deba ofrecer pagar.
+   */
   private async consultarDeudaConElChofer(): Promise<void> {
     const mia = ++this.consultaDeuda;
     this.deudaConsultada.set(false);
     this.deudaConElChofer.set(null);
     const viaje = this.viaje();
     const nombre = this.choferAReintegrar();
-    if (!viaje || this.puestoPorChofer() <= 0) return;
+    if (!viaje || viaje.estado === 'anulado' || this.puestoPorChofer() <= 0) return;
     let deuda: number | null = null;
     try {
       const estado = await firstValueFrom(this.cajaTurbo.estado(null, viaje.vehiculo_id));
@@ -710,6 +718,9 @@ export class ViajeDetailPage implements OnInit {
         if (!confirmado) return;
         try {
           this.viaje.set(await firstValueFrom(this.servicio.anular(viaje.id)));
+          // Anular saca de las deudas lo que puso el chofer: la cifra y el «Reintegrar» de antes
+          // quedarían falsos. Se vuelve a consultar (en un viaje anulado eso los quita).
+          void this.consultarDeudaConElChofer();
           this.snackbar.open('Viaje anulado', 'OK', { duration: 3000 });
         } catch (err) {
           avisarErrorAlGuardar(this.snackbar, err, 'No fue posible anular el viaje');

@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, ReactiveFormsModule } from '@angular/forms';
@@ -65,7 +66,7 @@ function primerDiaDelMes(): Date {
 @Component({
   selector: 'app-transporte-resumen',
   imports: [
-    ReactiveFormsModule, RouterLink,
+    ReactiveFormsModule, RouterLink, DatePipe,
     MatCardModule, MatFormFieldModule, MatInputModule, MatSelectModule,
     MatButtonModule, MatIconModule, MatProgressBarModule, MatTooltipModule,
     MatDatepickerModule, MatTableModule,
@@ -132,7 +133,7 @@ function primerDiaDelMes(): Date {
             <p class="titulo">Viajes realizados</p>
             <p class="valor">{{ r.viajes_realizados }}</p>
             <p class="sub">
-              {{ r.kilos_transportados | cantidad: 'kg' }} transportados ·
+              {{ r.kilos_transportados | cantidad: 'kg' : 2 }} transportados ·
               {{ kilometros(r.kilometros) }} recorridos
             </p>
           </mat-card>
@@ -178,7 +179,7 @@ function primerDiaDelMes(): Date {
             <mat-card class="total-card tono-cobrar">
               <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
               <p class="titulo">Por cobrar hoy</p>
-              <p class="valor">{{ r.por_cobrar | money }}</p>
+              <p class="valor">{{ r.por_cobrar | money: true }}</p>
               <p class="sub">Cartera total de fletes, no solo del rango</p>
             </mat-card>
           </a>
@@ -186,6 +187,9 @@ function primerDiaDelMes(): Date {
 
         <!-- ------------------------------------------------ la caja de la turbo -->
         <h2 class="titulo-seccion">La caja de la turbo</h2>
+        <!-- Las tres cifras de la posición neta, a la vista: caja + por cobrar − lo que debe, TODAS al
+             final del rango. El «Por cobrar hoy» de arriba es la cartera de hoy: si el rango termina
+             antes y después se cobró o se facturó algo, no es la que suma la posición neta. -->
         @if (caja(); as c) {
           <div class="kpi-grid">
             <mat-card class="total-card tono-caja kpi-ancho">
@@ -194,19 +198,25 @@ function primerDiaDelMes(): Date {
               <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
               <p class="sub">Efectivo que debería haber al final del rango</p>
             </mat-card>
+            <mat-card class="total-card tono-cobrar">
+              <mat-icon class="icono" aria-hidden="true">request_quote</mat-icon>
+              <p class="titulo">Por cobrar al {{ c.hasta | date: 'dd/MM/yyyy' }}</p>
+              <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
+              <p class="sub">Cartera de fletes a esa fecha: la que suma la posición neta</p>
+            </mat-card>
             <mat-card class="total-card tono-deuda">
               <mat-icon class="icono" aria-hidden="true">money_off</mat-icon>
               <p class="titulo">Debe la turbo</p>
               <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
               <p class="sub">Lo que aún debe de lo que le prestaron, le pusieron o le fiaron</p>
             </mat-card>
-            <mat-card class="total-card tono-neto">
+            <mat-card class="total-card tono-neto kpi-ancho">
               <mat-icon class="icono" aria-hidden="true">account_balance</mat-icon>
               <p class="titulo">Posición neta</p>
               <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
                 {{ c.estado.posicion_neta | money: true }}
               </p>
-              <p class="sub">Caja + por cobrar − lo que debe la turbo</p>
+              <p class="sub">Caja + por cobrar al {{ c.hasta | date: 'dd/MM/yyyy' }} − lo que debe la turbo</p>
             </mat-card>
             <a class="kpi-enlace kpi-ancho" routerLink="/transporte/caja" matTooltip="Abrir caja y deudas">
               <mat-card class="total-card tono-dato">
@@ -253,13 +263,13 @@ function primerDiaDelMes(): Date {
               <mat-icon class="icono" aria-hidden="true">scale</mat-icon>
               <p class="titulo">Ingreso por kilo</p>
               <p class="valor">{{ ind.ingresoPorKilo | money: true }}</p>
-              <p class="sub">Ingresos ÷ kilos transportados{{ ind.porKiloNoAplica ? ' · no se calcula: hay fletes en cajas u otras unidades' : (ind.ingresoPorKilo === null ? ' · sin kilos en el período' : '') }}</p>
+              <p class="sub">Ingresos ÷ kilos transportados{{ ind.porKiloNoAplica ? ' · no se calcula: hay fletes sin kilos (cajas, otras unidades o precio fijo sin kilos)' : (ind.ingresoPorKilo === null ? ' · sin kilos en el período' : '') }}</p>
             </mat-card>
             <mat-card class="total-card tono-gasto">
               <mat-icon class="icono" aria-hidden="true">scale</mat-icon>
               <p class="titulo">Costo por kilo</p>
               <p class="valor">{{ ind.costoPorKilo | money: true }}</p>
-              <p class="sub">Gastos de todo tipo ÷ kilos transportados{{ ind.porKiloNoAplica ? ' · no se calcula: hay fletes en cajas u otras unidades' : (ind.costoPorKilo === null ? ' · sin kilos en el período' : '') }}</p>
+              <p class="sub">Gastos de todo tipo ÷ kilos transportados{{ ind.porKiloNoAplica ? ' · no se calcula: hay fletes sin kilos (cajas, otras unidades o precio fijo sin kilos)' : (ind.costoPorKilo === null ? ' · sin kilos en el período' : '') }}</p>
             </mat-card>
             <mat-card class="total-card tono-caja kpi-segundo">
               <mat-icon class="icono" aria-hidden="true">functions</mat-icon>
@@ -380,7 +390,9 @@ function primerDiaDelMes(): Date {
           </div>
 
           @if (a.clientes.length > 0) {
-            <!-- Tabla de clientes: en el celular cada cliente es una ficha (nombre y nº de fletes arriba,
+            <!-- Los kilos van con sus DOS decimales (los que guarda la base): con uno solo cada renglón se
+                 redondea por su lado y la columna deja de sumar el Total.
+                 Tabla de clientes: en el celular cada cliente es una ficha (nombre y nº de fletes arriba,
                  kilos y facturado, y lo que ya pagó / lo que aún debe); el queso propio no muestra los
                  «—» de pagó/debe. El total queda como franja resumen. En escritorio las clases f-* no
                  hacen nada. -->
@@ -411,8 +423,8 @@ function primerDiaDelMes(): Date {
                 </ng-container>
                 <ng-container matColumnDef="kilos">
                   <th mat-header-cell *matHeaderCellDef class="num">Kilos</th>
-                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Kilos'">{{ fila.kilos | cantidad: 'kg' }}</td>
-                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Kilos'">{{ totalesClientes().kilos | cantidad: 'kg' }}</td>
+                  <td mat-cell *matCellDef="let fila" class="num" [attr.data-label]="'Kilos'">{{ fila.kilos | cantidad: 'kg' : 2 }}</td>
+                  <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Kilos'">{{ totalesClientes().kilos | cantidad: 'kg' : 2 }}</td>
                 </ng-container>
                 <ng-container matColumnDef="facturado">
                   <th mat-header-cell *matHeaderCellDef class="num">Facturado</th>

@@ -39,7 +39,7 @@ describe('ViajeServicioFormDialog: crear clientes desde el servicio', () => {
   const abrir = async (
     existentes: Cliente[] = [],
     permiso = true,
-    extra: { viajes?: unknown; data?: Partial<ViajeServicioFormData> } = {},
+    extra: { viajes?: unknown; data?: Partial<ViajeServicioFormData>; api?: unknown } = {},
   ): Promise<void> => {
     clientes = new ClientesFalso();
     snack = jasmine.createSpy('open');
@@ -59,7 +59,7 @@ describe('ViajeServicioFormDialog: crear clientes desde el servicio', () => {
           },
         },
         { provide: MatSnackBar, useValue: { open: snack } },
-        { provide: ApiService, useValue: { get: () => of({ items: existentes }) } },
+        { provide: ApiService, useValue: extra.api ?? { get: () => of({ items: existentes }) } },
         { provide: VehiculosService, useValue: { getById: () => of({ tarifa_kilo: '1200' }) } },
         { provide: ViajesService, useValue: extra.viajes ?? {} },
         { provide: ClientesService, useValue: clientes },
@@ -144,6 +144,62 @@ describe('ViajeServicioFormDialog: crear clientes desde el servicio', () => {
     expect(dialogo.form.controls.cliente_id.value).toBe('c-7');
     expect(dialogo.clientes().length).toBe(1);
     expect(snack).toHaveBeenCalled();
+  });
+
+  it('carga TODOS los clientes activos, página por página (no solo los 100 más nuevos)', async () => {
+    const get = jasmine
+      .createSpy('get')
+      .and.callFake((_ruta: string, params: Record<string, unknown>) =>
+        of(
+          params['page'] === 1
+            ? { items: [cliente('c-2', 'Nuevo')], total: 2, page: 1, page_size: 200, pages: 2 }
+            : { items: [cliente('c-1', 'Antiguo')], total: 2, page: 2, page_size: 200, pages: 2 },
+        ),
+      );
+    await abrir([], true, { api: { get } });
+
+    expect(dialogo.clientes().map((c) => c.nombre)).toEqual(['Nuevo', 'Antiguo']);
+    expect(get.calls.allArgs().map((args) => args[1]['page'])).toEqual([1, 2]);
+    expect(get.calls.argsFor(0)).toEqual([
+      '/clientes',
+      jasmine.objectContaining({ estado: 'activo', page_size: 200 }),
+    ]);
+  });
+
+  it('antes de crear pregunta al servidor: si ya hay uno con ese nombre (aunque no esté en la lista) lo elige', async () => {
+    const get = jasmine
+      .createSpy('get')
+      .and.callFake((_ruta: string, params: Record<string, unknown>) =>
+        of({ items: params['search'] ? [cliente('c-9', 'Doña  Marta'), cliente('c-10', 'Doña Marta Ruiz')] : [] }),
+      );
+    await abrir([], true, { api: { get } });
+    dialogo.abrirNuevoCliente();
+    dialogo.nombreNuevo.setValue('doña marta');
+    await dialogo.crearClienteNuevo();
+
+    expect(get).toHaveBeenCalledWith(
+      '/clientes',
+      jasmine.objectContaining({ search: 'doña marta', estado: 'activo' }),
+    );
+    expect(clientes.create).not.toHaveBeenCalled();
+    expect(dialogo.form.controls.cliente_id.value).toBe('c-9');
+    expect(dialogo.clientes().map((c) => c.id)).toEqual(['c-9']);
+    expect(snack).toHaveBeenCalled();
+  });
+
+  it('si el servidor solo tiene nombres parecidos (no iguales), sí lo crea', async () => {
+    const get = jasmine
+      .createSpy('get')
+      .and.callFake((_ruta: string, params: Record<string, unknown>) =>
+        of({ items: params['search'] ? [cliente('c-10', 'Doña Marta Ruiz')] : [] }),
+      );
+    await abrir([], true, { api: { get } });
+    dialogo.abrirNuevoCliente();
+    dialogo.nombreNuevo.setValue('Doña Marta');
+    await dialogo.crearClienteNuevo();
+
+    expect(clientes.create).toHaveBeenCalledOnceWith({ nombre: 'Doña Marta' });
+    expect(dialogo.form.controls.cliente_id.value).toBe('c-nuevo');
   });
 
   it('si el servidor falla, avisa, deja el panelito abierto y no elige a nadie', async () => {

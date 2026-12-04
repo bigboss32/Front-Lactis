@@ -1,16 +1,23 @@
 import {
   ClienteAnalisis,
   DeudaTurbo,
+  EntradasCaja,
   EstadoCajaTurbo,
   PuntoCajaTurbo,
   ResumenTransporte,
+  SalidasCaja,
   ViajeAnalisis,
 } from '../../core/models';
 import { CHART_COLORS } from '../../shared/chart';
 import {
+  ETIQUETAS_MOVIMIENTO,
+  MAX_VALOR_CAJA,
   MAX_VIAJES_EN_GRAFICA,
   ROTULO_QUESO_PROPIO,
   aNumero,
+  ajusteDemasiadoGrande,
+  ajustesDe,
+  calcularCuadre,
   centavos,
   choferQuePusoMas,
   claveDeNombre,
@@ -22,16 +29,20 @@ import {
   datosEntradasSalidas,
   datosUtilidadPorRuta,
   datosUtilidadPorViaje,
+  desgloseDeEntradas,
+  desgloseDeSalidas,
   deudaCon,
   deudasPendientes,
   dividir,
   entraALaCaja,
+  esAjusteDeCaja,
   etiquetaDeTramo,
   etiquetaPagador,
   explicacionPagador,
   hayPagoAjeno,
   indicadoresDeTransporte,
   llaveDeDeuda,
+  mensajeAlEliminarAjuste,
   mensajeDelProblema,
   nombreDeLaContraparte,
   nombreDelCliente,
@@ -46,6 +57,7 @@ import {
   rotuloDelSaldo,
   rubrosConEgreso,
   sumarMontos,
+  textoDelCuadre,
   textoPorcentaje,
   tipoLlevaContraparte,
   totalEgresosDe,
@@ -296,6 +308,30 @@ describe('caja-calculos', () => {
       expect(nombreDeLaContraparte('conductor', null)).toBe('Chofer sin nombre');
       expect(nombreDeLaContraparte('proveedor', ' Bomba Texaco ')).toBe('Bomba Texaco (fiado)');
       expect(nombreDeLaContraparte('proveedor', null)).toBe('Proveedor sin nombre (fiado)');
+    });
+
+    it('un ajuste con el banco no es de nadie: «Con quién» dice «—», no «La quesera»', () => {
+      expect(nombreDeLaContraparte('ninguna', null)).toBe('—');
+    });
+
+    it('el ajuste que metió plata entra a la caja y el que la sacó sale', () => {
+      expect(entraALaCaja('ajuste_entra')).toBeTrue();
+      expect(entraALaCaja('ajuste_sale')).toBeFalse();
+      expect(esAjusteDeCaja('ajuste_entra')).toBeTrue();
+      expect(esAjusteDeCaja('ajuste_sale')).toBeTrue();
+      for (const tipo of ['prestamo', 'pago', 'aporte', 'retiro', 'ajuste', '']) {
+        expect(esAjusteDeCaja(tipo)).withContext(tipo).toBeFalse();
+      }
+    });
+
+    it('«Qué fue» de un ajuste dice si sobraba o faltaba en el banco', () => {
+      expect(ETIQUETAS_MOVIMIENTO.ajuste_entra).toBe('Ajuste: sobraba en el banco');
+      expect(ETIQUETAS_MOVIMIENTO.ajuste_sale).toBe('Ajuste: faltaba en el banco');
+      // Lo de siempre no cambia.
+      expect(ETIQUETAS_MOVIMIENTO.prestamo).toBe('Préstamo');
+      expect(ETIQUETAS_MOVIMIENTO.pago).toBe('Pago de deuda');
+      expect(ETIQUETAS_MOVIMIENTO.aporte).toBe('Aporte');
+      expect(ETIQUETAS_MOVIMIENTO.retiro).toBe('Retiro');
     });
 
     it('contraparteLlevaNombre: el chofer y el proveedor son deudas por nombre', () => {
@@ -783,6 +819,146 @@ describe('caja-calculos', () => {
         { dataset: { label: 'Entradas' }, parsed: { y: 1250000, x: 0 } } as never,
       );
       expect(texto).toBe('Entradas: $ 1.250.000');
+    });
+  });
+
+  describe('cuadrar con el banco', () => {
+    /** Los pesos llevan un espacio duro entre «$» y la cifra; aquí se leen como un espacio común. */
+    const leer = (texto: string): string => texto.replace(/\u00a0/g, ' ');
+
+    it('falta plata en el banco: la diferencia es negativa y el ajuste la saca de la caja', () => {
+      const cuadre = calcularCuadre(500000, 450000);
+      expect(cuadre).toEqual({ diferencia: -50000, tipo: 'ajuste_sale', valor: 50000, cajaDespues: 450000 });
+      expect(leer(textoDelCuadre(cuadre))).toBe(
+        'Falta $ 50.000 en el banco: se anotará un ajuste que saca $ 50.000 de la caja.',
+      );
+    });
+
+    it('sobra plata en el banco: la diferencia es positiva y el ajuste la mete a la caja', () => {
+      const cuadre = calcularCuadre(500000, 520000.5);
+      expect(cuadre).toEqual({ diferencia: 20000.5, tipo: 'ajuste_entra', valor: 20000.5, cajaDespues: 520000.5 });
+      expect(leer(textoDelCuadre(cuadre))).toBe(
+        'Sobra $ 20.000,50 en el banco: se anotará un ajuste que mete $ 20.000,50 a la caja.',
+      );
+    });
+
+    it('si es la misma plata ya cuadra y no hay ajuste', () => {
+      const cuadre = calcularCuadre(500000, 500000);
+      expect(cuadre.tipo).toBeNull();
+      expect(cuadre.valor).toBe(0);
+      expect(leer(textoDelCuadre(cuadre))).toBe('Ya cuadra: no hay nada que ajustar.');
+    });
+
+    it('la cuenta es en centavos enteros: 0,1 + 0,2 no estorba', () => {
+      // En coma flotante 999.999,95 − 1.000.000,10 da −0,1500000000232…
+      const cuadre = calcularCuadre(1000000.1, 999999.95);
+      expect(cuadre.diferencia).toBe(-0.15);
+      expect(cuadre.valor).toBe(0.15);
+      expect(cuadre.tipo).toBe('ajuste_sale');
+      expect(leer(textoDelCuadre(cuadre))).toContain('Falta $ 0,15 en el banco');
+      // Y la caja de Lactis más la diferencia da exacto lo del banco.
+      expect(centavos(1000000.1) + centavos(cuadre.diferencia)).toBe(centavos(999999.95));
+      // 0,1 + 0,2 contra 0,3: ya cuadra.
+      expect(calcularCuadre(0.1 + 0.2, 0.3).tipo).toBeNull();
+    });
+
+    it('con la caja en rojo, la diferencia es todo lo del banco más lo que faltaba', () => {
+      const cuadre = calcularCuadre(-100000, 0);
+      expect(cuadre).toEqual({ diferencia: 100000, tipo: 'ajuste_entra', valor: 100000, cajaDespues: 0 });
+    });
+
+    it('nunca dice «−$ 0»: un cero que viene de una resta es cero', () => {
+      const cuadre = calcularCuadre(-0.001, 0);
+      expect(Object.is(cuadre.diferencia, -0)).toBeFalse();
+      expect(Object.is(cuadre.valor, -0)).toBeFalse();
+      expect(leer(textoDelCuadre(cuadre))).toBe('Ya cuadra: no hay nada que ajustar.');
+    });
+
+    it('el tope del saldo y de un ajuste es el del servidor: 14 dígitos con 2 decimales', () => {
+      expect(MAX_VALOR_CAJA).toBe(999999999999.99);
+      expect(ajusteDemasiadoGrande(calcularCuadre(0, 999999999999.99))).toBeFalse();
+      // Con la caja en rojo, la diferencia puede pasar del tope aunque el banco no.
+      expect(ajusteDemasiadoGrande(calcularCuadre(-0.01, 999999999999.99))).toBeTrue();
+      expect(ajusteDemasiadoGrande(calcularCuadre(999999999999.99, 0))).toBeFalse();
+    });
+
+    it('borrar un ajuste dice que la caja vuelve a quedar como antes, y en cuánto', () => {
+      const entra = leer(mensajeAlEliminarAjuste({ tipo: 'ajuste_entra', valor: '20000.50', fecha: '2026-12-01' }));
+      expect(entra).toContain('ajuste para cuadrar con el banco de $ 20.000,50 del 01/12/2026');
+      expect(entra).toContain('sobraba en el banco');
+      expect(entra).toContain('La caja vuelve a quedar como antes del ajuste: $ 20.000,50 menos');
+      expect(entra).toContain('No cambia lo que debe la turbo ni la utilidad de los viajes');
+
+      const sale = leer(mensajeAlEliminarAjuste({ tipo: 'ajuste_sale', valor: 50000, fecha: '2026-12-02' }));
+      expect(sale).toContain('faltaba en el banco');
+      expect(sale).toContain('$ 50.000 más desde esa fecha');
+    });
+  });
+
+  describe('cómo se movió la caja (desglose de entradas y salidas)', () => {
+    const ENTRADAS_VIEJAS: EntradasCaja = {
+      cobros_fletes: '800000.00', prestamos: '300000.00', aportes: '0.00', total: '1100000.00',
+    };
+    const SALIDAS_VIEJAS: SalidasCaja = {
+      gastos: '200000.00', pago_conductores: '100000.00', mantenimientos: '0.00', documentos: '0.00',
+      pagos_deudas: '50000.00', retiros: '0.00', total: '350000.00',
+    };
+
+    const suma = (filas: { valor: number }[]): number =>
+      filas.reduce((total, fila) => total + centavos(fila.valor), 0);
+
+    it('un servidor de antes del cuadre (sin «ajustes»): los renglones de siempre y suman exacto', () => {
+      const entradas = desgloseDeEntradas(ENTRADAS_VIEJAS);
+      expect(entradas.filas.map((f) => f.etiqueta)).toEqual([
+        'Cobros de fletes', 'Préstamos recibidos', 'Aportes (plata que no se devuelve)',
+      ]);
+      expect(entradas.cuadra).toBeTrue();
+      expect(suma(entradas.filas)).toBe(centavos(1100000));
+
+      const salidas = desgloseDeSalidas(SALIDAS_VIEJAS);
+      expect(salidas.filas.map((f) => f.etiqueta)).toEqual([
+        'Gastos del vehículo', 'Pago a conductores', 'Mantenimientos', 'Documentos',
+        'Pagos de deudas (quesera, administrador, choferes y fiados)', 'Retiros de utilidades',
+      ]);
+      expect(salidas.cuadra).toBeTrue();
+      expect(suma(salidas.filas)).toBe(centavos(350000));
+      expect(ajustesDe(ENTRADAS_VIEJAS)).toBe(0);
+      expect(ajustesDe(SALIDAS_VIEJAS)).toBe(0);
+    });
+
+    it('con ajustes en cero no se agrega el renglón, y sigue cuadrando', () => {
+      const entradas = desgloseDeEntradas({ ...ENTRADAS_VIEJAS, ajustes: '0.00' });
+      expect(entradas.filas.length).toBe(3);
+      expect(entradas.cuadra).toBeTrue();
+      const salidas = desgloseDeSalidas({ ...SALIDAS_VIEJAS, ajustes: 0 });
+      expect(salidas.filas.length).toBe(6);
+      expect(salidas.cuadra).toBeTrue();
+    });
+
+    it('con ajustes, su renglón va al final de cada lado y el total sigue sumando exacto', () => {
+      const entradas = desgloseDeEntradas({ ...ENTRADAS_VIEJAS, ajustes: '20000.50', total: '1120000.50' });
+      expect(entradas.filas.at(-1)).toEqual({ etiqueta: 'Ajustes para cuadrar con el banco', valor: 20000.5 });
+      expect(entradas.cuadra).toBeTrue();
+      expect(suma(entradas.filas)).toBe(centavos(1120000.5));
+
+      const salidas = desgloseDeSalidas({ ...SALIDAS_VIEJAS, ajustes: '0.15', total: '350000.15' });
+      expect(salidas.filas.at(-1)).toEqual({ etiqueta: 'Ajustes para cuadrar con el banco', valor: 0.15 });
+      expect(salidas.cuadra).toBeTrue();
+      expect(suma(salidas.filas)).toBe(centavos(350000.15));
+    });
+
+    it('si los renglones no suman el total que manda el servidor, lo dice (no lo esconde)', () => {
+      // Un total que trae unos ajustes que no vinieron desglosados.
+      expect(desgloseDeEntradas({ ...ENTRADAS_VIEJAS, total: '1120000.00' }).cuadra).toBeFalse();
+      expect(desgloseDeSalidas({ ...SALIDAS_VIEJAS, total: '350000.01' }).cuadra).toBeFalse();
+    });
+
+    it('caja al empezar + entradas − salidas = caja al final, al centavo, con ajustes de los dos lados', () => {
+      const inicial = 100000.1;
+      const entradas = desgloseDeEntradas({ ...ENTRADAS_VIEJAS, ajustes: '0.2', total: '1100000.20' });
+      const salidas = desgloseDeSalidas({ ...SALIDAS_VIEJAS, ajustes: '20000', total: '370000.00' });
+      const final = centavos(inicial) + suma(entradas.filas) - suma(salidas.filas);
+      expect(final).toBe(centavos(830000.3));
     });
   });
 });

@@ -20,6 +20,7 @@ import { Vehiculo, VehiculoDocumento, VehiculoMantenimiento, Viaje } from '../..
 import { EstadoChip } from '../../shared/estado-chip';
 import { CantidadPipe, MoneyPipe } from '../../shared/pipes';
 import { isoToDate } from '../../shared/date-utils';
+import { detalleDeError } from '../../shared/errores-ui';
 import { MantenimientosService } from './mantenimientos.service';
 import { ETIQUETAS_TIPO_DOCUMENTO, VehiculoDocumentosService } from './vehiculo-documentos.service';
 import { VehiculoGastoFormDialog } from './vehiculo-gasto-form.dialog';
@@ -65,7 +66,7 @@ import { ViajeFormDialog } from './viaje-form.dialog';
           </div>
           <div>
             <span class="etq">Tarifa por kilo</span>
-            <span>{{ data.vehiculo.tarifa_kilo | money }}</span>
+            <span>{{ data.vehiculo.tarifa_kilo | money: true }}</span>
           </div>
           <div>
             <span class="etq">Odómetro actual</span>
@@ -89,69 +90,82 @@ import { ViajeFormDialog } from './viaje-form.dialog';
           </button>
         </div>
 
-        <p class="seccion">Documentos legales</p>
-        @if (documentos().length > 0) {
-          <div class="table-card fichas">
-            <table mat-table [dataSource]="documentos()">
-              <ng-container matColumnDef="tipo">
-                <th mat-header-cell *matHeaderCellDef>Tipo</th>
-                <td mat-cell *matCellDef="let doc" class="f-titulo" [attr.data-label]="'Tipo'">
-                  {{ etiquetaDocumento(doc.tipo) }}{{ doc.numero ? ' · ' + doc.numero : '' }}
-                </td>
-              </ng-container>
-              <ng-container matColumnDef="vencimiento">
-                <th mat-header-cell *matHeaderCellDef>Vence</th>
-                <td
-                  mat-cell
-                  *matCellDef="let doc"
-                  class="f-fuerte"
-                  [class.vence-vencido]="vigenciaDe(doc) === 'vencido'"
-                  [class.vence-pronto]="vigenciaDe(doc) === 'por vencer'"
-                  [attr.data-label]="'Vence'"
-                >{{ doc.fecha_vencimiento | date: 'dd/MM/yyyy' }}</td>
-              </ng-container>
-              <ng-container matColumnDef="vigencia">
-                <th mat-header-cell *matHeaderCellDef>Vigencia</th>
-                <td mat-cell *matCellDef="let doc" class="f-estado" [attr.data-label]="'Vigencia'"><app-estado-chip [estado]="vigenciaDe(doc)" /></td>
-              </ng-container>
-              <ng-container matColumnDef="valor">
-                <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-                <td mat-cell *matCellDef="let doc" class="num" [attr.data-label]="'Valor'">{{ doc.valor | money }}</td>
-              </ng-container>
-              <tr mat-header-row *matHeaderRowDef="columnasDocumentos"></tr>
-              <tr mat-row *matRowDef="let doc; columns: columnasDocumentos"></tr>
-            </table>
+        <!-- Si la consulta falló se dice, en vez de «sin documentos» / «sin mantenimientos»: un fallo de
+             red no es lo mismo que no tenerlos. -->
+        @if (errorCarga(); as error) {
+          <div class="error-state" role="alert">
+            <mat-icon aria-hidden="true">cloud_off</mat-icon>
+            <p>{{ error }}</p>
+            <p class="aclara">Esto no quiere decir que no haya documentos ni mantenimientos: la consulta no alcanzó a llegar.</p>
+            <button mat-stroked-button type="button" (click)="refrescar()">
+              <mat-icon>refresh</mat-icon> Reintentar
+            </button>
           </div>
-        } @else if (!cargando()) {
-          <p class="sin-datos">Sin documentos registrados (se cargan en la pantalla de Mantenimiento)</p>
-        }
+        } @else {
+          <p class="seccion">Documentos legales</p>
+          @if (documentos().length > 0) {
+            <div class="table-card fichas">
+              <table mat-table [dataSource]="documentos()">
+                <ng-container matColumnDef="tipo">
+                  <th mat-header-cell *matHeaderCellDef>Tipo</th>
+                  <td mat-cell *matCellDef="let doc" class="f-titulo" [attr.data-label]="'Tipo'">
+                    {{ etiquetaDocumento(doc.tipo) }}{{ doc.numero ? ' · ' + doc.numero : '' }}
+                  </td>
+                </ng-container>
+                <ng-container matColumnDef="vencimiento">
+                  <th mat-header-cell *matHeaderCellDef>Vence</th>
+                  <td
+                    mat-cell
+                    *matCellDef="let doc"
+                    class="f-fuerte"
+                    [class.vence-vencido]="vigenciaDe(doc) === 'vencido'"
+                    [class.vence-pronto]="vigenciaDe(doc) === 'por vencer'"
+                    [attr.data-label]="'Vence'"
+                  >{{ doc.fecha_vencimiento | date: 'dd/MM/yyyy' }}</td>
+                </ng-container>
+                <ng-container matColumnDef="vigencia">
+                  <th mat-header-cell *matHeaderCellDef>Vigencia</th>
+                  <td mat-cell *matCellDef="let doc" class="f-estado" [attr.data-label]="'Vigencia'"><app-estado-chip [estado]="vigenciaDe(doc)" /></td>
+                </ng-container>
+                <ng-container matColumnDef="valor">
+                  <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
+                  <td mat-cell *matCellDef="let doc" class="num" [attr.data-label]="'Valor'">{{ doc.valor | money }}</td>
+                </ng-container>
+                <tr mat-header-row *matHeaderRowDef="columnasDocumentos"></tr>
+                <tr mat-row *matRowDef="let doc; columns: columnasDocumentos"></tr>
+              </table>
+            </div>
+          } @else if (!cargando()) {
+            <p class="sin-datos">Sin documentos registrados (se cargan en la pantalla de Mantenimiento)</p>
+          }
 
-        <p class="seccion">Últimos mantenimientos</p>
-        @if (mantenimientos().length > 0) {
-          <div class="table-card fichas">
-            <table mat-table [dataSource]="mantenimientos()">
-              <ng-container matColumnDef="fecha">
-                <th mat-header-cell *matHeaderCellDef>Fecha</th>
-                <td mat-cell *matCellDef="let mant" [attr.data-label]="'Fecha'">{{ mant.fecha | date: 'dd/MM/yyyy' }}</td>
-              </ng-container>
-              <ng-container matColumnDef="tipo">
-                <th mat-header-cell *matHeaderCellDef>Tipo</th>
-                <td mat-cell *matCellDef="let mant" [attr.data-label]="'Tipo'">{{ mant.tipo === 'preventivo' ? 'Preventivo' : 'Correctivo' }}</td>
-              </ng-container>
-              <ng-container matColumnDef="descripcion">
-                <th mat-header-cell *matHeaderCellDef>Descripción</th>
-                <td mat-cell *matCellDef="let mant" class="f-titulo" [attr.data-label]="'Descripción'">{{ mant.descripcion }}</td>
-              </ng-container>
-              <ng-container matColumnDef="valor">
-                <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
-                <td mat-cell *matCellDef="let mant" class="num f-estado cifra-ficha" [attr.data-label]="'Valor'">{{ mant.valor | money }}</td>
-              </ng-container>
-              <tr mat-header-row *matHeaderRowDef="columnasMantenimientos"></tr>
-              <tr mat-row *matRowDef="let mant; columns: columnasMantenimientos"></tr>
-            </table>
-          </div>
-        } @else if (!cargando()) {
-          <p class="sin-datos">Sin mantenimientos registrados</p>
+          <p class="seccion">Últimos mantenimientos</p>
+          @if (mantenimientos().length > 0) {
+            <div class="table-card fichas">
+              <table mat-table [dataSource]="mantenimientos()">
+                <ng-container matColumnDef="fecha">
+                  <th mat-header-cell *matHeaderCellDef>Fecha</th>
+                  <td mat-cell *matCellDef="let mant" [attr.data-label]="'Fecha'">{{ mant.fecha | date: 'dd/MM/yyyy' }}</td>
+                </ng-container>
+                <ng-container matColumnDef="tipo">
+                  <th mat-header-cell *matHeaderCellDef>Tipo</th>
+                  <td mat-cell *matCellDef="let mant" [attr.data-label]="'Tipo'">{{ mant.tipo === 'preventivo' ? 'Preventivo' : 'Correctivo' }}</td>
+                </ng-container>
+                <ng-container matColumnDef="descripcion">
+                  <th mat-header-cell *matHeaderCellDef>Descripción</th>
+                  <td mat-cell *matCellDef="let mant" class="f-titulo" [attr.data-label]="'Descripción'">{{ mant.descripcion }}</td>
+                </ng-container>
+                <ng-container matColumnDef="valor">
+                  <th mat-header-cell *matHeaderCellDef class="num">Valor</th>
+                  <td mat-cell *matCellDef="let mant" class="num f-estado cifra-ficha" [attr.data-label]="'Valor'">{{ mant.valor | money }}</td>
+                </ng-container>
+                <tr mat-header-row *matHeaderRowDef="columnasMantenimientos"></tr>
+                <tr mat-row *matRowDef="let mant; columns: columnasMantenimientos"></tr>
+              </table>
+            </div>
+          } @else if (!cargando()) {
+            <p class="sin-datos">Sin mantenimientos registrados</p>
+          }
         }
       </div>
     </mat-dialog-content>
@@ -228,6 +242,8 @@ export class VehiculoDetailDialog {
   readonly documentos = signal<VehiculoDocumento[]>([]);
   readonly mantenimientos = signal<VehiculoMantenimiento[]>([]);
   readonly cargando = signal(false);
+  /** Mensaje de la consulta fallida: mientras esté puesto no se dice «sin documentos». */
+  readonly errorCarga = signal<string | null>(null);
   readonly huboCambios = signal(false);
 
   constructor() {
@@ -247,6 +263,7 @@ export class VehiculoDetailDialog {
 
   async refrescar(): Promise<void> {
     this.cargando.set(true);
+    this.errorCarga.set(null);
     try {
       const [documentos, mantenimientos] = await Promise.all([
         firstValueFrom(
@@ -258,6 +275,15 @@ export class VehiculoDetailDialog {
       ]);
       this.documentos.set(documentos.items);
       this.mantenimientos.set(mantenimientos.items);
+    } catch (err) {
+      this.documentos.set([]);
+      this.mantenimientos.set([]);
+      this.errorCarga.set(
+        detalleDeError(
+          err,
+          'No se pudieron cargar los documentos y mantenimientos. Revise la conexión e intente de nuevo.',
+        ),
+      );
     } finally {
       this.cargando.set(false);
     }

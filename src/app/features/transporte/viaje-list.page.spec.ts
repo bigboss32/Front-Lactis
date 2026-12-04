@@ -369,18 +369,93 @@ describe('ViajeListPage: la plata de la turbo', () => {
       botones()[0].click(); // viaje 1: cobrado 800.000
       await estabilizar();
 
-      const dialogo = datosDelDialogo();
-      expect(dialogo.mensaje).toContain('$ 800.000');
-      expect(dialogo.mensaje).toContain('cobrados en abonos');
-      expect(dialogo.mensaje).toContain('la caja de la turbo baja esa cifra');
+      const mensaje = limpio(datosDelDialogo().mensaje);
+      expect(mensaje).toContain('Tiene $ 800.000 cobrados en abonos: también se borran.');
       expect(viajes.eliminar).toHaveBeenCalledOnceWith('v-1', true);
     });
 
-    it('un servidor viejo (sin total_cobrado) no manda el borrado con abonos', async () => {
+    it('dice cuánto baja de VERDAD la caja: lo cobrado menos lo que el viaje sacó de ella, no lo cobrado', async () => {
+      // Viaje 1: cobró 800.000 pero la caja pagó al conductor y gastos; su caja del viaje es 550.000.
+      // Borrarlo saca todo eso de la caja, así que baja 550.000 (antes decía que bajaba los 800.000).
+      await armar();
+      botones()[0].click();
+      await estabilizar();
+
+      const mensaje = limpio(datosDelDialogo().mensaje);
+      expect(mensaje).toContain('La caja de la turbo baja $ 550.000');
+      expect(mensaje).not.toContain('esa cifra');
+      expect(mensaje).not.toContain('baja $ 800.000');
+    });
+
+    it('si el viaje sacó de la caja más de lo que cobró, dice que la caja SUBE, con centavos exactos', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(pagina([viaje(7, { total_cobrado: '100000.50', caja_del_viaje: '-199999.50' })]));
+      });
+      botones()[0].click();
+      await estabilizar();
+
+      const mensaje = limpio(datosDelDialogo().mensaje);
+      expect(mensaje).toContain('Tiene $ 100.000,50 cobrados en abonos');
+      expect(mensaje).toContain('La caja de la turbo sube $ 199.999,50');
+      expect(mensaje).not.toContain('baja');
+      expect(viajes.eliminar).toHaveBeenCalledOnceWith('v-7', true);
+    });
+
+    it('un viaje sin cobros también dice cuánto vuelve a la caja (lo que el viaje sacó de ella)', async () => {
+      await armar();
+      botones()[1].click(); // viaje 2: cobrado 0, caja del viaje −300.000
+      await estabilizar();
+      expect(limpio(datosDelDialogo().mensaje)).toContain('La caja de la turbo sube $ 300.000');
+    });
+
+    it('un viaje creado por error (sin cobros ni plata de la caja) dice que no movió plata', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(pagina([viaje(9, { total_cobrado: '0', caja_del_viaje: '0' })]));
+      });
+      botones()[0].click();
+      await estabilizar();
+
+      const mensaje = limpio(datosDelDialogo().mensaje);
+      expect(mensaje).toContain('No movió plata de la caja: la caja de la turbo no cambia.');
+      expect(mensaje).not.toContain('lo cobrado es lo mismo');
+      expect(viajes.eliminar).toHaveBeenCalledOnceWith('v-9', false);
+    });
+
+    it('un viaje que todavía no sale no da cifra: la caja de hoy no lo cuenta', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(
+          pagina([viaje(10, { fecha_salida: '2099-01-15', total_cobrado: '0', caja_del_viaje: '-300000' })]),
+        );
+      });
+      botones()[0].click();
+      await estabilizar();
+
+      const mensaje = limpio(datosDelDialogo().mensaje);
+      expect(mensaje).toContain('Sale el 15/01/2099: la caja de hoy todavía no lo cuenta, así que no cambia.');
+      expect(mensaje).not.toMatch(/sube|baja/);
+    });
+
+    it('un viaje anulado no mueve la caja, y así lo dice', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(pagina([viaje(8, { estado: 'anulado', total_cobrado: '0', caja_del_viaje: '-400000' })]));
+      });
+      botones()[0].click();
+      await estabilizar();
+
+      const mensaje = limpio(datosDelDialogo().mensaje);
+      expect(mensaje).toContain('Está anulado: ya no cuenta en la caja de la turbo, así que la caja no cambia.');
+      expect(mensaje).not.toContain('sube');
+      expect(viajes.eliminar).toHaveBeenCalledOnceWith('v-8', false);
+    });
+
+    it('un servidor viejo (sin total_cobrado) no manda el borrado con abonos ni inventa cuánto se mueve la caja', async () => {
       await armar();
       botones()[2].click(); // viaje 3: sin el campo
       await estabilizar();
       expect(viajes.eliminar).toHaveBeenCalledOnceWith('v-3', false);
+      const mensaje = limpio(datosDelDialogo().mensaje);
+      expect(mensaje).toContain('El viaje deja de contar en la caja, la cartera y los resúmenes.');
+      expect(mensaje).not.toMatch(/baja|sube/);
     });
 
     it('si se cancela no se elimina nada ni se recarga', async () => {
@@ -464,6 +539,34 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(gastos).not.toContain('puso');
       // El viaje donde todo salió de la caja sigue sin marca (y uno de un servidor viejo tampoco).
       expect(fixture.nativeElement.querySelectorAll('.chip-puso').length).toBe(1);
+    });
+
+    it('la ayuda de los chips no afirma que HOY se deba esa plata (pudo devolverse después)', async () => {
+      await armar();
+      const chofer = componente.ayudaChip(CON_PLATA_AJENA, 'chofer');
+      const quesera = componente.ayudaChip(CON_PLATA_AJENA, 'quesera');
+      for (const ayuda of [chofer, quesera]) {
+        expect(ayuda).not.toContain('se la debe');
+        expect(ayuda).toContain('no salió de la caja');
+        expect(ayuda).toContain('«Caja y deudas»');
+      }
+      expect(chofer).toContain('El chofer puso esta plata de su bolsillo');
+      expect(quesera).toContain('La quesera puso esta plata directamente');
+      expect(componente.ayudaChip(CON_PLATA_AJENA, 'fiado')).toContain('Si ya se pagaron, se ve en «Caja y deudas»');
+    });
+
+    it('en un viaje anulado la ayuda dice que esa plata ya no cuenta en las deudas', async () => {
+      await armar();
+      const anulado = { ...CON_PLATA_AJENA, estado: 'anulado' };
+      expect(componente.ayudaChip(anulado, 'chofer')).toBe(
+        'Viaje anulado: lo que puso el chofer ya no cuenta en las deudas de la turbo',
+      );
+      expect(componente.ayudaChip(anulado, 'quesera')).toBe(
+        'Viaje anulado: lo que puso la quesera ya no cuenta en las deudas de la turbo',
+      );
+      expect(componente.ayudaChip(anulado, 'fiado')).toBe(
+        'Viaje anulado: lo que quedó fiado ya no cuenta en las deudas de la turbo',
+      );
     });
   });
 });

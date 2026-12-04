@@ -5,6 +5,8 @@ import { ApiService, ListOpts } from '../../core/api.service';
 import {
   AnalisisTransporte,
   CajaTurbo,
+  CuadreCaja,
+  CuadreCajaPayload,
   EstadoCajaTurbo,
   MovimientoTurbo,
   MovimientoTurboPayload,
@@ -51,13 +53,23 @@ export class CajaTurboService {
     });
   }
 
-  /** Préstamos, pagos, aportes y retiros de la cuenta de la turbo. */
+  /** Préstamos, pagos, aportes, retiros y ajustes con el banco de la cuenta de la turbo. */
   movimientos(opts: MovimientoTurboFiltro = {}): Observable<Page<MovimientoTurbo>> {
     return this.api.get<Page<MovimientoTurbo>>('/transporte/caja/movimientos', opts);
   }
 
   registrarMovimiento(payload: MovimientoTurboPayload): Observable<MovimientoTurbo> {
     return this.api.post<MovimientoTurbo>('/transporte/caja/movimientos', payload);
+  }
+
+  /**
+   * Cuadra la caja de un vehículo con lo que hay de verdad en el banco: el servidor anota la
+   * diferencia como un ajuste que solo mueve la caja (no toca la utilidad de los viajes ni las
+   * deudas). Si la caja que calcula ya no es `caja_vista` (alguien registró algo mientras tanto),
+   * lo rechaza con su mensaje.
+   */
+  cuadrar(payload: CuadreCajaPayload): Observable<CuadreCaja> {
+    return this.api.post<CuadreCaja>('/transporte/caja/cuadre', payload);
   }
 
   /** Borra un movimiento mal registrado (pide el permiso de eliminar). */

@@ -11,7 +11,7 @@ import {
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatCheckboxModule } from '@angular/material/checkbox';
-import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
@@ -23,15 +23,17 @@ import { ApiService } from '../../core/api.service';
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
 import { Cliente, Page, UnidadLinea, ViajeDetalle, ViajeServicio } from '../../core/models';
 import { ClientesService } from '../clientes/clientes.service';
+import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
-import { MoneyPipe } from '../../shared/pipes';
+import { MoneyPipe, pesosExactos } from '../../shared/pipes';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
 import {
   UNIDADES,
   UnidadInfo,
+  centavosDeLinea,
   infoUnidad,
   resumenDeProductos,
   totalDeLineas,
@@ -47,6 +49,17 @@ type GrupoProducto = FormGroup<{
   cantidad: FormControl<number | null>;
   precio: FormControl<number | null>;
 }>;
+
+/**
+ * La tarifa por kilo (dos decimales) que, multiplicada por esos kilos como lo hace el servidor
+ * (centavos enteros, mitades al par), da EXACTO ese valor; null si no hay ninguna. $500.000 en
+ * 800 kg son $625/kg; $100.000 en 3 kg no se reparte exacto.
+ */
+function tarifaExacta(kilos: number, valor: number | null): number | null {
+  if (!(kilos > 0) || valor === null || !(valor > 0)) return null;
+  const tarifa = Math.round((valor / kilos) * 100) / 100;
+  return tarifa > 0 && centavosDeLinea(kilos, tarifa) === Math.round(valor * 100) ? tarifa : null;
+}
 
 export interface ViajeServicioFormData {
   viaje: ViajeDetalle;
@@ -174,7 +187,9 @@ export interface ViajeServicioFormData {
 
         <mat-form-field>
           <mat-label>Kilos</mat-label>
-          <input matInput type="number" min="0" step="0.1" formControlName="kilos" />
+          <!-- appMiles con 2 decimales (los de la columna): «1.500» son mil quinientos kilos, como se
+               escribe la plata; en un type="number" ese punto era decimal y quedaban 1,5 kg. -->
+          <input matInput type="text" inputmode="decimal" appMiles [decimales]="2" formControlName="kilos" />
           <span matTextSuffix>kg</span>
           @if (!porKilo()) {
             <mat-hint>Opcional a precio fijo</mat-hint>
@@ -238,12 +253,13 @@ export interface ViajeServicioFormData {
                   @if (producto.controls.unidad.value !== 'fijo') {
                     <mat-form-field subscriptSizing="dynamic">
                       <mat-label>{{ unidadDe(producto).cantidad }}</mat-label>
+                      <!-- appMiles con 2 decimales: «1.500» cajas son mil quinientas, no 1,5. -->
                       <input
                         matInput
-                        type="number"
+                        type="text"
                         inputmode="decimal"
-                        min="0"
-                        step="any"
+                        appMiles
+                        [decimales]="2"
                         formControlName="cantidad"
                       />
                     </mat-form-field>
@@ -298,7 +314,7 @@ export interface ViajeServicioFormData {
 
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
-          <textarea matInput formControlName="observaciones" rows="2"></textarea>
+          <textarea matInput formControlName="observaciones" rows="2" maxlength="500"></textarea>
         </mat-form-field>
 
         @if (!data.servicio && !esInterno()) {
@@ -439,6 +455,7 @@ export class ViajeServicioFormDialog {
   private readonly vehiculosService = inject(VehiculosService);
   private readonly api = inject(ApiService);
   private readonly dialogRef = inject(MatDialogRef<ViajeServicioFormDialog>);
+  private readonly dialog = inject(MatDialog);
   private readonly snackbar = inject(MatSnackBar);
   private readonly clientesService = inject(ClientesService);
   private readonly anfitrion = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -597,10 +614,12 @@ export class ViajeServicioFormDialog {
   });
 
   constructor() {
-    firstValueFrom(
-      this.api.get<Page<Cliente>>('/clientes', { page_size: 100, estado: 'activo' }),
-    ).then((pagina) => {
-      this.clientes.set(pagina.items);
+    this.cargarClientes().then((lista) => {
+      // Si mientras cargaba se creó un cliente desde aquí, no se pierde de las opciones.
+      this.clientes.update((ya) => [
+        ...lista,
+        ...ya.filter((c) => !lista.some((l) => l.id === c.id)),
+      ]);
       const actual = this.form.controls.cliente_id.value;
       if (actual) {
         // Repinta el select buscable, que al construirse aún no tenía opciones.
@@ -662,9 +681,9 @@ export class ViajeServicioFormDialog {
     const porKilo = valores.es_interno || valores.tipo_cobro === 'por_kilo';
     const control = this.form.controls.valor_total;
     if (porKilo) {
-      const kilos = Number(valores.kilos || 0);
-      const tarifa = Number(valores.tarifa_kilo || 0);
-      control.setValue(Math.round(kilos * tarifa * 100) / 100, { emitEvent: false });
+      // La MISMA cuenta del servidor (centavos enteros, mitades al par): con Math.round sobre la
+      // coma flotante, 1.250,5 kg × $35,25 se veía $44.080,13 y se guardaba $44.080,12.
+      control.setValue(valorDeLinea(valores.kilos, valores.tarifa_kilo), { emitEvent: false });
       if (control.enabled) control.disable({ emitEvent: false });
     } else if (control.disabled) {
       control.enable({ emitEvent: false });
@@ -772,21 +791,86 @@ export class ViajeServicioFormDialog {
   /**
    * Un flete de antes (un solo renglón) pasa a la lista de productos con lo que ya tenía: por kilo
    * queda como un producto en kilos (mismo valor), a precio fijo como un valor fijo.
+   *
+   * LOS KILOS ANOTADOS A PRECIO FIJO no se botan callados: un producto de «valor fijo» no lleva
+   * kilos, y el servidor solo cuenta los kilos de los productos en kilos, así que se saldrían de los
+   * kilos transportados del resumen. Si el valor se reparte EXACTO en esos kilos (una tarifa con
+   * centavos que, multiplicada como la multiplica el servidor, da el mismo valor), queda como un
+   * producto en kilos: mismo valor y mismos kilos. Si no, se pregunta diciendo lo que va a pasar.
    */
   pasarAProductos(): void {
     const v = this.form.getRawValue();
     const porKilo = v.tipo_cobro === 'por_kilo';
+    if (porKilo) {
+      const cantidad = Number(v.kilos) || null;
+      this.convertirAProductos(v.descripcion, 'kg', cantidad, Number(v.tarifa_kilo) || null);
+      return;
+    }
+    const valor = Number(v.valor_total) || null;
+    const kilos = Number(v.kilos) > 0 ? Number(v.kilos) : 0;
+    if (kilos === 0) {
+      this.convertirAProductos(v.descripcion, 'fijo', null, valor);
+      return;
+    }
+    const tarifa = tarifaExacta(kilos, valor);
+    if (tarifa !== null) {
+      this.convertirAProductos(v.descripcion, 'kg', kilos, tarifa);
+      return;
+    }
+    const kg = `${kilos.toLocaleString('es-CO', { maximumFractionDigits: 2 })} kg`;
+    this.dialog
+      .open(ConfirmDialog, {
+        data: {
+          titulo: 'Pasar a varios productos',
+          mensaje:
+            `Este flete a precio fijo (${pesosExactos(valor)}) tiene ${kg} anotados, y ese valor no da ` +
+            `una tarifa exacta por kilo. Como producto de «valor fijo» no lleva kilos: al guardar, esos ` +
+            `${kg} dejan de contarse en los kilos transportados del resumen. El valor del flete no ` +
+            'cambia. ¿Pasarlo a varios productos de todos modos?',
+          accion: 'Pasar sin los kilos',
+          peligro: false,
+        },
+      })
+      .afterClosed()
+      .subscribe((confirmado) => {
+        if (confirmado) this.convertirAProductos(v.descripcion, 'fijo', null, valor);
+      });
+  }
+
+  /** Cambia el renglón de antes por un solo producto y abre la lista de productos. */
+  private convertirAProductos(
+    descripcion: string,
+    unidad: UnidadLinea,
+    cantidad: number | null,
+    precio: number | null,
+  ): void {
     this.lineas.clear({ emitEvent: false });
-    this.lineas.push(
-      this.crearProducto({
-        descripcion: v.descripcion,
-        unidad: porKilo ? 'kg' : 'fijo',
-        cantidad: porKilo ? Number(v.kilos) || null : null,
-        precio: porKilo ? Number(v.tarifa_kilo) || null : Number(v.valor_total) || null,
-      }),
-    );
+    this.lineas.push(this.crearProducto({ descripcion, unidad, cantidad, precio }));
     this.pasoAProductos.set(true);
     this.form.markAsDirty();
+  }
+
+  /**
+   * TODOS los clientes activos del directorio, página por página. Con una sola página de 100 los
+   * más antiguos (el servidor ordena del más nuevo al más viejo) no salían en el selector: no se
+   * les podía dejar un flete a crédito y «Crear cliente nuevo» los duplicaba.
+   */
+  private async cargarClientes(): Promise<Cliente[]> {
+    const todos: Cliente[] = [];
+    const vistos = new Set<string>();
+    for (let page = 1; ; page++) {
+      const pagina = await firstValueFrom(
+        this.api.get<Page<Cliente>>('/clientes', { page, page_size: 200, estado: 'activo' }),
+      );
+      for (const c of pagina.items) {
+        if (!vistos.has(c.id)) {
+          vistos.add(c.id);
+          todos.push(c);
+        }
+      }
+      // `pages` puede faltar (o venir en 0 sin clientes): entonces no hay más que pedir.
+      if (pagina.items.length === 0 || page >= (pagina.pages ?? 1)) return todos;
+    }
   }
 
   abrirNuevoCliente(): void {
@@ -826,21 +910,39 @@ export class ViajeServicioFormDialog {
   /**
    * Crea el cliente en el directorio (solo el nombre es obligatorio) y lo agrega a la lista de
    * opciones. Si ya hay uno con ese mismo nombre (sin importar mayúsculas ni espacios de más) NO se
-   * duplica: se usa el que ya estaba. Devuelve `null` si no se pudo, avisando el motivo.
+   * duplica: se usa el que ya estaba. Se pregunta también al SERVIDOR, no solo a la lista de la
+   * pantalla (que pudo no haber terminado de cargar), porque el servidor no frena un nombre repetido
+   * y un cliente duplicado parte su cartera en dos. Devuelve `null` si no se pudo, avisando el motivo.
    */
   private async crearEnElDirectorio(nombre: string): Promise<Cliente | null> {
     const limpio = nombre.trim().replace(/\s+/g, ' ');
     if (limpio.length < 2) return null;
-    const igual = (c: Cliente) => c.nombre.trim().toLowerCase() === limpio.toLowerCase();
-    const existente = this.clientes().find(igual);
-    if (existente) {
-      this.snackbar.open(`«${existente.nombre}» ya estaba en el directorio: lo elegí`, 'OK', {
+    const igual = (c: Cliente) =>
+      c.nombre.trim().replace(/\s+/g, ' ').toLowerCase() === limpio.toLowerCase();
+    const yaEstaba = (cliente: Cliente): Cliente => {
+      this.snackbar.open(`«${cliente.nombre}» ya estaba en el directorio: lo elegí`, 'OK', {
         duration: 4000,
       });
-      return existente;
-    }
+      return cliente;
+    };
+    const existente = this.clientes().find(igual);
+    if (existente) return yaEstaba(existente);
     this.creandoEnCurso.set(true);
     try {
+      const enServidor = await firstValueFrom(
+        this.api.get<Page<Cliente>>('/clientes', {
+          search: limpio,
+          estado: 'activo',
+          page_size: 200,
+        }),
+      );
+      const delServidor = enServidor.items.find(igual);
+      if (delServidor) {
+        this.clientes.update((lista) =>
+          lista.some((c) => c.id === delServidor.id) ? lista : [...lista, delServidor],
+        );
+        return yaEstaba(delServidor);
+      }
       const nuevo = await firstValueFrom(this.clientesService.create({ nombre: limpio }));
       this.clientes.update((lista) =>
         [...lista, nuevo].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),

@@ -22,7 +22,7 @@ import { EstadoChip } from '../../shared/estado-chip';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { PageHeader } from '../../shared/page-header';
 import { CantidadPipe, MoneyPipe } from '../../shared/pipes';
-import { avisarErrorAlGuardar } from '../../shared/errores-ui';
+import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { ESTILOS_BARRA_FILTROS, ESTILOS_TABLAS } from './estilos-transporte';
 import { VehiculoDetailDialog } from './vehiculo-detail.dialog';
 import { VehiculoFormDialog } from './vehiculo-form.dialog';
@@ -87,6 +87,11 @@ export class VehiculoListPage implements OnInit {
   readonly filas = signal<Vehiculo[]>([]);
   readonly total = signal(0);
   readonly cargando = signal(false);
+  /**
+   * Mensaje de la consulta fallida. Mientras esté puesto NO se muestra el
+   * estado vacío: un fallo de red no es lo mismo que no tener vehículos.
+   */
+  readonly errorCarga = signal<string | null>(null);
   readonly page = signal(1);
   readonly pageSize = signal(20);
 
@@ -160,6 +165,7 @@ export class VehiculoListPage implements OnInit {
 
   async cargar(): Promise<void> {
     this.cargando.set(true);
+    this.errorCarga.set(null);
     try {
       const respuesta = await firstValueFrom(
         this.servicio.list({
@@ -171,6 +177,16 @@ export class VehiculoListPage implements OnInit {
       );
       this.filas.set(respuesta.items);
       this.total.set(respuesta.total);
+    } catch (err) {
+      // Se limpia lo anterior: las filas del filtro de antes se leerían como el resultado nuevo.
+      this.filas.set([]);
+      this.total.set(0);
+      this.errorCarga.set(
+        detalleDeError(
+          err,
+          'No se pudieron cargar los vehículos. Revise la conexión e intente de nuevo.',
+        ),
+      );
     } finally {
       this.cargando.set(false);
     }
@@ -218,7 +234,13 @@ export class VehiculoListPage implements OnInit {
       .open(ConfirmDialog, {
         data: {
           titulo: 'Eliminar vehículo',
-          mensaje: `¿Eliminar el vehículo "${item.placa}"? Solo es posible si no tiene viajes registrados; el registro quedará inactivo.`,
+          // Las mismas condiciones que revisa el backend: un vehículo con plata registrada no se
+          // borra, porque esa plata seguiría contando en la caja sin vehículo que la explique.
+          mensaje:
+            `¿Eliminar el vehículo "${item.placa}"? Solo es posible si no tiene viajes, ` +
+            'movimientos de caja (préstamos, pagos, aportes, retiros o ajustes) ni gastos, ' +
+            'mantenimientos o documentos con valor; si los tiene, primero hay que eliminarlos. ' +
+            'El registro quedará inactivo.',
         },
       })
       .afterClosed()

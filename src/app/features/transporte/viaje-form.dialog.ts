@@ -72,13 +72,15 @@ export interface ViajeFormData {
         </mat-form-field>
         <mat-form-field>
           <mat-label>Odómetro de salida</mat-label>
-          <input matInput type="number" min="0" step="1" formControlName="odometro_salida" />
+          <!-- appMiles (km enteros): «130.000» son ciento treinta mil km, como se escribe todo lo demás.
+               En un type="number" ese punto era decimal y se guardaban 130 km. -->
+          <input matInput type="text" inputmode="numeric" appMiles formControlName="odometro_salida" />
           <span matTextSuffix>km</span>
           <mat-hint>Se sugiere el actual del vehículo</mat-hint>
         </mat-form-field>
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
-          <textarea matInput formControlName="observaciones" rows="2"></textarea>
+          <textarea matInput formControlName="observaciones" rows="2" maxlength="500"></textarea>
         </mat-form-field>
       </form>
     </mat-dialog-content>

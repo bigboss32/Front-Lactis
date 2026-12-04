@@ -1,0 +1,186 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { NoopAnimationsModule } from '@angular/platform-browser/animations';
+import { Observable, Subject, of } from 'rxjs';
+
+import { Vehiculo } from '../../core/models';
+import { VehiculoFormDialog } from './vehiculo-form.dialog';
+import { VehiculosService } from './vehiculos.service';
+
+/**
+ * El formulario del vehículo no puede mandar lo que el servidor siempre rechaza (nombre de más de
+ * 80, capacidad en cero, observaciones de más de 500), ni pisar el odómetro con el de la lista ya
+ * cargada: lo suben solos los viajes que se finalizan, y al editar la tarifa no se puede devolver.
+ */
+
+const VEHICULO: Vehiculo = {
+  id: 'veh-1',
+  empresa_id: 'emp-1',
+  estado: 'activo',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  placa: 'ABC123',
+  nombre: 'La turbo',
+  marca: null,
+  linea: null,
+  anio: null,
+  capacidad_kg: '5000',
+  tarifa_kilo: '150',
+  odometro_actual: '120000',
+  observaciones: null,
+};
+
+class VehiculosFalso {
+  create = jasmine.createSpy('create').and.callFake((): Observable<Vehiculo> => of(VEHICULO));
+  update = jasmine.createSpy('update').and.callFake((): Observable<Vehiculo> => of(VEHICULO));
+}
+
+describe('VehiculoFormDialog', () => {
+  let fixture: ComponentFixture<VehiculoFormDialog>;
+  let dialogo: VehiculoFormDialog;
+  let vehiculos: VehiculosFalso;
+  let cerrar: jasmine.Spy;
+
+  const estabilizar = async (): Promise<void> => {
+    for (let i = 0; i < 3; i++) {
+      fixture.detectChanges();
+      await fixture.whenStable();
+    }
+    fixture.detectChanges();
+  };
+
+  const abrir = async (data: { item?: Vehiculo } | null): Promise<void> => {
+    vehiculos = new VehiculosFalso();
+    cerrar = jasmine.createSpy('close');
+    await TestBed.configureTestingModule({
+      imports: [VehiculoFormDialog, NoopAnimationsModule],
+      providers: [
+        { provide: MAT_DIALOG_DATA, useValue: data },
+        {
+          provide: MatDialogRef,
+          useValue: {
+            disableClose: false,
+            backdropClick: () => new Subject<MouseEvent>().asObservable(),
+            keydownEvents: () => new Subject<KeyboardEvent>().asObservable(),
+            close: cerrar,
+          },
+        },
+        { provide: MatSnackBar, useValue: { open: jasmine.createSpy('open') } },
+        { provide: VehiculosService, useValue: vehiculos },
+      ],
+    }).compileComponents();
+    fixture = TestBed.createComponent(VehiculoFormDialog);
+    dialogo = fixture.componentInstance;
+    await estabilizar();
+  };
+
+  const campo = (control: string): HTMLInputElement =>
+    fixture.nativeElement.querySelector(`input[formcontrolname="${control}"]`) as HTMLInputElement;
+
+  /** Escribe en el campo como lo hace el usuario (pasa por la directiva de miles, si la hay). */
+  const escribir = async (control: string, texto: string): Promise<void> => {
+    const input = campo(control);
+    input.value = texto;
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('blur'));
+    await estabilizar();
+  };
+
+  const botonGuardar = (): HTMLButtonElement =>
+    fixture.nativeElement.querySelector('button[type="submit"]') as HTMLButtonElement;
+
+  describe('el odómetro al editar', () => {
+    it('editar solo la tarifa NO manda el odómetro: no se devuelve el que subió un viaje', async () => {
+      await abrir({ item: VEHICULO });
+      dialogo.form.controls.tarifa_kilo.setValue(1300);
+      dialogo.form.controls.tarifa_kilo.markAsDirty();
+
+      await dialogo.guardar();
+
+      expect(vehiculos.update).toHaveBeenCalledTimes(1);
+      const [id, cuerpo] = vehiculos.update.calls.mostRecent().args;
+      expect(id).toBe('veh-1');
+      expect(cuerpo.tarifa_kilo).toBe(1300);
+      expect('odometro_actual' in cuerpo).toBeFalse();
+      expect(cerrar).toHaveBeenCalledWith(true);
+    });
+
+    it('si el usuario lo corrige aquí, sí se manda (es la corrección manual)', async () => {
+      await abrir({ item: VEHICULO });
+      await escribir('odometro_actual', '119.500');
+
+      await dialogo.guardar();
+
+      expect(vehiculos.update.calls.mostRecent().args[1].odometro_actual).toBe(119500);
+    });
+
+    it('al crear siempre se manda, aunque no se toque', async () => {
+      await abrir(null);
+      dialogo.form.controls.placa.setValue('XYZ987');
+      await estabilizar();
+
+      await dialogo.guardar();
+
+      expect(vehiculos.create.calls.mostRecent().args[0].odometro_actual).toBe(0);
+    });
+
+    it('«130.000» son ciento treinta mil km, como en la plata (no 130 con decimales)', async () => {
+      await abrir(null);
+      dialogo.form.controls.placa.setValue('XYZ987');
+      await escribir('odometro_actual', '130.000');
+
+      expect(dialogo.form.controls.odometro_actual.value).toBe(130000);
+      expect(campo('odometro_actual').value).toBe('130.000');
+      await dialogo.guardar();
+      expect(vehiculos.create.calls.mostRecent().args[0].odometro_actual).toBe(130000);
+    });
+
+    it('vaciarlo no deja guardar: no se manda un cero callado', async () => {
+      await abrir({ item: VEHICULO });
+      await escribir('odometro_actual', '');
+
+      expect(dialogo.form.controls.odometro_actual.value).toBeNull();
+      expect(botonGuardar().disabled).toBeTrue();
+      await dialogo.guardar();
+      expect(vehiculos.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('lo mismo que acepta el servidor', () => {
+    it('capacidad en cero no deja guardar; vacía viaja como «sin capacidad»', async () => {
+      await abrir({ item: VEHICULO });
+
+      dialogo.form.controls.capacidad_kg.setValue(0);
+      await estabilizar();
+      expect(dialogo.form.controls.capacidad_kg.hasError('min')).toBeTrue();
+      expect(botonGuardar().disabled).toBeTrue();
+
+      dialogo.form.controls.capacidad_kg.setValue(null);
+      await estabilizar();
+      expect(botonGuardar().disabled).toBeFalse();
+      await dialogo.guardar();
+      expect(vehiculos.update.calls.mostRecent().args[1].capacidad_kg).toBeNull();
+    });
+
+    it('el nombre admite 80 caracteres y las observaciones 500: con más no deja guardar', async () => {
+      await abrir({ item: VEHICULO });
+
+      dialogo.form.controls.nombre.setValue('n'.repeat(80));
+      dialogo.form.controls.observaciones.setValue('o'.repeat(500));
+      await estabilizar();
+      expect(botonGuardar().disabled).toBeFalse();
+
+      dialogo.form.controls.nombre.setValue('n'.repeat(81));
+      await estabilizar();
+      expect(dialogo.form.controls.nombre.hasError('maxlength')).toBeTrue();
+      expect(botonGuardar().disabled).toBeTrue();
+
+      dialogo.form.controls.nombre.setValue('La turbo');
+      dialogo.form.controls.observaciones.setValue('o'.repeat(501));
+      await estabilizar();
+      expect(dialogo.form.controls.observaciones.hasError('maxlength')).toBeTrue();
+      expect(botonGuardar().disabled).toBeTrue();
+    });
+  });
+});

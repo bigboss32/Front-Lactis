@@ -11,6 +11,7 @@ import { Observable, Subject, of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import {
   CajaTurbo,
+  CuadreCaja,
   DeudaTurbo,
   MovimientoTurbo,
   Page,
@@ -18,10 +19,11 @@ import {
 } from '../../core/models';
 import { AppChart } from '../../shared/chart';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
-import { dateToIso, hoyDate } from '../../shared/date-utils';
+import { comoFecha, dateToIso, hoyDate } from '../../shared/date-utils';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { CajaTurboPage } from './caja-turbo.page';
 import { CajaTurboService } from './caja.service';
+import { CuadreCajaDialog } from './cuadre-caja.dialog';
 import { MovimientoFormDialog } from './movimiento-form.dialog';
 import { VehiculosService } from './vehiculos.service';
 
@@ -151,15 +153,29 @@ describe('CajaTurboPage', () => {
   let dialogoAbierto: jasmine.Spy;
   let avisar: jasmine.Spy;
   /** Lo que responde cada diálogo al cerrarse. */
-  let alCerrar: { movimiento: MovimientoTurbo | undefined; confirmar: boolean };
+  let alCerrar: {
+    movimiento: MovimientoTurbo | undefined;
+    confirmar: boolean;
+    cuadre: CuadreCaja | undefined;
+  };
+  /** ¿El usuario tiene transporte:crear? (Los demás permisos, siempre.) Se cambia ANTES de `armar`. */
+  let puedeCrear: boolean;
+  beforeEach(() => (puedeCrear = true));
 
   const armar = async (preparar?: (s: ServicioFalso) => void): Promise<void> => {
     servicio = new ServicioFalso();
     preparar?.(servicio);
-    alCerrar = { movimiento: undefined, confirmar: true };
+    alCerrar = { movimiento: undefined, confirmar: true, cuadre: undefined };
     avisar = jasmine.createSpy('open');
     dialogoAbierto = jasmine.createSpy('open').and.callFake((cual: unknown) => ({
-      afterClosed: () => of(cual === ConfirmDialog ? alCerrar.confirmar : alCerrar.movimiento),
+      afterClosed: () =>
+        of(
+          cual === ConfirmDialog
+            ? alCerrar.confirmar
+            : cual === CuadreCajaDialog
+              ? alCerrar.cuadre
+              : alCerrar.movimiento,
+        ),
     }));
     TestBed.overrideComponent(CajaTurboPage, {
       remove: { imports: [AppChart] },
@@ -181,7 +197,11 @@ describe('CajaTurboPage', () => {
         { provide: EstadoFiltrosService, useValue: { vincular: () => {} } },
         {
           provide: AuthService,
-          useValue: { hasPermission: () => true, perfil: () => null, esSuperadmin: () => false },
+          useValue: {
+            hasPermission: (_modulo: string, accion?: string) => accion !== 'crear' || puedeCrear,
+            perfil: () => null,
+            esSuperadmin: () => false,
+          },
         },
       ],
     }).compileComponents();
@@ -462,6 +482,78 @@ describe('CajaTurboPage', () => {
     expect(avisar).toHaveBeenCalledWith('Movimiento registrado', 'OK', jasmine.anything());
   });
 
+  it('un movimiento de OTRO vehículo que el de la pantalla no mueve las fechas ni promete que se vea', async () => {
+    await armar();
+    componente.vehiculoId.setValue('veh-1');
+    componente.hasta.setValue(new Date(2026, 2, 31));
+    componente.desde.setValue(new Date(2026, 2, 1));
+    await estabilizar();
+
+    alCerrar.movimiento = { ...MOVIMIENTO, vehiculo_id: 'veh-2', vehiculo_placa: 'XYZ789', fecha: '2026-04-05' };
+    componente.registrarPrestamo();
+    await estabilizar();
+
+    // Con ninguna fecha saldría: es de otro vehículo.
+    expect(dateToIso(componente.desde.value)).toBe('2026-03-01');
+    expect(dateToIso(componente.hasta.value)).toBe('2026-03-31');
+    expect(avisar.calls.mostRecent().args[0]).toBe(
+      'Movimiento registrado. No sale aquí: es de XYZ789 y la pantalla está mostrando otro vehículo.',
+    );
+  });
+
+  it('si los filtros de la lista lo esconden, amplía el período pero no promete que se vea', async () => {
+    await armar();
+    componente.hasta.setValue(new Date(2026, 2, 31));
+    componente.desde.setValue(new Date(2026, 2, 1));
+    componente.tipo.setValue('pago');
+    await estabilizar();
+
+    alCerrar.movimiento = { ...MOVIMIENTO, fecha: '2026-04-05' }; // un préstamo
+    componente.registrarPrestamo();
+    await estabilizar();
+
+    expect(dateToIso(componente.hasta.value)).toBe('2026-04-05');
+    expect(avisar.calls.mostRecent().args[0]).toBe(
+      'Movimiento registrado con fecha 05/04/2026: se amplió el período, pero los filtros de la lista lo esconden.',
+    );
+  });
+
+  it('dentro del período y escondido por la búsqueda: lo dice y recarga', async () => {
+    await armar();
+    componente.hasta.setValue(new Date(2026, 2, 31));
+    componente.desde.setValue(new Date(2026, 2, 1));
+    componente.buscar.setValue('gasolina');
+    await estabilizar();
+    const antes = servicio.caja.calls.count();
+
+    alCerrar.movimiento = { ...MOVIMIENTO, fecha: '2026-03-02' }; // «Arreglo de la llanta», de Yojan
+    componente.registrarPrestamo();
+    await estabilizar();
+
+    expect(servicio.caja.calls.count()).toBe(antes + 1);
+    expect(avisar.calls.mostRecent().args[0]).toBe('Movimiento registrado. Los filtros de la lista lo esconden.');
+  });
+
+  it('con filtros que sí lo dejan ver (mismo vehículo, tipo, quién y búsqueda) promete que se ve', async () => {
+    await armar();
+    componente.vehiculoId.setValue('veh-1');
+    componente.hasta.setValue(new Date(2026, 2, 31));
+    componente.desde.setValue(new Date(2026, 2, 10));
+    componente.tipo.setValue('prestamo');
+    componente.contraparte.setValue('conductor');
+    componente.buscar.setValue('YOJAN'); // el servidor busca sin importar mayúsculas
+    await estabilizar();
+
+    alCerrar.movimiento = { ...MOVIMIENTO, fecha: '2026-03-02' };
+    componente.registrarPrestamo();
+    await estabilizar();
+
+    expect(dateToIso(componente.desde.value)).toBe('2026-03-02');
+    expect(avisar.calls.mostRecent().args[0]).toBe(
+      'Movimiento registrado con fecha 02/03/2026: se amplió el período para que lo vea.',
+    );
+  });
+
   it('si se cierra el diálogo sin registrar nada, no se vuelve a consultar', async () => {
     await armar();
     const consultasAntes = servicio.caja.calls.count();
@@ -593,9 +685,29 @@ describe('CajaTurboPage', () => {
     expect(mensaje).toContain('$ 120.000');
     expect(mensaje).toContain('02/03/2026');
     expect(mensaje).toContain('Yojan Pérez');
-    expect(mensaje).toContain('cambia la caja');
+    expect(mensaje).toContain('Esto cambia la caja y lo que debe la turbo.');
     expect(servicio.eliminarMovimiento).toHaveBeenCalledOnceWith('mov-1');
     expect(servicio.caja.calls.count()).toBe(consultasAntes + 1);
+  });
+
+  it('borrar un pago también avisa que cambia lo que debe la turbo', async () => {
+    await armar();
+    componente.eliminar({ ...MOVIMIENTO, tipo: 'pago' });
+    await estabilizar();
+    const mensaje = limpio(dialogoAbierto.calls.mostRecent().args[1].data.mensaje);
+    expect(mensaje).toContain('Esto cambia la caja y lo que debe la turbo.');
+  });
+
+  it('borrar un aporte o un retiro solo cambia la caja: no dice que cambia lo que debe la turbo', async () => {
+    await armar();
+    for (const tipo of ['aporte', 'retiro']) {
+      componente.eliminar({ ...MOVIMIENTO, tipo, contraparte: 'quesera', contraparte_nombre: null });
+      await estabilizar();
+      const mensaje = limpio(dialogoAbierto.calls.mostRecent().args[1].data.mensaje);
+      expect(mensaje).toContain(`Se borrará el ${tipo} de $ 120.000 del 02/03/2026 (La quesera).`);
+      expect(mensaje).toContain('Esto cambia la caja; no cambia lo que debe la turbo.');
+      expect(mensaje).not.toContain('y lo que debe la turbo');
+    }
   });
 
   it('si no confirma, no elimina nada', async () => {
@@ -623,5 +735,268 @@ describe('CajaTurboPage', () => {
     await estabilizar();
     expect(avisar.calls.mostRecent().args[0]).toBe('Ese pago ya no se puede borrar.');
     expect(servicio.caja.calls.count()).toBe(consultasAntes);
+  });
+
+  describe('cuadrar con el banco', () => {
+    const AJUSTE_ENTRA: MovimientoTurbo = {
+      ...MOVIMIENTO,
+      id: 'mov-entra',
+      tipo: 'ajuste_entra',
+      contraparte: 'ninguna',
+      contraparte_nombre: null,
+      valor: '20000.50',
+      metodo: 'ajuste',
+      concepto: 'Ajuste para cuadrar con el banco: en el banco había $ 870.000,50 y Lactis decía $ 850.000',
+    };
+    const AJUSTE_SALE: MovimientoTurbo = {
+      ...AJUSTE_ENTRA,
+      id: 'mov-sale',
+      tipo: 'ajuste_sale',
+      valor: '70000',
+      concepto: null,
+    };
+
+    /** El mismo período con un ajuste que metió 20.000,50 y otro que sacó 70.000. */
+    const CON_AJUSTES = cajaCon([QUESERA, YOJAN, PEDRO], {
+      entradas: {
+        cobros_fletes: '800000', prestamos: '300000', aportes: '0', ajustes: '20000.50', total: '1120000.50',
+      },
+      salidas: {
+        gastos: '200000',
+        pago_conductores: '100000',
+        mantenimientos: '0',
+        documentos: '0',
+        pagos_deudas: '50000',
+        retiros: '0',
+        ajustes: '70000',
+        total: '420000',
+      },
+      variacion: '700000.50',
+      caja_final: '800000.50',
+    });
+
+    /** Los valores de todos los renglones con ese rótulo (las entradas primero, luego las salidas). */
+    const valoresDelFlujo = (rotulo: string): string[] =>
+      (Array.from(fixture.nativeElement.querySelectorAll('table.flujo tr')) as HTMLElement[])
+        .filter((tr) => limpio(tr.querySelector('th')?.textContent ?? null) === rotulo)
+        .map((tr) => limpio(tr.querySelector('td')?.textContent ?? null));
+
+    /** Los valores de los renglones de un grupo («Entradas» o «Salidas») hasta su total, en centavos. */
+    const centavosDelGrupo = (grupo: string): number => {
+      const filas = Array.from(fixture.nativeElement.querySelectorAll('table.flujo tr')) as HTMLElement[];
+      const desde = filas.findIndex((tr) => limpio(tr.textContent) === grupo);
+      let suma = 0;
+      for (const tr of filas.slice(desde + 1)) {
+        if (tr.classList.contains('subtotal')) break;
+        const valor = limpio(tr.querySelector('td')?.textContent ?? null)
+          .replace(/[^\d,-]/g, '')
+          .replace(',', '.');
+        suma += Math.round(Number(valor) * 100);
+      }
+      return suma;
+    };
+
+    it('un servidor de antes del cuadre (sin «ajustes»): el flujo es el de siempre y cuadra', async () => {
+      await armar();
+      expect(valoresDelFlujo('Ajustes para cuadrar con el banco')).toEqual([]);
+      expect(valorDelFlujo('Total entradas')).toBe('+ $ 1.100.000');
+      expect(valorDelFlujo('Total salidas')).toBe('− $ 350.000');
+      expect(centavosDelGrupo('Entradas')).toBe(110000000);
+      expect(centavosDelGrupo('Salidas')).toBe(35000000);
+      expect(texto()).not.toContain('No cuadra');
+      expect(texto()).not.toContain('Los ajustes para cuadrar con el banco solo mueven la caja');
+    });
+
+    it('con ajustes: un renglón en entradas y otro en salidas, y cada lado suma exacto su total', async () => {
+      await armar((s) => (s.respuestaCaja = of(CON_AJUSTES)));
+      expect(valoresDelFlujo('Ajustes para cuadrar con el banco')).toEqual(['$ 20.000,50', '$ 70.000']);
+      expect(valorDelFlujo('Total entradas')).toBe('+ $ 1.120.000,50');
+      expect(valorDelFlujo('Total salidas')).toBe('− $ 420.000');
+      expect(centavosDelGrupo('Entradas')).toBe(112000050);
+      expect(centavosDelGrupo('Salidas')).toBe(42000000);
+      // 100.000 + 1.120.000,50 − 420.000 = 800.000,50
+      expect(valorDelFlujo('Caja al final')).toBe('$ 800.000,50');
+      expect(texto()).not.toContain('No cuadra');
+      expect(texto()).toContain(
+        'Los ajustes para cuadrar con el banco solo mueven la caja: no cuentan en la utilidad de los viajes ni en lo que debe la turbo.',
+      );
+    });
+
+    it('con ajustes en cero no muestra su renglón ni la nota de los ajustes', async () => {
+      await armar((s) => {
+        const base = cajaCon([QUESERA]);
+        s.respuestaCaja = of({
+          ...base,
+          entradas: { ...base.entradas, ajustes: '0.00' },
+          salidas: { ...base.salidas, ajustes: '0.00' },
+        });
+      });
+      expect(valoresDelFlujo('Ajustes para cuadrar con el banco')).toEqual([]);
+      expect(texto()).not.toContain('Los ajustes para cuadrar con el banco solo mueven la caja');
+      expect(texto()).not.toContain('No cuadra');
+    });
+
+    it('si los renglones no suman el total que manda el servidor, lo dice', async () => {
+      await armar((s) => {
+        const base = cajaCon([QUESERA]);
+        // Un total que incluye unos ajustes que no vinieron desglosados.
+        s.respuestaCaja = of({ ...base, entradas: { ...base.entradas, total: '1120000' } });
+      });
+      expect(texto()).toContain('No cuadra: los renglones de las entradas no suman el total.');
+      expect(texto()).not.toContain('No cuadra: los renglones de las salidas');
+    });
+
+    it('el supuesto de la pantalla dice que, si el banco dice otra cosa, se puede cuadrar', async () => {
+      await armar();
+      expect(texto()).toContain(
+        'La caja es lo que debería haber según lo registrado. Si en el banco hay otra cifra, falta registrar algo',
+      );
+      expect(texto()).toContain('se puede «Cuadrar con el banco»');
+    });
+
+    it('a quien solo consulta no le aconseja registrar ni cuadrar: no tiene esos botones', async () => {
+      puedeCrear = false;
+      await armar();
+      const t = texto();
+      expect(fixture.nativeElement.querySelector('button.boton-cuadrar')).toBeNull();
+      expect(fixture.nativeElement.querySelector('button[aria-label="Otros movimientos"]')).toBeNull();
+      expect(t).toContain(
+        'La caja es lo que debería haber según lo registrado. Si en el banco hay otra cifra, falta ' +
+          'registrar algo: avísele a quien registra los movimientos de la turbo.',
+      );
+      expect(t).not.toContain('Cuadrar con el banco');
+      expect(t).not.toContain('(un gasto, un préstamo, un retiro)');
+    });
+
+    it('«Cuadrar con el banco» abre el diálogo con el vehículo del filtro; al guardar avisa y recarga', async () => {
+      await armar();
+      componente.vehiculoId.setValue('veh-1');
+      await estabilizar();
+      const consultasAntes = servicio.caja.calls.count();
+      alCerrar.cuadre = {
+        movimiento: { ...AJUSTE_SALE, fecha: dateToIso(hoyDate()) },
+        caja_antes: '520000',
+        saldo_real: '450000',
+        diferencia: '-70000',
+        caja_despues: '450000.00',
+      };
+
+      (fixture.nativeElement.querySelector('button.boton-cuadrar') as HTMLButtonElement).click();
+      await estabilizar();
+
+      const [cual, config] = dialogoAbierto.calls.mostRecent().args;
+      expect(cual).toBe(CuadreCajaDialog);
+      expect(config.data).toEqual({ vehiculoId: 'veh-1' });
+      expect(limpio(avisar.calls.mostRecent().args[0])).toBe(
+        `Ajuste anotado: la caja de ABC123 quedó en $ 450.000 al ${comoFecha(dateToIso(hoyDate()))}.`,
+      );
+      expect(servicio.caja.calls.count()).toBe(consultasAntes + 1);
+    });
+
+    it('un ajuste fechado antes del período amplía «Desde» para que se vea', async () => {
+      await armar();
+      componente.desde.setValue(new Date(2026, 2, 10));
+      componente.hasta.setValue(new Date(2026, 2, 31));
+      await estabilizar();
+      alCerrar.cuadre = {
+        movimiento: { ...AJUSTE_SALE, fecha: '2026-03-02' },
+        caja_antes: '520000',
+        saldo_real: '450000',
+        diferencia: '-70000',
+        caja_despues: '450000',
+      };
+      componente.cuadrarConElBanco();
+      await estabilizar();
+      expect(dateToIso(componente.desde.value)).toBe('2026-03-02');
+      expect(avisar.calls.mostRecent().args[0]).toBe(
+        'Ajuste anotado con fecha 02/03/2026: se amplió el período para que lo vea.',
+      );
+    });
+
+    it('un ajuste no es de nadie: con «Con quién» puesto no promete que se vea en la lista', async () => {
+      await armar();
+      componente.desde.setValue(new Date(2026, 2, 10));
+      componente.hasta.setValue(new Date(2026, 2, 31));
+      componente.contraparte.setValue('quesera');
+      await estabilizar();
+      alCerrar.cuadre = {
+        movimiento: { ...AJUSTE_SALE, fecha: '2026-03-02' },
+        caja_antes: '520000',
+        saldo_real: '450000',
+        diferencia: '-70000',
+        caja_despues: '450000',
+      };
+      componente.cuadrarConElBanco();
+      await estabilizar();
+      expect(dateToIso(componente.desde.value)).toBe('2026-03-02');
+      expect(avisar.calls.mostRecent().args[0]).toBe(
+        'Ajuste anotado con fecha 02/03/2026: se amplió el período, pero los filtros de la lista lo esconden.',
+      );
+    });
+
+    it('si se cierra el diálogo sin cuadrar, no avisa ni recarga', async () => {
+      await armar();
+      const consultasAntes = servicio.caja.calls.count();
+      componente.cuadrarConElBanco();
+      await estabilizar();
+      expect(avisar).not.toHaveBeenCalled();
+      expect(servicio.caja.calls.count()).toBe(consultasAntes);
+    });
+
+    it('el menú «Otros movimientos» también trae «Cuadrar con el banco» (en el celular es la única entrada)', async () => {
+      await armar();
+      (fixture.nativeElement.querySelector('button[aria-label="Otros movimientos"]') as HTMLButtonElement).click();
+      await estabilizar();
+      const item = document.querySelector('.item-cuadrar') as HTMLButtonElement | null;
+      expect(item).not.toBeNull();
+      expect(limpio(item!.textContent)).toContain('Cuadrar con el banco');
+      item!.click();
+      await estabilizar();
+      expect(dialogoAbierto.calls.mostRecent().args[0]).toBe(CuadreCajaDialog);
+    });
+
+    it('la lista dice qué fue cada ajuste, si entra o sale de la caja, y «—» en con quién', async () => {
+      await armar((s) => (s.respuestaMovimientos = of(pagina([AJUSTE_ENTRA, AJUSTE_SALE]))));
+      const filas = (
+        Array.from(fixture.nativeElement.querySelectorAll('.alto-limitado tr.mat-mdc-row')) as HTMLElement[]
+      ).map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => limpio(td.textContent)));
+
+      expect(filas[0][1]).toBe('Ajuste: sobraba en el banco Entra a la caja');
+      expect(filas[0][2]).toBe('—');
+      expect(filas[0][4]).toBe('$ 20.000,50');
+      expect(filas[1][1]).toBe('Ajuste: faltaba en el banco Sale de la caja');
+      expect(filas[1][2]).toBe('—');
+      expect(filas[1][4]).toBe('$ 70.000');
+      // Nunca «La quesera»: un ajuste no es de nadie.
+      expect(filas.flat().join(' ')).not.toContain('La quesera');
+    });
+
+    it('«Qué fue» tiene «Ajustes con el banco», que pide los dos ajustes juntos', async () => {
+      await armar();
+      componente.tipo.setValue('ajuste');
+      await estabilizar();
+      expect(servicio.movimientos.calls.mostRecent().args[0].tipo).toBe('ajuste');
+      const elegido = fixture.nativeElement.querySelector('#filtros-movimientos .mat-mdc-select-value-text');
+      expect(limpio((elegido as HTMLElement).textContent)).toBe('Ajustes con el banco');
+      expect(componente.contarFiltros()).toBe(1);
+    });
+
+    it('borrar un ajuste dice que la caja vuelve a quedar como antes y no habla de deudas que no toca', async () => {
+      await armar();
+      const consultasAntes = servicio.caja.calls.count();
+      componente.eliminar(AJUSTE_ENTRA);
+      await estabilizar();
+
+      const [cual, config] = dialogoAbierto.calls.mostRecent().args;
+      expect(cual).toBe(ConfirmDialog);
+      expect(config.data.titulo).toBe('Eliminar ajuste');
+      const mensaje = limpio(config.data.mensaje);
+      expect(mensaje).toContain('$ 20.000,50');
+      expect(mensaje).toContain('02/03/2026');
+      expect(mensaje).toContain('La caja vuelve a quedar como antes del ajuste');
+      expect(mensaje).not.toContain('La quesera');
+      expect(servicio.eliminarMovimiento).toHaveBeenCalledOnceWith('mov-entra');
+      expect(servicio.caja.calls.count()).toBe(consultasAntes + 1);
+    });
   });
 });
