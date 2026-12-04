@@ -20,6 +20,12 @@ export const TRANSPORTE_ROUTES: Routes = [
     loadComponent: () => import('./viaje-detail.page').then((m) => m.ViajeDetailPage),
   },
   {
+    // La plata que la caja le entrega al conductor del viaje, en qué la gasta y lo que devuelve.
+    path: 'viajes/:id/viaticos',
+    title: 'Viáticos del viaje | Lactis',
+    loadComponent: () => import('./viaticos-viaje.page').then((m) => m.ViaticosViajePage),
+  },
+  {
     path: 'caja',
     title: 'Caja y deudas | Lactis',
     loadComponent: () => import('./caja-turbo.page').then((m) => m.CajaTurboPage),

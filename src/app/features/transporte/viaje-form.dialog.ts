@@ -1,6 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -17,7 +17,13 @@ import { protegerCambios } from '../../shared/proteger-cambios';
 import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
 import { VehiculosService } from './vehiculos.service';
+import { tieneViaticosAnotados } from './viaje-cuentas';
 import { ViajesService } from './viajes.service';
+
+/** Con viáticos anotados el conductor no se puede borrar (ni dejar solo espacios, que es lo mismo). */
+function conductorNoVacio(control: AbstractControl<string>): ValidationErrors | null {
+  return (control.value ?? '').trim() ? null : { conViaticos: true };
+}
 
 export interface ViajeFormData {
   /** Viaje a editar; si falta, se crea uno nuevo. */
@@ -82,8 +88,12 @@ export interface ViajeFormData {
              segundo renglón quedaba montado sobre «Observaciones». -->
         <mat-form-field subscriptSizing="dynamic">
           <mat-label>Conductor</mat-label>
-          <input matInput formControlName="conductor_nombre" maxlength="150" />
+          <input matInput formControlName="conductor_nombre" maxlength="150" [required]="conViaticos" />
           <mat-hint>Escríbalo siempre igual: lo que se le debe se junta por el nombre.</mat-hint>
+          @if (form.controls.conductor_nombre.hasError('conViaticos')) {
+            <!-- La misma regla del servidor (MENSAJE_QUITAR_CONDUCTOR_CON_VIATICOS): cambiarlo por otro sí se puede. -->
+            <mat-error>No se puede quitar el conductor: este viaje tiene viáticos anotados a su nombre.</mat-error>
+          }
         </mat-form-field>
         <mat-form-field subscriptSizing="dynamic">
           <mat-label>Pago al conductor</mat-label>
@@ -123,6 +133,11 @@ export class ViajeFormDialog {
   private readonly snackbar = inject(MatSnackBar);
 
   readonly data = inject<ViajeFormData | null>(MAT_DIALOG_DATA, { optional: true });
+  /**
+   * El viaje que se edita tiene viáticos anotados (entregas, gastos o devoluciones): el servidor no
+   * deja quitarle el conductor (a él se le entregaron), así que el campo no puede quedar vacío.
+   */
+  readonly conViaticos = tieneViaticosAnotados(this.data?.item);
   readonly vehiculos = signal<Vehiculo[]>([]);
   readonly guardando = signal(false);
 
@@ -144,7 +159,7 @@ export class ViajeFormDialog {
     ],
     origen: [this.data?.item?.origen ?? '', [Validators.required, Validators.minLength(2)]],
     destino: [this.data?.item?.destino ?? '', [Validators.required, Validators.minLength(2)]],
-    conductor_nombre: [this.data?.item?.conductor_nombre ?? ''],
+    conductor_nombre: [this.data?.item?.conductor_nombre ?? '', this.conViaticos ? [conductorNoVacio] : []],
     pago_conductor: [Number(this.data?.item?.pago_conductor ?? 0), [Validators.min(0)]],
     odometro_salida: [
       (this.data?.item?.odometro_salida !== null && this.data?.item?.odometro_salida !== undefined

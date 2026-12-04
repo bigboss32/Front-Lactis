@@ -44,21 +44,34 @@ import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
 import {
   ETIQUETAS_MOVIMIENTO,
   FilaDelFlujo,
+  ViaticosSinGastar,
   aNumero,
   ajustesDe,
   centavos,
   datosCajaYDeuda,
   datosEntradasSalidas,
   desgloseDeEntradas,
+  desgloseDePagadores,
   desgloseDeSalidas,
   entraALaCaja,
   esAjusteDeCaja,
+  esDeudaDeViaticos,
   llaveDeDeuda,
   mensajeAlEliminarAjuste,
   nombreDeLaContraparte,
+  nombreDeLaDeuda,
   opcionesDePesos,
+  posicionCuadra,
   rotuloDelSaldo,
+  rutaDeViaticos,
+  subtituloPosicion,
   sumarMontos,
+  textoQuienTieneViaticos,
+  viaticosDevueltosDe,
+  viaticosEnPoderDe,
+  viaticosEntregadosDe,
+  viaticosSinGastarCuadra,
+  viaticosSinGastarPorViaje,
 } from './caja-calculos';
 import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { CajaTurboService } from './caja.service';
@@ -188,8 +201,8 @@ const COLUMNAS_MOVIMIENTOS = [
       }
 
       @if (caja(); as c) {
-        <!-- Las cuatro cifras, de a dos por fila en el celular, en el orden de la cuenta de la cuarta:
-             caja + por cobrar − lo que debe. La línea de encima dice a qué fecha son (la fecha final
+        <!-- Las cuatro cifras (cinco si hay viáticos sin gastar), de a dos por fila en el celular, en el
+             orden de la cuenta de la última: caja + por cobrar (+ viáticos sin gastar) − lo que debe. La línea de encima dice a qué fecha son (la fecha final
              del período) y avisa si no es hoy. Con la fecha final después de hoy (se puede escribir a
              mano) no dice «estaba»: las cifras cuentan lo anotado con fecha hasta ese día, que aún no
              llega. Sin desglose debajo de «Debe la turbo»: el detalle por persona es la tabla «Lo que
@@ -203,7 +216,7 @@ const COLUMNAS_MOVIMIENTOS = [
             Cómo quedaría la turbo al {{ fechaCorta(c.hasta) }}, según lo anotado — no es hoy: para ver hoy, ponga la fecha final en hoy.
           }
         </p>
-        <div class="kpi-grid">
+        <div class="kpi-grid" [class.con-viaticos]="viaticosSinGastar() !== 0">
           <mat-card class="total-card">
             <p class="titulo">Caja de la turbo</p>
             <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
@@ -217,17 +230,58 @@ const COLUMNAS_MOVIMIENTOS = [
             </mat-card>
           </a>
 
+          <!-- Solo si los conductores tienen viáticos sin gastar: salieron de la caja pero siguen
+               siendo de la turbo, y «Si cobra y paga todo» los suma. Va en el orden de la cuenta
+               (antes de lo que debe). Con un solo viaje toda la tarjeta lleva a sus viáticos; con
+               varios, cada viaje es un enlace y su cifra, y la lista suma exacto la tarjeta. -->
+          @if (viaticosSinGastar() !== 0) {
+            @if (porViajeEnUnEnlace(); as fila) {
+              <a class="kpi-enlace tarjeta-viaticos" [routerLink]="fila.ruta" matTooltip="Abrir los viáticos del viaje">
+                <mat-card class="total-card">
+                  <p class="titulo">Viáticos sin gastar</p>
+                  <p class="valor">{{ viaticosSinGastar() | money: true }}</p>
+                  <p class="sub">{{ quienTiene(fila) }}</p>
+                  <p class="sub">Ver viáticos del viaje →</p>
+                </mat-card>
+              </a>
+            } @else {
+              <!-- La lista de varios viajes va a lo ancho en el celular: el nombre y su cifra en un
+                   renglón, sin estirar la tarjeta de al lado. -->
+              <mat-card class="total-card tarjeta-viaticos kpi-ancho">
+                <p class="titulo">Viáticos sin gastar</p>
+                <p class="valor">{{ viaticosSinGastar() | money: true }}</p>
+                <p class="sub">Según lo anotado, los tienen:</p>
+                <ul class="viaticos-por-viaje">
+                  @for (fila of viaticosPorViaje(); track fila.viajeId) {
+                    <li>
+                      <a [routerLink]="fila.ruta">{{ fila.etiqueta }}</a>
+                      <span class="cifra-viaje">{{ fila.valor | money: true }}</span>
+                    </li>
+                  }
+                </ul>
+                @if (!viaticosCuadran()) {
+                  <p class="no-cuadra-kpi" role="alert">No cuadra: los viajes no suman esta cifra. Avise para revisarlo.</p>
+                }
+              </mat-card>
+            }
+          }
+
           <mat-card class="total-card">
             <p class="titulo">Debe la turbo</p>
             <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
           </mat-card>
 
-          <mat-card class="total-card">
+          <!-- En el celular va a lo ancho cuando quedaría sola en su renglón (cinco cifras, con la de
+               los viáticos de a dos). -->
+          <mat-card class="total-card" [class.kpi-ancho]="porViajeEnUnEnlace() !== null">
             <p class="titulo">Si cobra y paga todo, quedaría</p>
             <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
               {{ c.estado.posicion_neta | money: true }}
             </p>
-            <p class="sub">Caja + por cobrar − lo que debe</p>
+            <p class="sub">{{ subtituloPosicion() }}</p>
+            @if (!posicionCuadra()) {
+              <p class="no-cuadra-kpi" role="alert">No cuadra: las cifras de arriba no dan esta cuenta. Avise para revisarlo.</p>
+            }
           </mat-card>
         </div>
 
@@ -281,7 +335,15 @@ const COLUMNAS_MOVIMIENTOS = [
               <ng-container matColumnDef="acciones">
                 <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
                 <td mat-cell *matCellDef="let fila" class="col-acciones f-pie-acciones deuda-pagar">
-                  @if (puedePagarse(fila)) {
+                  <!-- La de viáticos NO se paga aquí (el servidor rechaza un pago suelto): se le paga
+                       con una entrega en «Viáticos del viaje». El enlace lleva allá; quien puede
+                       registrar lee «Pagarle», quien solo consulta, «Ver viáticos». -->
+                  @if (rutaViaticos(fila); as ruta) {
+                    <a mat-stroked-button class="ir-viaticos" [routerLink]="ruta">
+                      {{ puedeRegistrar() && puedePagarse(fila) ? 'Pagarle' : 'Ver viáticos' }}
+                      <mat-icon iconPositionEnd aria-hidden="true">arrow_forward</mat-icon>
+                    </a>
+                  } @else if (puedePagarse(fila)) {
                     <button
                       mat-stroked-button
                       type="button"
@@ -299,9 +361,22 @@ const COLUMNAS_MOVIMIENTOS = [
               <tr mat-row *matRowDef="let fila; columns: columnasDeudas"></tr>
               <tr mat-footer-row *matFooterRowDef="columnasDeudas"></tr>
             </table>
+            @if (hayDeudaDeViaticos()) {
+              <!-- A la vista (no en el plegado): en el celular no hay tooltip que lo diga. -->
+              <p class="nota-viaticos">
+                Lo que un conductor puso de su bolsillo en los viáticos de un viaje va en su propia fila, y se
+                le paga desde «Viáticos del viaje», no con «Pagar deuda».
+              </p>
+            }
             <details class="explicacion">
               <summary>¿Cómo se calcula el saldo?</summary>
               <p>Saldo = lo que prestó + los gastos que puso de su bolsillo o le fió a la turbo − lo que ya se le pagó.</p>
+              @if (hayDeudaDeViaticos()) {
+                <p>
+                  En la fila de los viáticos de un viaje, «Gastos que puso o fió» es lo que el conductor gastó de
+                  más (de su bolsillo), y «Ya se le pagó» es lo que se le entregó después para cubrirlo.
+                </p>
+              }
             </details>
           } @else {
             <div class="empty-state">
@@ -365,6 +440,13 @@ const COLUMNAS_MOVIMIENTOS = [
                   los viajes ni en lo que debe la turbo.
                 }
               </p>
+              @if (hayViaticosEnElFlujo()) {
+                <p>
+                  Los viáticos salen de la caja el día que se le entregan al conductor; lo que él gaste con
+                  ellos ya no vuelve a salir, y lo que devuelva entra otra vez. Las entregas y las devoluciones
+                  se ven en cada viaje («Viáticos del viaje»), no en la lista de movimientos de abajo.
+                </p>
+              }
               <!-- Registrar y «Cuadrar con el banco» solo se le aconsejan a quien tiene esos botones. -->
               <p>
                 La caja es lo que debería haber según lo registrado.
@@ -393,8 +475,21 @@ const COLUMNAS_MOVIMIENTOS = [
                     <tr><th scope="row">{{ fila.etiqueta }}</th><td>{{ fila.valor | money: true }}</td></tr>
                   }
                   <tr class="total final"><th scope="row">Total de gastos</th><td>{{ c.egresos_por_pagador.total | money: true }}</td></tr>
+                  @if (!desglosePagadores().cuadra) {
+                    <tr class="no-cuadra"><td colspan="2" role="alert">No cuadra: los renglones no suman el total de gastos. Avise para revisarlo.</td></tr>
+                  }
                 </tbody>
               </table>
+              @if (pagadoConViaticos()) {
+                <!-- «Pagado con viáticos» no es plata que pusiera el conductor: salió de la caja al
+                     entregársela. Se dice a la vista, porque al lado de «La caja de la turbo» se leería
+                     como si la caja no la hubiera puesto. -->
+                <p class="nota-viaticos">
+                  Lo pagado con viáticos salió de la caja el día que se le entregó la plata al conductor. Si
+                  un conductor gastó más de lo que se le entregó, lo de más lo puso él y está en lo que debe
+                  la turbo.
+                </p>
+              }
             }
           </mat-card>
         </div>
@@ -610,6 +705,14 @@ const COLUMNAS_MOVIMIENTOS = [
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 
+    /* Con la tarjeta de los viáticos son cinco cifras: en el PC van en un solo renglón, como la cuenta
+       que son, y la cifra se achica con el ancho de su tarjeta (no se sale de una tarjeta angosta). */
+    @media (min-width: 1100px) {
+      .kpi-grid.con-viaticos { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+      .kpi-grid.con-viaticos .total-card { container-type: inline-size; }
+      .kpi-grid.con-viaticos .total-card .valor { font-size: min(1.5rem, 13.5cqi); }
+    }
+
     /* Las tarjetas de la página, con el mismo borde fino y la misma esquina que las de las cifras. */
     .chart-card, .flujo-card, .deudas-card {
       padding: 18px;
@@ -670,6 +773,48 @@ const COLUMNAS_MOVIMIENTOS = [
       color: var(--mat-sys-on-surface-variant);
     }
 
+    /* «Viáticos sin gastar»: con varios viajes, uno por renglón (el enlace y su cifra). */
+    .viaticos-por-viaje {
+      margin: 4px 0 0;
+      padding: 0;
+      list-style: none;
+      font-size: 0.8rem;
+    }
+    .viaticos-por-viaje li {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0 8px;
+      padding: 2px 0;
+    }
+    /* En una tarjeta angosta la cifra baja al renglón de abajo, a la derecha, en vez de partir el nombre. */
+    .viaticos-por-viaje a { color: var(--mat-sys-primary); white-space: nowrap; }
+    .viaticos-por-viaje .cifra-viaje { margin-left: auto; }
+    .viaticos-por-viaje .cifra-viaje { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    /* Con el dedo, cada viaje es un blanco de 44 px de alto (no un renglón de letra pequeña). */
+    @media (max-width: 700px), (pointer: coarse) {
+      .viaticos-por-viaje li { align-items: center; padding: 0; }
+      .viaticos-por-viaje a { display: inline-flex; align-items: center; min-height: 44px; }
+    }
+    /* Un «No cuadra» dentro de una tarjeta de cifra (no debería salir nunca). */
+    .no-cuadra-kpi {
+      margin: 6px 0 0;
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      background: var(--mat-sys-error-container);
+      color: var(--mat-sys-on-error-container);
+    }
+    /* Las aclaraciones de los viáticos, a la vista y en letra pequeña (no en un tooltip). */
+    .nota-viaticos {
+      margin: 10px 0 0;
+      font-size: 0.8rem;
+      line-height: 1.4;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .ir-viaticos { white-space: nowrap; }
+
     .a-favor { color: var(--mat-sys-primary); }
     .rotulo-saldo {
       display: block;
@@ -715,6 +860,7 @@ const COLUMNAS_MOVIMIENTOS = [
       /* ------------------------------------------------ deudas, una ficha por persona
          El prefijo :host sube la especificidad por encima de las reglas de fichas del parcial. */
       :host .deudas-card { padding: 0; margin-bottom: 16px; }
+      :host .deudas-card .nota-viaticos { margin: 10px 2px 0; }
       :host .cabeza-tabla { margin: 0 2px 10px; }
 
       /* Saldo grande arriba, con «Pagar» al lado; lo demás, una cifra por renglón debajo. */
@@ -959,20 +1105,52 @@ export class CajaTurboPage implements OnInit {
   });
 
   /**
-   * Quién puso la plata de los gastos, solo los que pusieron algo: total = caja + conductores + quesera
-   * + fiado, así que los renglones que quedan siguen sumando el total.
+   * Quién puso la plata de los gastos (caja-calculos.ts): total = caja + conductores + quesera + fiado
+   * + pagado con viáticos. Un servidor de antes de lo fiado o de los viáticos no los manda: valen 0 y la
+   * cuenta sigue cuadrando.
    */
-  readonly pagadores = computed<FilaDelFlujo[]>(() => {
+  readonly desglosePagadores = computed(() => {
     const egresos = this.caja()?.egresos_por_pagador;
-    if (!egresos) return [];
-    return [
-      { etiqueta: 'La caja de la turbo', valor: aNumero(egresos.caja) },
-      { etiqueta: 'Los conductores, de su bolsillo', valor: aNumero(egresos.conductor) },
-      { etiqueta: 'La quesera', valor: aNumero(egresos.quesera) },
-      // Un servidor de antes de lo fiado no manda «proveedor»: vale 0 y la cuenta sigue cuadrando.
-      { etiqueta: 'Quedó fiado', valor: aNumero(egresos.proveedor ?? 0) },
-    ].filter((fila) => !this.esCero(fila.valor));
+    return egresos ? desgloseDePagadores(egresos) : { filas: [], total: 0, cuadra: true };
   });
+  /** Solo los que pusieron algo: esconder un $0 no cambia la suma (el cuadre se hace con todos). */
+  readonly pagadores = computed<FilaDelFlujo[]>(() =>
+    this.desglosePagadores().filas.filter((fila) => !this.esCero(fila.valor)),
+  );
+  /** ¿Hubo gastos pagados con viáticos en el período? Entonces se aclara de dónde salió esa plata. */
+  readonly pagadoConViaticos = computed(() => !this.esCero(this.caja()?.egresos_por_pagador.viaticos ?? 0));
+
+  /** ¿«Cómo se movió la caja» tiene renglones de viáticos? Su nota plegada lo explica. */
+  readonly hayViaticosEnElFlujo = computed(() => {
+    const c = this.caja();
+    return (
+      c !== null &&
+      (centavos(viaticosEntregadosDe(c.salidas)) !== 0 || centavos(viaticosDevueltosDe(c.entradas)) !== 0)
+    );
+  });
+
+  // ------------------------------------------------- viáticos sin gastar y la cuenta de la cuarta cifra
+  /** Los viáticos que los conductores tienen sin gastar al corte (0 con un servidor de antes). */
+  readonly viaticosSinGastar = computed(() => viaticosEnPoderDe(this.caja()?.estado));
+  /** Quién los tiene y de qué viaje. */
+  readonly viaticosPorViaje = computed(() => viaticosSinGastarPorViaje(this.caja()?.estado));
+  readonly viaticosCuadran = computed(() => viaticosSinGastarCuadra(this.caja()?.estado));
+  /**
+   * Con un solo viaje (y que dé la cifra) toda la tarjeta es el enlace a sus viáticos; con varios, o si
+   * no cuadra, se listan uno por uno.
+   */
+  readonly porViajeEnUnEnlace = computed<ViaticosSinGastar | null>(() => {
+    const filas = this.viaticosPorViaje();
+    return filas.length === 1 && this.viaticosCuadran() ? filas[0] : null;
+  });
+  /** «Caja + por cobrar (+ viáticos sin gastar) − lo que debe»: la cuenta que hace el servidor. */
+  readonly subtituloPosicion = computed(() => subtituloPosicion(this.caja()?.estado));
+  readonly posicionCuadra = computed(() => {
+    const c = this.caja();
+    return c === null || posicionCuadra(c.estado);
+  });
+  /** ¿Alguna fila de «Lo que debe la turbo» es la de los viáticos de un viaje? */
+  readonly hayDeudaDeViaticos = computed(() => this.filasDeudas().some((d) => esDeudaDeViaticos(d)));
   /**
    * ¿No hubo gastos en el período? Entonces la tarjeta es una sola línea. Se mira también el total
    * del servidor: si no fuera cero, se pinta la tabla con su total aunque no quede ningún renglón.
@@ -1162,6 +1340,9 @@ export class CajaTurboPage implements OnInit {
 
   /** «Pagar deuda» del encabezado (sin fila) o «Pagar» de una fila de la tabla de deudas. */
   pagarDeuda(fila?: DeudaTurbo): void {
+    // La de los viáticos de un viaje no se paga con un pago suelto: el servidor lo rechaza (su fila
+    // lleva a «Viáticos del viaje»).
+    if (fila && esDeudaDeViaticos(fila)) return;
     this.abrirMovimiento({
       tipo: 'pago',
       vehiculoId: this.vehiculoId.value,
@@ -1347,8 +1528,19 @@ export class CajaTurboPage implements OnInit {
     return TRAMO[granularidad];
   }
 
+  /** «La quesera», «Yojan», «Bomba Texaco (fiado)» o «Yojan · viáticos del viaje Nº 8». */
   nombreDeuda(fila: DeudaTurbo): string {
-    return nombreDeLaContraparte(fila.contraparte, fila.nombre);
+    return nombreDeLaDeuda(fila);
+  }
+
+  /** La ruta a «Viáticos del viaje» si la fila es la de los viáticos de un viaje; null en las demás. */
+  rutaViaticos(fila: DeudaTurbo): string | null {
+    return esDeudaDeViaticos(fila) && fila.viaje_id ? rutaDeViaticos(fila.viaje_id) : null;
+  }
+
+  /** Quién tiene los viáticos sin gastar de un viaje, dicho como lo anotado (no como un hecho). */
+  quienTiene(fila: ViaticosSinGastar): string {
+    return textoQuienTieneViaticos(fila);
   }
 
   rotulo(fila: DeudaTurbo) {
@@ -1361,7 +1553,7 @@ export class CajaTurboPage implements OnInit {
   }
 
   llave(fila: DeudaTurbo): string {
-    return llaveDeDeuda(fila.contraparte, fila.nombre);
+    return llaveDeDeuda(fila.contraparte, fila.nombre, fila.viaje_id);
   }
 
   etiquetaTipo(tipo: string): string {

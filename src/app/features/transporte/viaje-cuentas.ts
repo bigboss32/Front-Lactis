@@ -1,4 +1,5 @@
 import { Monto, VehiculoGasto, ViajeDetalle, ViajeServicio } from '../../core/models';
+import { pesosExactos } from '../../shared/pipes';
 import { aNumero, centavos } from './caja-calculos';
 
 /**
@@ -87,6 +88,182 @@ export function sumaGastosCts(gastos: readonly Pick<VehiculoGasto, 'valor'>[]): 
   return gastos.reduce((a, g) => a + cts(g.valor), 0);
 }
 
+// ------------------------------------------------------------------------- viáticos
+/**
+ * ¿Se pagó con los viáticos del conductor? (pagado_por 'viaticos'). Esos gastos solo se anotan,
+ * corrigen y borran en «Viáticos del viaje»: las rutas de los gastos normales los rechazan, así
+ * que el detalle no les ofrece editar ni borrar.
+ */
+export function esDeViaticos(g: Pick<VehiculoGasto, 'pagado_por'>): boolean {
+  return g.pagado_por === 'viaticos';
+}
+
+/** Los gastos de la tabla del viaje: todos menos los pagados con viáticos. */
+export function gastosNormales<T extends Pick<VehiculoGasto, 'pagado_por'>>(gastos: readonly T[]): T[] {
+  return gastos.filter((g) => !esDeViaticos(g));
+}
+
+/** Los pagados con viáticos: van en un solo renglón del pie, con el enlace a «Viáticos del viaje». */
+export function gastosDeViaticos<T extends Pick<VehiculoGasto, 'pagado_por'>>(gastos: readonly T[]): T[] {
+  return gastos.filter((g) => esDeViaticos(g));
+}
+
+/** Las cifras de viáticos del viaje en centavos (las del servidor: los `viaticos_*` de `Viaje`). */
+export interface ViaticosDelViajeCts {
+  entregadoCts: number;
+  gastadoCts: number;
+  devueltoCts: number;
+  porDevolverCts: number;
+  puestoDeMasCts: number;
+  /** Tiene algo anotado en «Viáticos del viaje»: entregas, gastos o devoluciones. */
+  hay: boolean;
+  /**
+   * Gastos con categoría «Viáticos» anotados como gasto NORMAL (los de antes: pagados por la caja,
+   * el conductor, la quesera o fiados). No entran en la cuenta de «Viáticos del viaje».
+   */
+  comoGastoNormalCts: number;
+}
+
+/** Null si el servidor no manda los viáticos (uno de antes): entonces no se dice nada de ellos. */
+export function viaticosDelViaje(
+  v: Pick<
+    ViajeDetalle,
+    | 'viaticos_entregados'
+    | 'viaticos_gastados'
+    | 'viaticos_devueltos'
+    | 'viaticos_por_devolver'
+    | 'viaticos_puesto_de_mas'
+    | 'gastos'
+  >,
+): ViaticosDelViajeCts | null {
+  if (v.viaticos_entregados === undefined || v.viaticos_entregados === null) return null;
+  const entregadoCts = cts(v.viaticos_entregados);
+  const gastadoCts = cts(v.viaticos_gastados);
+  const devueltoCts = cts(v.viaticos_devueltos);
+  return {
+    entregadoCts,
+    gastadoCts,
+    devueltoCts,
+    porDevolverCts: cts(v.viaticos_por_devolver),
+    puestoDeMasCts: cts(v.viaticos_puesto_de_mas),
+    hay: entregadoCts > 0 || gastadoCts > 0 || devueltoCts > 0,
+    comoGastoNormalCts: sumaGastosCts(
+      gastosNormales(v.gastos ?? []).filter((g) => g.categoria === 'viaticos'),
+    ),
+  };
+}
+
+/**
+ * ¿El viaje tiene viáticos anotados (entregas, gastos o devoluciones)? Es la pregunta de
+ * `Viaje.tiene_viaticos` del servidor, que con eso no deja quitarle el conductor ni borrar el viaje.
+ * Cada movimiento vale más de cero, así que basta con mirar los totales. False con un servidor de
+ * antes de los viáticos (no los manda) o sin viaje.
+ */
+export function tieneViaticosAnotados(
+  v: Partial<Pick<ViajeDetalle, 'viaticos_entregados' | 'viaticos_gastados' | 'viaticos_devueltos'>> | null | undefined,
+): boolean {
+  if (!v) return false;
+  return cts(v.viaticos_entregados) > 0 || cts(v.viaticos_gastados) > 0 || cts(v.viaticos_devueltos) > 0;
+}
+
+/** La fila-tarjeta de entrada a «Viáticos del viaje» en el detalle (null = no sale). */
+export interface EntradaViaticos {
+  titulo: string;
+  linea: string;
+  /** 'ver' = «Ver viáticos del viaje»; 'entregar' = «Entregar viáticos»; null = sin botón. */
+  accion: 'ver' | 'entregar' | null;
+}
+
+/** Centavos → «$ 40.000» (o «$ 40.000,50»), como el resto de los textos del módulo. */
+export function pesosCts(c: number): string {
+  return pesosExactos(c / 100);
+}
+
+function conMayuscula(t: string): string {
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/**
+ * Qué dice la fila-tarjeta de viáticos del detalle. Todo sale de los campos `viaticos_*` del viaje,
+ * y lo que el conductor tiene o puso se dice «según lo anotado». No sale: con un servidor de antes,
+ * ni en un viaje anulado sin viáticos. En uno finalizado sin nada anotado sale sin «todavía no…» (no
+ * es un pendiente), y solo para quien puede anotarlos.
+ */
+export function entradaViaticos(
+  v: ViajeDetalle,
+  puede: { crear: boolean; editar: boolean },
+): EntradaViaticos | null {
+  const r = viaticosDelViaje(v);
+  if (!r) return null;
+  const conductor = v.conductor_nombre?.trim() || null;
+  const titulo = conductor ? `Viáticos de ${conductor}` : 'Viáticos';
+  if (r.hay) {
+    const partes: string[] = [];
+    if (r.entregadoCts > 0) partes.push(`se le entregó ${pesosCts(r.entregadoCts)}`);
+    if (r.gastadoCts > 0) partes.push(`gastó ${pesosCts(r.gastadoCts)}`);
+    if (r.devueltoCts > 0) partes.push(`devolvió ${pesosCts(r.devueltoCts)}`);
+    if (r.porDevolverCts > 0) {
+      const p = pesosCts(r.porDevolverCts);
+      partes.push(
+        v.estado === 'en_curso'
+          ? `le quedan ${p} por gastar o devolver, según lo anotado`
+          : v.estado === 'finalizado'
+            ? `debe devolver ${p}, según lo anotado`
+            : `según lo anotado, tiene ${p} sin devolver`,
+      );
+    } else if (r.puestoDeMasCts > 0) {
+      // Que se entienda que hay algo pendiente: la turbo se lo debe (se le paga en «Viáticos del viaje»).
+      partes.push(
+        `puso ${pesosCts(r.puestoDeMasCts)} de su bolsillo, según lo anotado` +
+          (v.estado === 'anulado' ? '' : ': la turbo se lo debe'),
+      );
+    } else {
+      partes.push('cuadrado: no sobra ni falta plata');
+    }
+    return { titulo, linea: conMayuscula(partes.join(' · ')), accion: 'ver' };
+  }
+  if (v.estado === 'anulado') return null;
+  if (r.comoGastoNormalCts > 0) {
+    return {
+      titulo,
+      linea:
+        `Los viáticos de este viaje (${pesosCts(r.comoGastoNormalCts)}) están anotados como gasto ` +
+        'normal, en «Gastos del viaje». En «Viáticos del viaje» se lleva la plata que se le entrega ' +
+        'al conductor por adelantado.',
+      accion: 'ver',
+    };
+  }
+  if (v.estado === 'finalizado') {
+    // El servidor deja entregar con el viaje finalizado (el conductor rinde cuentas al volver): sin
+    // esta entrada, un viaje finalizado antes de anotar sus viáticos no tendría por dónde llegar a
+    // ellos, y el aviso «Los abonos y los viáticos se pueden seguir anotando» sería falso. Solo a quien
+    // puede anotarlos y con conductor (sin él, el servidor lo rechaza); a los demás no se les dice nada.
+    if (!conductor || !puede.crear) return null;
+    return {
+      titulo,
+      linea: 'Según lo anotado, en este viaje no se le entregó plata de viáticos.',
+      accion: 'entregar',
+    };
+  }
+  if (v.estado !== 'en_curso') return null;
+  if (conductor) {
+    return {
+      titulo,
+      linea: 'Todavía no se le ha entregado plata de viáticos.',
+      accion: puede.crear ? 'entregar' : null,
+    };
+  }
+  // Sin conductor el servidor no deja entregar: no se ofrece un botón que siempre falla.
+  if (!puede.crear) return null;
+  return {
+    titulo,
+    linea: puede.editar
+      ? 'Para entregarle viáticos, primero escriba quién maneja este viaje («Editar»).'
+      : 'Para entregarle viáticos, primero hay que anotar quién maneja este viaje.',
+    accion: null,
+  };
+}
+
 export interface CuadresViaje {
   /** ida.valor + regreso.valor = total_ingresos */
   ingresos: boolean;
@@ -94,21 +271,28 @@ export interface CuadresViaje {
   porCobrar: boolean;
   /** ida + regreso = total_cobrado (null: el servidor no lo manda) */
   cobrado: boolean | null;
-  /** Σ filas de gastos + pago_conductor = total_gastos_viaje */
+  /** Σ filas de gastos (las normales Y las pagadas con viáticos) + pago_conductor = total_gastos_viaje */
   gastos: boolean;
   /** total_ingresos − total_gastos_viaje = utilidad */
   utilidad: boolean;
   /**
-   * pago + caja + chofer + quesera + fiado = total_gastos_viaje (null sin campos de plata). Un
-   * servidor de antes de lo fiado no manda `puesto_por_proveedor`: vale 0 y sigue cuadrando.
+   * pago + caja + chofer + quesera + fiado + viáticos gastados = total_gastos_viaje (null sin
+   * campos de plata). Un servidor de antes de lo fiado no manda `puesto_por_proveedor`, ni uno de
+   * antes de los viáticos los `viaticos_*`: valen 0 y sigue cuadrando.
    */
   quienPuso: boolean | null;
-  /** total_cobrado − pago − caja = caja_del_viaje (null sin campos de plata) */
+  /**
+   * total_cobrado − pago − caja − viáticos entregados + viáticos devueltos = caja_del_viaje (null
+   * sin campos de plata)
+   */
   caja: boolean | null;
+  /** Σ filas pagadas con viáticos = viaticos_gastados (null: el servidor no lo manda). */
+  viaticos: boolean | null;
   /** Lo que dio la cuenta aquí, en centavos, para decirlo en el aviso. */
   sumaGastosCts: number;
   sumaQuienPusoCts: number;
   sumaCajaCts: number;
+  sumaViaticosCts: number;
 }
 
 export function cuadresDelViaje(v: ViajeDetalle, ida: GrupoSentido, regreso: GrupoSentido): CuadresViaje {
@@ -121,8 +305,15 @@ export function cuadresDelViaje(v: ViajeDetalle, ida: GrupoSentido, regreso: Gru
     cts(v.gastos_pagados_caja) +
     cts(v.puesto_por_conductor) +
     cts(v.puesto_por_quesera) +
-    cts(v.puesto_por_proveedor);
-  const sumaCaja = cts(v.total_cobrado) - pago - cts(v.gastos_pagados_caja);
+    cts(v.puesto_por_proveedor) +
+    cts(v.viaticos_gastados);
+  const sumaCaja =
+    cts(v.total_cobrado) -
+    pago -
+    cts(v.gastos_pagados_caja) -
+    cts(v.viaticos_entregados) +
+    cts(v.viaticos_devueltos);
+  const sumaViaticos = sumaGastosCts(gastosDeViaticos(v.gastos));
   return {
     ingresos: ida.valorCts + regreso.valorCts === cts(v.total_ingresos),
     porCobrar: ida.porCobrarCts + regreso.porCobrarCts === cts(v.saldo_cartera),
@@ -132,8 +323,10 @@ export function cuadresDelViaje(v: ViajeDetalle, ida: GrupoSentido, regreso: Gru
     utilidad: cts(v.total_ingresos) - totalGastos === cts(v.utilidad),
     quienPuso: tienePlata ? sumaQuienPuso === totalGastos : null,
     caja: tienePlata ? sumaCaja === cts(v.caja_del_viaje) : null,
+    viaticos: v.viaticos_gastados === undefined ? null : sumaViaticos === cts(v.viaticos_gastados),
     sumaGastosCts: sumaGastos,
     sumaQuienPusoCts: sumaQuienPuso,
     sumaCajaCts: sumaCaja,
+    sumaViaticosCts: sumaViaticos,
   };
 }

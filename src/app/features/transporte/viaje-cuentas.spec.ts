@@ -2,10 +2,15 @@ import { VehiculoGasto, ViajeDetalle, ViajeServicio } from '../../core/models';
 import {
   cts,
   cuadresDelViaje,
+  entradaViaticos,
+  esDeViaticos,
+  gastosDeViaticos,
+  gastosNormales,
   grupoDeSentido,
   porCobrarDe,
   rutaDe,
   sentidoDe,
+  viaticosDelViaje,
 } from './viaje-cuentas';
 
 /**
@@ -245,6 +250,189 @@ describe('viaje-cuentas: ida y regreso, al centavo', () => {
       // Lo demás sigue cuadrando: el problema es solo ese reparto.
       expect(c.gastos).toBeTrue();
       expect(c.caja).toBeTrue();
+    });
+  });
+
+  describe('viáticos (pagado_por viaticos y los viaticos_* del viaje)', () => {
+    const deViaticos = (valor: string): VehiculoGasto => ({ ...gasto(valor, 'viaticos'), id: 'gv-' + valor, categoria: 'viaticos' });
+    /**
+     * El mismo viaje con $ 300.000 entregados, $ 120.000 gastados en tres gastos y $ 40.000
+     * devueltos: gastos = 1.270.000 + 120.000; caja = −50.000 − 300.000 + 40.000.
+     */
+    const conViaticos = (extra: Partial<ViajeDetalle> = {}): ViajeDetalle =>
+      viaje({
+        gastos: [
+          gasto('120000.00', 'conductor'),
+          gasto('850000.00', 'caja'),
+          deViaticos('25000.00'),
+          deViaticos('80000.00'),
+          deViaticos('15000.00'),
+        ],
+        total_gastos_viaje: '1390000.00',
+        utilidad: '1310000.00',
+        caja_del_viaje: '-310000.00',
+        viaticos_entregados: '300000.00',
+        viaticos_gastados: '120000.00',
+        viaticos_devueltos: '40000.00',
+        viaticos_saldo: '140000.00',
+        viaticos_por_devolver: '140000.00',
+        viaticos_puesto_de_mas: '0.00',
+        ...extra,
+      });
+    const cuadres = (v: ViajeDetalle) =>
+      cuadresDelViaje(v, grupoDeSentido(v.servicios, 'ida'), grupoDeSentido(v.servicios, 'regreso'));
+    const sinEspacios = (t: string | undefined): string => (t ?? '').replace(/\s+/g, ' ');
+
+    it('los seis pedazos de «quién puso» y la caja con entregas y devoluciones dan exacto el servidor', () => {
+      const c = cuadres(conViaticos());
+      expect(c.gastos).toBeTrue();
+      expect(c.sumaGastosCts).toBe(139_000_000);
+      expect(c.quienPuso).toBeTrue();
+      expect(c.sumaQuienPusoCts).toBe(139_000_000);
+      expect(c.caja).toBeTrue();
+      expect(c.sumaCajaCts).toBe(-31_000_000);
+      expect(c.viaticos).toBeTrue();
+      expect(c.sumaViaticosCts).toBe(12_000_000);
+      expect(c.utilidad).toBeTrue();
+    });
+
+    it('un centavo de diferencia en lo gastado con viáticos lo delata (y también «quién puso»)', () => {
+      const c = cuadres(conViaticos({ viaticos_gastados: '120000.01' }));
+      expect(c.viaticos).toBeFalse();
+      expect(c.quienPuso).toBeFalse();
+      expect(c.gastos).toBeTrue();
+    });
+
+    it('si el servidor no cuenta la entrega en la caja del viaje, el cuadre de la caja falla', () => {
+      const c = cuadres(conViaticos({ caja_del_viaje: '-10000.00' }));
+      expect(c.caja).toBeFalse();
+      expect(c.sumaCajaCts).toBe(-31_000_000);
+    });
+
+    it('un servidor de antes de los viáticos: el cuadre de viáticos es null y lo demás cuadra como antes', () => {
+      const c = cuadres(viaje());
+      expect(c.viaticos).toBeNull();
+      expect(c.sumaViaticosCts).toBe(0);
+      expect(c.quienPuso).toBeTrue();
+      expect(c.caja).toBeTrue();
+      expect(viaticosDelViaje(viaje())).toBeNull();
+    });
+
+    it('gastosNormales y gastosDeViaticos reparten todas las filas, sin perder ni repetir ninguna', () => {
+      const v = conViaticos();
+      const normales = gastosNormales(v.gastos);
+      const deViat = gastosDeViaticos(v.gastos);
+      expect(normales.length).toBe(2);
+      expect(deViat.length).toBe(3);
+      expect(normales.every((g) => !esDeViaticos(g))).toBeTrue();
+      expect(deViat.every((g) => esDeViaticos(g))).toBeTrue();
+      expect(normales.length + deViat.length).toBe(v.gastos.length);
+    });
+
+    it('viaticosDelViaje: centavos del servidor y los viáticos viejos anotados como gasto normal', () => {
+      const viejo = { ...gasto('20000.00', 'caja'), id: 'g-viejo', categoria: 'viaticos' };
+      const r = viaticosDelViaje(conViaticos({ gastos: [...conViaticos().gastos, viejo] }))!;
+      expect(r.entregadoCts).toBe(30_000_000);
+      expect(r.gastadoCts).toBe(12_000_000);
+      expect(r.devueltoCts).toBe(4_000_000);
+      expect(r.porDevolverCts).toBe(14_000_000);
+      expect(r.puestoDeMasCts).toBe(0);
+      expect(r.hay).toBeTrue();
+      // Solo el viejo: los pagados con viáticos ya están en la cuenta de viáticos.
+      expect(r.comoGastoNormalCts).toBe(2_000_000);
+    });
+
+    describe('entradaViaticos (la fila-tarjeta del detalle)', () => {
+      const todo = { crear: true, editar: true };
+      const nada = (extra: Partial<ViajeDetalle> = {}): ViajeDetalle =>
+        viaje({
+          estado: 'en_curso',
+          conductor_nombre: 'Yojan Pérez',
+          viaticos_entregados: '0.00',
+          viaticos_gastados: '0.00',
+          viaticos_devueltos: '0.00',
+          viaticos_saldo: '0.00',
+          viaticos_por_devolver: '0.00',
+          viaticos_puesto_de_mas: '0.00',
+          ...extra,
+        });
+      const linea = (v: ViajeDetalle, puede = todo): string => sinEspacios(entradaViaticos(v, puede)?.linea);
+
+      it('con un servidor de antes no sale', () => {
+        expect(entradaViaticos(viaje({ estado: 'en_curso' }), todo)).toBeNull();
+      });
+
+      it('en curso con plata sin gastar: «le quedan … por gastar o devolver, según lo anotado»', () => {
+        const e = entradaViaticos(conViaticos({ estado: 'en_curso', conductor_nombre: 'Yojan Pérez' }), todo)!;
+        expect(e.titulo).toBe('Viáticos de Yojan Pérez');
+        expect(sinEspacios(e.linea)).toBe(
+          'Se le entregó $ 300.000 · gastó $ 120.000 · devolvió $ 40.000 · le quedan $ 140.000 por gastar o devolver, según lo anotado',
+        );
+        expect(e.accion).toBe('ver');
+      });
+
+      it('finalizado con plata sin gastar: «debe devolver»', () => {
+        expect(linea(conViaticos({ estado: 'finalizado' }))).toBe(
+          'Se le entregó $ 300.000 · gastó $ 120.000 · devolvió $ 40.000 · debe devolver $ 140.000, según lo anotado',
+        );
+      });
+
+      it('gastó de más, sin entrega: «Gastó … · puso … de su bolsillo» (sin cifras en $ 0)', () => {
+        const v = nada({ viaticos_gastados: '50000.00', viaticos_saldo: '-50000.00', viaticos_puesto_de_mas: '50000.00' });
+        expect(linea(v)).toBe('Gastó $ 50.000 · puso $ 50.000 de su bolsillo, según lo anotado: la turbo se lo debe');
+      });
+
+      it('cuadrado: no sobra ni falta plata', () => {
+        const v = nada({ viaticos_entregados: '300000.00', viaticos_gastados: '260000.00', viaticos_devueltos: '40000.00' });
+        expect(linea(v)).toBe('Se le entregó $ 300.000 · gastó $ 260.000 · devolvió $ 40.000 · cuadrado: no sobra ni falta plata');
+      });
+
+      it('en curso sin nada: «todavía no…» y «Entregar» solo con permiso de crear', () => {
+        expect(entradaViaticos(nada(), todo)).toEqual({
+          titulo: 'Viáticos de Yojan Pérez',
+          linea: 'Todavía no se le ha entregado plata de viáticos.',
+          accion: 'entregar',
+        });
+        expect(entradaViaticos(nada(), { crear: false, editar: false })?.accion).toBeNull();
+      });
+
+      it('sin conductor no ofrece entregar (el servidor lo rechaza); sin permiso de crear, no sale', () => {
+        const v = nada({ conductor_nombre: '  ' });
+        expect(entradaViaticos(v, todo)).toEqual({
+          titulo: 'Viáticos',
+          linea: 'Para entregarle viáticos, primero escriba quién maneja este viaje («Editar»).',
+          accion: null,
+        });
+        expect(linea(v, { crear: true, editar: false })).toBe(
+          'Para entregarle viáticos, primero hay que anotar quién maneja este viaje.',
+        );
+        expect(entradaViaticos(v, { crear: false, editar: false })).toBeNull();
+      });
+
+      it('anulado sin viáticos: no sale', () => {
+        expect(entradaViaticos(nada({ estado: 'anulado' }), todo)).toBeNull();
+      });
+
+      it('finalizado sin viáticos: sale para poder anotarlos después (el servidor lo deja), sin «todavía no…»', () => {
+        expect(entradaViaticos(nada({ estado: 'finalizado' }), todo)).toEqual({
+          titulo: 'Viáticos de Yojan Pérez',
+          linea: 'Según lo anotado, en este viaje no se le entregó plata de viáticos.',
+          accion: 'entregar',
+        });
+        // Sin permiso de crear no hay nada que hacer; sin conductor el servidor rechaza la entrega.
+        expect(entradaViaticos(nada({ estado: 'finalizado' }), { crear: false, editar: true })).toBeNull();
+        expect(entradaViaticos(nada({ estado: 'finalizado', conductor_nombre: null }), todo)).toBeNull();
+      });
+
+      it('viáticos viejos como gasto normal: lo dice (no «todavía no se le ha entregado»)', () => {
+        const viejo = { ...gasto('20000.00', 'caja'), id: 'g-viejo', categoria: 'viaticos' };
+        const e = entradaViaticos(nada({ estado: 'finalizado', gastos: [viejo] }), todo)!;
+        expect(sinEspacios(e.linea)).toBe(
+          'Los viáticos de este viaje ($ 20.000) están anotados como gasto normal, en «Gastos del viaje». ' +
+            'En «Viáticos del viaje» se lleva la plata que se le entrega al conductor por adelantado.',
+        );
+        expect(e.accion).toBe('ver');
+      });
     });
   });
 

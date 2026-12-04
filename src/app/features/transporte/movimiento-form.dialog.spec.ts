@@ -64,6 +64,20 @@ const DEBE_BOMBA: DeudaTurbo = {
 /** Ya está al día con Carlos (saldo 0) y le pagó de más a Pedro: a ninguno de los dos se le paga. */
 const AL_DIA: DeudaTurbo = { ...DEBE_YOJAN, nombre: 'Carlos', gastos_pagados: '0', saldo: '0' };
 const DE_MAS: DeudaTurbo = { ...DEBE_YOJAN, nombre: 'Pedro', saldo: '-30000' };
+/**
+ * Lo que Yojan puso de su bolsillo en los viáticos del viaje Nº 8: la turbo se lo debe, pero no se le
+ * paga con un pago suelto (el servidor lo rechaza), sino con una entrega en «Viáticos del viaje».
+ */
+const DEBE_VIATICOS_8: DeudaTurbo = {
+  contraparte: 'viaticos',
+  nombre: 'Yojan Pérez',
+  prestado: '0.00',
+  gastos_pagados: '50000.00',
+  pagado: '0.00',
+  saldo: '50000.00',
+  viaje_id: 'viaje-8',
+  viaje_numero: 8,
+};
 
 function estadoCon(...deudas: DeudaTurbo[]): EstadoCajaTurbo {
   return {
@@ -270,6 +284,52 @@ describe('MovimientoFormDialog', () => {
       expect(texto()).toContain('no le debe nada a nadie');
       await ponerValor(1000);
       expect(dialogo.puedeGuardar()).toBeFalse();
+    });
+
+    describe('lo que se le debe a un conductor por los viáticos de un viaje', () => {
+      it('no se ofrece en «¿A quién le paga la turbo?» y se dice dónde se le paga', async () => {
+        await abrir({ tipo: 'pago', vehiculoId: 'veh-1' }, (c) => {
+          c.respuestaEstado = of(estadoCon(DEBE_QUESERA, DEBE_VIATICOS_8));
+        });
+        expect(dialogo.pendientes().map((d) => d.contraparte)).toEqual(['quesera']);
+        // Con una sola deuda que sí se paga aquí, la elige: la de viáticos no cuenta.
+        expect(dialogo.deudaElegida()?.contraparte).toBe('quesera');
+        expect(texto()).toContain('se le paga desde «Viáticos del viaje», no aquí.');
+        expect(dialogo.textoViaticosPendientes()).toBe(
+          'Lo que la turbo le debe a Yojan Pérez por los viáticos del viaje Nº 8 se le paga desde «Viáticos del viaje», no aquí.',
+        );
+      });
+
+      it('si solo se le debe eso, NO dice que la turbo no le debe nada a nadie', async () => {
+        await abrir({ tipo: 'pago', vehiculoId: 'veh-1' }, (c) => {
+          c.respuestaEstado = of(estadoCon(DEBE_VIATICOS_8, AL_DIA));
+        });
+        expect(dialogo.pendientes()).toEqual([]);
+        expect(texto()).not.toContain('no le debe nada a nadie');
+        expect(texto()).toContain('Aquí no hay deudas que pagar.');
+        expect(texto()).toContain('se le paga desde «Viáticos del viaje», no aquí.');
+        await ponerValor(1000);
+        expect(dialogo.puedeGuardar()).toBeFalse();
+      });
+
+      it('con varios viajes lo dice en plural', async () => {
+        await abrir({ tipo: 'pago', vehiculoId: 'veh-1' }, (c) => {
+          c.respuestaEstado = of(
+            estadoCon(DEBE_VIATICOS_8, { ...DEBE_VIATICOS_8, viaje_id: 'viaje-9', viaje_numero: 9 }),
+          );
+        });
+        expect(dialogo.textoViaticosPendientes()).toBe(
+          'Lo que la turbo les debe a los conductores por los viáticos de sus viajes se les paga desde «Viáticos del viaje», no aquí.',
+        );
+      });
+
+      it('sin deuda de viáticos (o ya cubierta) no dice nada de viáticos', async () => {
+        await abrir({ tipo: 'pago', vehiculoId: 'veh-1' }, (c) => {
+          c.respuestaEstado = of(estadoCon(DEBE_QUESERA, { ...DEBE_VIATICOS_8, pagado: '50000.00', saldo: '0.00' }));
+        });
+        expect(dialogo.textoViaticosPendientes()).toBeNull();
+        expect(texto()).not.toContain('Viáticos del viaje');
+      });
     });
 
     it('si se pide pagarle a quien no se le debe, lo dice y no deja guardar', async () => {

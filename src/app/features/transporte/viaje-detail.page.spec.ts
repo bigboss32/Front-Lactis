@@ -7,12 +7,22 @@ import { provideRouter } from '@angular/router';
 import { Observable, of, throwError } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
-import { AbonoFlete, EstadoCajaTurbo, VehiculoGasto, ViajeDetalle, ViajeServicio } from '../../core/models';
+import {
+  AbonoFlete,
+  EstadoCajaTurbo,
+  VehiculoGasto,
+  ViajeDetalle,
+  ViajeServicio,
+  ViaticoMovimiento,
+  ViaticosDelViaje,
+} from '../../core/models';
 import { CajaTurboService } from './caja.service';
 import { TransporteGastosService } from './transporte-gastos.service';
 import { ViajeDetailPage } from './viaje-detail.page';
 import { ViajeFinalizarDialog } from './viaje-finalizar.dialog';
 import { ViajesService } from './viajes.service';
+import { ViaticosMovimientoDialog } from './viaticos-movimiento.dialog';
+import { ViaticosService } from './viaticos.service';
 
 /**
  * «Plata del viaje» y el botón «Reintegrar al conductor». Lo de siempre del detalle (servicios,
@@ -133,6 +143,7 @@ describe('ViajeDetailPage: la plata del viaje y el reintegro al chofer', () => {
         },
         { provide: TransporteGastosService, useValue: {} },
         { provide: CajaTurboService, useValue: { estado } },
+        { provide: ViaticosService, useValue: { obtener: () => of(null) } },
         { provide: MatDialog, useValue: { open: abrirDialogo } },
         { provide: MatSnackBar, useValue: { open: jasmine.createSpy('snack') } },
         {
@@ -319,27 +330,69 @@ const viajeCinco = (extra: Partial<ViajeDetalle> = {}): ViajeDetalle =>
     ...extra,
   });
 
+/**
+ * Viáticos (pagado_por 'viaticos'): al viaje Nº 5 se le entregaron $ 300.000 y gastó $ 120.000 en
+ * tres gastos. Suben los gastos del viaje (1.270.000 + 120.000) y la entrega sale de la caja
+ * (−50.000 − 300.000). Sin devoluciones: le quedan $ 180.000.
+ */
+const viatico = (id: string, concepto: string, valor: string): VehiculoGasto =>
+  gasto({ id, categoria: 'viaticos', concepto, valor, pagado_por: 'viaticos', pagado_por_nombre: null });
+const VIATICOS_GASTOS = [
+  viatico('gv-1', 'Almuerzo', '25000'),
+  viatico('gv-2', 'Hotel', '80000'),
+  viatico('gv-3', 'Parqueadero', '15000'),
+];
+const conViaticos = (extra: Partial<ViajeDetalle> = {}): ViajeDetalle =>
+  viajeCinco({
+    gastos: [...viajeCinco().gastos, ...VIATICOS_GASTOS],
+    total_gastos_viaje: '1390000', utilidad: '1310000', caja_del_viaje: '-350000',
+    viaticos_entregados: '300000.00', viaticos_gastados: '120000.00', viaticos_devueltos: '0.00',
+    viaticos_saldo: '180000.00', viaticos_por_devolver: '180000.00', viaticos_puesto_de_mas: '0.00',
+    ...extra,
+  });
+/** Un servidor que ya manda los viáticos, en un viaje sin ninguno. */
+const sinViaticos = (extra: Partial<ViajeDetalle> = {}): ViajeDetalle =>
+  viajeCinco({
+    viaticos_entregados: '0.00', viaticos_gastados: '0.00', viaticos_devueltos: '0.00',
+    viaticos_saldo: '0.00', viaticos_por_devolver: '0.00', viaticos_puesto_de_mas: '0.00',
+    ...extra,
+  });
+const RESUMEN_VIATICOS = {
+  viaje_id: 'v-1', numero: 5, estado: 'en_curso', vehiculo_id: 'veh-1', vehiculo_placa: 'ABC123',
+  vehiculo_nombre: 'La turbo', conductor_nombre: 'Yojan Pérez', origen: 'Gucamayas', destino: 'Bogota',
+  fecha_salida: '2026-03-10', fecha_regreso: null, entregado: '0.00', gastado: '0.00', devuelto: '0.00',
+  saldo: '0.00', por_devolver: '0.00', puesto_de_mas: '0.00', movimientos: [], gastos: [],
+  viaticos_como_gasto_normal: '0.00',
+} as ViaticosDelViaje;
+
 describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
   let fixture: ComponentFixture<ViajeDetailPage>;
   let open: jasmine.Spy;
   let snack: jasmine.Spy;
+  let detalleSpy: jasmine.Spy;
+  let obtenerViaticos: jasmine.Spy;
 
   const armar = async (
     viaje: ViajeDetalle,
     opciones: {
-      cierre?: ViajeServicio | true;
+      cierre?: ViajeServicio | ViaticoMovimiento | true;
       permiso?: (modulo: string, accion?: string) => boolean;
+      /** `?vista=` de la ruta (la vuelta desde «Viáticos del viaje»). */
+      vista?: string;
     } = {},
   ): Promise<void> => {
     open = jasmine.createSpy('open').and.callFake(() => ({ afterClosed: () => of(opciones.cierre) }));
     snack = jasmine.createSpy('snack');
+    detalleSpy = jasmine.createSpy('detalle').and.callFake(() => of(viaje));
+    obtenerViaticos = jasmine.createSpy('obtener').and.callFake(() => of(RESUMEN_VIATICOS));
     await TestBed.configureTestingModule({
       imports: [ViajeDetailPage, NoopAnimationsModule],
       providers: [
         provideRouter([]),
-        { provide: ViajesService, useValue: { detalle: () => of(viaje) } },
+        { provide: ViajesService, useValue: { detalle: detalleSpy } },
         { provide: TransporteGastosService, useValue: {} },
         { provide: CajaTurboService, useValue: { estado: () => of(estadoCon('120000')) } },
+        { provide: ViaticosService, useValue: { obtener: obtenerViaticos } },
         { provide: MatDialog, useValue: { open } },
         { provide: MatSnackBar, useValue: { open: snack } },
         {
@@ -354,6 +407,7 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
     }).compileComponents();
     fixture = TestBed.createComponent(ViajeDetailPage);
     fixture.componentRef.setInput('id', 'v-1');
+    if (opciones.vista !== undefined) fixture.componentRef.setInput('vista', opciones.vista);
     await estabilizar();
   };
 
@@ -1033,6 +1087,310 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
       );
       // Sin cuadre, el total no lleva «=»: no se afirma que los renglones lo den.
       expect(renglonPlata('Gastos del viaje')).toEqual(['', '$ 1.270.000']);
+    });
+  });
+
+  describe('viáticos', () => {
+    const entrada = (): HTMLElement | null => raiz().querySelector<HTMLElement>('.viaticos-entrada');
+    const enlaceDe = (dentro: ParentNode, t: string): HTMLAnchorElement | null =>
+      Array.from(dentro.querySelectorAll<HTMLAnchorElement>('a')).find((a) => normal(a.textContent).includes(t)) ?? null;
+    /** Los renglones visibles del pie de gastos, casilla por casilla. */
+    const pieVisible = (): string[][] =>
+      Array.from(raiz().querySelectorAll<HTMLTableRowElement>('.gastos tfoot tr'))
+        .filter((tr) => !tr.hidden)
+        .map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => normal(td.textContent)));
+    /** Cada cuenta de «Plata del viaje», renglón por renglón: [rótulo, signo, cifra]. */
+    const cuentas = (): string[][][] =>
+      Array.from(raiz().querySelectorAll('table.plata')).map((tabla) =>
+        Array.from(tabla.querySelectorAll('tr:not(.fila-accion)')).map((tr) => [
+          normal(tr.querySelector('th')?.textContent),
+          normal(tr.querySelector('td.signo')?.textContent),
+          normal(tr.querySelector('td.cifra')?.textContent),
+        ]),
+      );
+
+    it('la fila-tarjeta va arriba, fuera de las secciones, con lo entregado, lo gastado y lo que le queda', async () => {
+      await armar(conViaticos());
+      const e = entrada()!;
+      expect(e).not.toBeNull();
+      expect(normal(e.querySelector('.ve-titulo')?.textContent)).toBe('Viáticos de Yojan Pérez');
+      expect(normal(e.querySelector('.ve-linea')?.textContent)).toBe(
+        'Se le entregó $ 300.000 · gastó $ 120.000 · le quedan $ 180.000 por gastar o devolver, según lo anotado',
+      );
+      const ver = enlaceDe(e, 'Ver viáticos del viaje')!;
+      expect(ver.getAttribute('href')).toBe('/transporte/viajes/v-1/viaticos');
+      expect(ver.hasAttribute('mat-stroked-button')).toBeTrue();
+      // A la vista en todas las secciones del celular: antes de las cifras y de cualquier sección.
+      expect(e.closest('.fuera-de-vista, [data-vista], [data-sentido]')).toBeNull();
+      const cifras = raiz().querySelector('.kpi-grid')!;
+      expect(e.compareDocumentPosition(cifras) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // Sigue habiendo un solo botón relleno.
+      expect(raiz().querySelectorAll('[mat-flat-button]:not(.solo-celular)').length).toBe(1);
+    });
+
+    it('con un servidor de antes de los viáticos no sale la tarjeta y todo cuadra como antes', async () => {
+      await armar(viajeCinco());
+      expect(entrada()).toBeNull();
+      expect(pieVisible().map((f) => f[0])).not.toContain('Pagado con viáticos (0 gastos)');
+      expect(texto()).not.toContain('No cuadra');
+    });
+
+    it('en curso y sin viáticos: lo dice y «Entregar viáticos» abre la entrega aquí mismo', async () => {
+      await armar(sinViaticos(), { cierre: { id: 'm-1' } as ViaticoMovimiento });
+      const e = entrada()!;
+      expect(normal(e.querySelector('.ve-linea')?.textContent)).toBe('Todavía no se le ha entregado plata de viáticos.');
+      const boton = botonCon('Entregar viáticos', e)!;
+      expect(boton.hasAttribute('mat-stroked-button')).toBeTrue();
+      const cargasAntes = detalleSpy.calls.count();
+      boton.click();
+      await estabilizar();
+      expect(obtenerViaticos).toHaveBeenCalledWith('v-1');
+      const [componente, config] = open.calls.mostRecent().args;
+      expect(componente).toBe(ViaticosMovimientoDialog);
+      expect(config.data).toEqual({ modo: 'entrega', resumen: RESUMEN_VIATICOS });
+      expect(snack).toHaveBeenCalledWith('Entrega registrada', 'OK', { duration: 3000 });
+      expect(detalleSpy.calls.count()).toBe(cargasAntes + 1);
+    });
+
+    it('sin permiso de crear no ofrece «Entregar viáticos» (solo lo dice)', async () => {
+      await armar(sinViaticos(), { permiso: (_m, a) => a === 'consultar' });
+      expect(normal(entrada()?.querySelector('.ve-linea')?.textContent)).toBe('Todavía no se le ha entregado plata de viáticos.');
+      expect(botonCon('Entregar viáticos')).toBeNull();
+    });
+
+    it('sin conductor no ofrece entregar (el servidor lo rechaza): dice qué falta', async () => {
+      await armar(sinViaticos({ conductor_nombre: null }));
+      const e = entrada()!;
+      expect(normal(e.querySelector('.ve-titulo')?.textContent)).toBe('Viáticos');
+      expect(normal(e.querySelector('.ve-linea')?.textContent)).toBe(
+        'Para entregarle viáticos, primero escriba quién maneja este viaje («Editar»).',
+      );
+      expect(e.querySelector('a, button')).toBeNull();
+    });
+
+    it('anulado sin viáticos: la tarjeta no sale', async () => {
+      await armar(sinViaticos({ estado: 'anulado' }));
+      expect(entrada()).toBeNull();
+    });
+
+    it('finalizado sin viáticos: la tarjeta deja entregarlos (el aviso dice que se pueden seguir anotando)', async () => {
+      await armar(sinViaticos({ estado: 'finalizado' }));
+      const e = entrada()!;
+      expect(normal(e.querySelector('.ve-linea')?.textContent)).toBe(
+        'Según lo anotado, en este viaje no se le entregó plata de viáticos.',
+      );
+      expect(botonCon('Entregar viáticos', e)).not.toBeNull();
+      expect(texto()).toContain('Los abonos y los viáticos se pueden seguir anotando.');
+      TestBed.resetTestingModule();
+      await armar(sinViaticos({ estado: 'finalizado' }), { permiso: (_m, a) => a === 'consultar' });
+      expect(entrada()).toBeNull();
+    });
+
+    it('finalizado con plata sin gastar: «debe devolver», y sí se pueden seguir anotando', async () => {
+      await armar(conViaticos({ estado: 'finalizado' }));
+      expect(normal(entrada()?.querySelector('.ve-linea')?.textContent)).toBe(
+        'Se le entregó $ 300.000 · gastó $ 120.000 · debe devolver $ 180.000, según lo anotado',
+      );
+      expect(texto()).toContain('Los abonos y los viáticos se pueden seguir anotando.');
+    });
+
+    it('la tabla no trae los gastos de viáticos (no se corrigen aquí): van en un renglón del pie que suma exacto', async () => {
+      await armar(conViaticos());
+      expect(raiz().querySelectorAll('.gastos tbody tr').length).toBe(2);
+      expect(raiz().querySelector('button[aria-label="Editar el gasto de Viáticos"]')).toBeNull();
+      expect(raiz().querySelector('button[aria-label="Eliminar el gasto de Viáticos"]')).toBeNull();
+      // 970.000 + 120.000 + 300.000 = 1.390.000
+      const pie = pieVisible();
+      expect(pie[0]).toEqual(['Gastos registrados (2)', '$ 970.000', '']);
+      expect(pie[1][1]).toBe('+ $ 120.000');
+      expect(pie[2]).toEqual(['Pago al conductor (Yojan Pérez)', '+ $ 300.000', '']);
+      expect(pie[3]).toEqual(['Total gastos del viaje', '= $ 1.390.000', '']);
+      // El rótulo y el enlace, parte por parte.
+      const viat = raiz().querySelector('.gastos tr.pie-viaticos td')!;
+      expect(normal(viat.querySelector('span')?.textContent)).toBe('Pagado con viáticos (3 gastos)');
+      expect(enlaceDe(viat, 'Ver')?.getAttribute('href')).toBe('/transporte/viajes/v-1/viaticos');
+      expect(texto()).not.toContain('No cuadra');
+    });
+
+    it('el contador de «Gastos» del celular cuenta las filas de la tabla', async () => {
+      await armar(conViaticos());
+      const op = Array.from(raiz().querySelectorAll<HTMLButtonElement>('.opcion-vista')).find(
+        (b) => normal(b.querySelector('.op-nombre')?.textContent) === 'Gastos',
+      )!;
+      expect(normal(op.querySelector('.op-cuenta')?.textContent)).toBe('2');
+    });
+
+    it('solo con gastos de viáticos: la tabla dice que no hay otros y el pie suma sin «+» de más', async () => {
+      await armar(
+        conViaticos({
+          gastos: VIATICOS_GASTOS, pago_conductor: '0', total_gastos_viaje: '120000', utilidad: '2580000',
+          gastos_pagados_caja: '0', puesto_por_conductor: '0', caja_del_viaje: '800000',
+        }),
+      );
+      expect(normal(raiz().querySelector('.seccion-gastos .vacio-seccion p')?.textContent)).toBe(
+        'No hay otros gastos (combustible, peajes…) en este viaje.',
+      );
+      expect(raiz().querySelector<HTMLTableRowElement>('.gastos thead tr')!.hidden).toBeTrue();
+      const pie = pieVisible();
+      expect(pie.length).toBe(2);
+      expect(pie[0][1]).toBe('$ 120.000');
+      expect(pie[1]).toEqual(['Total gastos del viaje', '= $ 120.000', '']);
+      expect(texto()).not.toContain('No cuadra');
+    });
+
+    it('Plata: «Pagado con viáticos» en quién puso, y entregados y devueltos en la caja; las dos cuentas cuadran', async () => {
+      await armar(
+        conViaticos({
+          viaticos_devueltos: '40000.00', viaticos_saldo: '140000.00', viaticos_por_devolver: '140000.00',
+          caja_del_viaje: '-310000',
+        }),
+      );
+      const [quien, caja] = cuentas();
+      expect(quien).toEqual([
+        ['Pago al conductor', '', '$ 300.000'],
+        ['Gastos pagados con la caja', '+', '$ 850.000'],
+        ['Puestos por el conductor, de su bolsillo', '+', '$ 120.000'],
+        ['Pagado con viáticos', '+', '$ 120.000'],
+        ['Gastos del viaje', '=', '$ 1.390.000'],
+      ]);
+      expect(normal(raiz().querySelector('.nota-viaticos')?.textContent)).toBe(
+        'Esa plata salió de la caja cuando se le entregó a Yojan Pérez.',
+      );
+      // 1.100.000 − 300.000 − 850.000 − 300.000 + 40.000 = −310.000
+      expect(caja.slice(0, 5)).toEqual([
+        ['Cobrado (lo que ya entró)', '', '$ 1.100.000'],
+        ['Pago al conductor', '−', '$ 300.000'],
+        ['Gastos pagados con la caja', '−', '$ 850.000'],
+        ['Viáticos entregados', '−', '$ 300.000'],
+        ['Viáticos devueltos', '+', '$ 40.000'],
+      ]);
+      expect(caja[5][0]).toBe('Caja del viaje');
+      expect(caja[5][1]).toBe('=');
+      expect(caja[5][2]).toMatch(/^-\s?\$\s?310\.000$/);
+      expect(normal(raiz().querySelector('.plata-notas')?.textContent)).toContain(
+        'Según lo anotado, Yojan Pérez tiene $ 140.000 de viáticos sin gastar: lo que no gaste lo devuelve y vuelve a la caja.',
+      );
+      expect(texto()).not.toContain('No cuadra');
+    });
+
+    it('si gastó más de lo entregado: de dónde salió cada parte, el enlace para pagarle y el punto en «Plata»', async () => {
+      await armar(
+        conViaticos({
+          gastos: [...viajeCinco().gastos, ...VIATICOS_GASTOS, viatico('gv-4', 'Hotel', '230000')],
+          total_gastos_viaje: '1620000', utilidad: '1080000',
+          viaticos_gastados: '350000.00', viaticos_saldo: '-50000.00', viaticos_por_devolver: '0.00',
+          viaticos_puesto_de_mas: '50000.00',
+        }),
+      );
+      expect(normal(entrada()?.querySelector('.ve-linea')?.textContent)).toBe(
+        'Se le entregó $ 300.000 · gastó $ 350.000 · puso $ 50.000 de su bolsillo, según lo anotado: la turbo se lo debe',
+      );
+      const fila = raiz().querySelector('.nota-viaticos')!.closest('td')!;
+      expect(normal(fila.querySelector('.nota-viaticos')?.textContent)).toBe(
+        '$ 300.000 salieron de la caja cuando se le entregaron y $ 50.000 los puso Yojan Pérez de su bolsillo, según lo anotado: la turbo se los debe.',
+      );
+      expect(enlaceDe(fila, 'Ver viáticos del viaje')?.getAttribute('href')).toBe('/transporte/viajes/v-1/viaticos');
+      const plata = Array.from(raiz().querySelectorAll<HTMLButtonElement>('.opcion-vista')).find(
+        (b) => normal(b.querySelector('.op-nombre')?.textContent) === 'Plata',
+      )!;
+      expect(plata.querySelector('.op-punto')).not.toBeNull();
+      expect(texto()).not.toContain('No cuadra');
+    });
+
+    it('si las filas de viáticos no dan lo que dice el servidor, lo avisa (por un centavo)', async () => {
+      await armar(conViaticos({ viaticos_gastados: '120000.01' }));
+      expect(texto()).toContain(
+        'No cuadra: los gastos pagados con viáticos suman $ 120.000 y el viaje dice que se gastaron $ 120.000,01 de viáticos.',
+      );
+    });
+
+    it('«Anular viaje» se deshabilita con gastos de viáticos, con el motivo a la vista', async () => {
+      await armar(conViaticos({ servicios: [JUAN, QUESO, YEFFER] }));
+      await abrirMenu('Más acciones del viaje');
+      expect(itemMenu('Anular viaje')?.disabled).toBeTrue();
+      expect(normal(overlay().querySelector('.motivo-menu')?.textContent)).toBe(
+        'Tiene $ 120.000 en gastos de viáticos. Si el viaje se hizo, aunque sea en parte, finalícelo en vez de anularlo. Si no se hizo, elimine esos gastos en «Viáticos del viaje» y registre la devolución de la plata.',
+      );
+    });
+
+    it('«Anular viaje» con gastos de viáticos sin plata entregada: no pide una devolución que no existe', async () => {
+      // Gastó $ 120.000 sin que se le entregara nada (los puso de su bolsillo): borrar esos gastos no le
+      // deja plata en la mano. El servidor dice lo mismo (mensaje_anular_con_gastos_de_viaticos).
+      await armar(
+        conViaticos({
+          servicios: [JUAN, QUESO, YEFFER],
+          viaticos_entregados: '0.00', viaticos_saldo: '-120000.00', viaticos_por_devolver: '0.00',
+          viaticos_puesto_de_mas: '120000.00', caja_del_viaje: '-50000',
+        }),
+      );
+      await abrirMenu('Más acciones del viaje');
+      expect(itemMenu('Anular viaje')?.disabled).toBeTrue();
+      expect(normal(overlay().querySelector('.motivo-menu')?.textContent)).toBe(
+        'Tiene $ 120.000 en gastos de viáticos. Si el viaje se hizo, aunque sea en parte, finalícelo en vez de anularlo. Si no se hizo, elimine esos gastos en «Viáticos del viaje».',
+      );
+    });
+
+    it('«Anular viaje» se deshabilita si el conductor todavía tiene viáticos sin devolver', async () => {
+      await armar(
+        sinViaticos({
+          servicios: [JUAN, QUESO, YEFFER],
+          viaticos_entregados: '300000.00', viaticos_saldo: '300000.00', viaticos_por_devolver: '300000.00',
+          caja_del_viaje: '-350000',
+        }),
+      );
+      await abrirMenu('Más acciones del viaje');
+      expect(itemMenu('Anular viaje')?.disabled).toBeTrue();
+      expect(normal(overlay().querySelector('.motivo-menu')?.textContent)).toBe(
+        'Según lo anotado, Yojan Pérez todavía tiene $ 300.000 de viáticos de este viaje: registre primero la devolución en «Viáticos del viaje».',
+      );
+    });
+
+    it('con los viáticos devueltos se puede anular, y la confirmación dice que siguen en la caja', async () => {
+      await armar(
+        sinViaticos({
+          servicios: [JUAN, QUESO, YEFFER],
+          viaticos_entregados: '300000.00', viaticos_devueltos: '300000.00',
+        }),
+      );
+      expect(normal(entrada()?.querySelector('.ve-linea')?.textContent)).toBe(
+        'Se le entregó $ 300.000 · devolvió $ 300.000 · cuadrado: no sobra ni falta plata',
+      );
+      await abrirMenu('Más acciones del viaje');
+      const item = itemMenu('Anular viaje')!;
+      expect(item.disabled).toBeFalse();
+      item.click();
+      await estabilizar();
+      expect(open.calls.mostRecent().args[1].data.mensaje).toContain(
+        'Los viáticos que se le entregaron y devolvió siguen en la caja: fueron plata de verdad.',
+      );
+    });
+
+    it('viaje anulado con viáticos devueltos: la nota dice que esa plata sí pasó por la caja', async () => {
+      await armar(sinViaticos({ estado: 'anulado', viaticos_entregados: '300000.00', viaticos_devueltos: '300000.00' }));
+      expect(normal(raiz().querySelector('.plata-notas')?.textContent)).toContain(
+        'Los viáticos que se le entregaron y devolvió sí pasaron por la caja en sus fechas.',
+      );
+    });
+
+    it('viáticos viejos anotados como gasto normal: la tarjeta lo dice en vez de «todavía no se le ha entregado»', async () => {
+      await armar(
+        sinViaticos({
+          gastos: [...viajeCinco().gastos, gasto({ id: 'g-v', categoria: 'viaticos', valor: '20000', pagado_por: 'caja', pagado_por_nombre: null })],
+          total_gastos_viaje: '1290000', utilidad: '1410000', gastos_pagados_caja: '870000', caja_del_viaje: '-70000',
+        }),
+      );
+      const linea = normal(entrada()?.querySelector('.ve-linea')?.textContent);
+      expect(linea).toContain('Los viáticos de este viaje ($ 20.000) están anotados como gasto normal');
+      expect(linea).not.toContain('Todavía no');
+    });
+
+    it('?vista=gastos (la vuelta desde «Viáticos del viaje») abre los gastos en el celular; una vista desconocida se ignora', async () => {
+      await armar(conViaticos(), { vista: 'gastos' });
+      expect(raiz().querySelector('.seccion-gastos')!.classList).not.toContain('fuera-de-vista');
+      expect(sentido('ida').classList).toContain('fuera-de-vista');
+      TestBed.resetTestingModule();
+      await armar(conViaticos(), { vista: 'otra' });
+      expect(sentido('ida').classList).not.toContain('fuera-de-vista');
     });
   });
 

@@ -15,7 +15,15 @@ import { firstValueFrom } from 'rxjs';
 import { UPLOADS_BASE } from '../../core/api.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
-import { Monto, MovimientoTurbo, VehiculoGasto, ViajeDetalle, ViajeServicio } from '../../core/models';
+import {
+  Monto,
+  MovimientoTurbo,
+  VehiculoGasto,
+  ViajeDetalle,
+  ViajeServicio,
+  ViaticoMovimiento,
+  ViaticosDelViaje,
+} from '../../core/models';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { EstadoChip } from '../../shared/estado-chip';
 import { PageHeader } from '../../shared/page-header';
@@ -36,19 +44,27 @@ import {
   cts,
   cuadresDelViaje,
   cuentaEnCobrado,
+  entradaViaticos,
+  gastosDeViaticos,
+  gastosNormales,
   grupoDeSentido,
+  pesosCts,
   porCobrarDe,
   rutaDe,
   sentidoDe,
   sumaGastosCts,
+  viaticosDelViaje,
 } from './viaje-cuentas';
 import { ViajeFinalizarDialog } from './viaje-finalizar.dialog';
 import { ViajeFormDialog } from './viaje-form.dialog';
 import { ViajeServicioFormDialog } from './viaje-servicio-form.dialog';
 import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
+import { ViaticosMovimientoData, ViaticosMovimientoDialog } from './viaticos-movimiento.dialog';
+import { ViaticosService } from './viaticos.service';
 
 /** Qué sección se ve en el celular (en el PC se ven todas). */
 type Vista = Sentido | 'gastos' | 'plata';
+const VISTAS: readonly string[] = ['ida', 'regreso', 'gastos', 'plata'];
 
 /** Qué se le ofrece a un flete: la MISMA pregunta que se hace el servidor antes de aceptarlo. */
 interface AccionesFlete {
@@ -71,6 +87,8 @@ interface RenglonPlata {
   valor: Monto;
   /** Lo que puso el chofer: debajo va «Reintegrar al conductor». */
   chofer?: boolean;
+  /** Lo pagado con viáticos: debajo va de dónde salió esa plata. */
+  viaticos?: boolean;
 }
 
 /** ¿Trae dato? (null o undefined = no). */
@@ -126,6 +144,34 @@ function hayTexto(valor: string | null | undefined): boolean {
       .datos-viaje { margin-bottom: 14px; }
       .info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
       .info-grid .dato-ancho { grid-column: 1 / -1; }
+    }
+    /* — entrada a «Viáticos del viaje»: una fila con borde, a la vista en todas las secciones (también
+       en el celular, encima de las cifras). Botón con borde: el relleno es de «Finalizar viaje». — */
+    .viaticos-entrada {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 16px;
+      margin: 0 0 16px;
+      padding: 12px 16px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 12px;
+      background: var(--mat-sys-surface);
+    }
+    .ve-texto { flex: 1 1 320px; min-width: 0; }
+    .ve-texto p { margin: 0; line-height: 1.4; }
+    .ve-titulo { font-weight: 600; font-size: 0.92rem; }
+    .ve-linea { font-size: 0.88rem; color: var(--mat-sys-on-surface-variant); }
+    .viaticos-entrada a, .viaticos-entrada button { flex: none; }
+    @media (max-width: 700px) {
+      .viaticos-entrada { padding: 12px 14px; margin-bottom: 14px; }
+      .viaticos-entrada a, .viaticos-entrada button { flex: 1 1 100%; min-height: 44px; }
+    }
+    /* El enlace del renglón «Pagado con viáticos» del pie de gastos. */
+    .enlace-viaticos { margin-left: 8px; color: var(--mat-sys-primary); font-weight: 500; white-space: nowrap; }
+    @media (max-width: 700px), (pointer: coarse) {
+      /* Con el dedo: un blanco de 44 px, no solo la palabra. */
+      .enlace-viaticos { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; margin-left: 0; }
     }
     .observaciones {
       margin: 10px 0 0;
@@ -382,6 +428,8 @@ function hayTexto(valor: string | null | undefined): boolean {
     table.plata tr.total > * { font-weight: 600; border-top: 1px solid var(--mat-sys-outline); }
     table.plata tr.fila-accion td { padding: 4px 0 8px; }
     .deuda-chofer { display: block; margin-top: 4px; font-size: 0.78rem; color: var(--mat-sys-on-surface-variant); }
+    .nota-viaticos { margin: 0 0 6px; }
+    .accion-viaticos { margin-top: 2px; }
     .plata-notas {
       display: flex;
       flex-direction: column;
@@ -403,6 +451,10 @@ function hayTexto(valor: string | null | undefined): boolean {
       :host .fletes td.mat-mdc-footer-cell.pie-vacia { display: none; }
       :host .vacio-seccion { padding: 8px 2px 16px; }
       :host .gastos tr.mat-mdc-footer-row.pie-linea { margin-bottom: 4px; border-radius: 12px; }
+      /* «Pagado con viáticos (3 gastos) Ver»: el rótulo corre como texto (el enlace va detrás, no en
+         otra columna) y la cifra no se parte en dos renglones. */
+      :host .gastos tr.mat-mdc-footer-row.pie-linea.pie-viaticos td.mat-mdc-footer-cell.pie-viat-etq { display: block; flex: 1 1 auto; }
+      :host .gastos tr.mat-mdc-footer-row.pie-linea.pie-viaticos td.mat-mdc-footer-cell.num { flex: none; white-space: nowrap; }
       .plata-card { padding: 14px; }
       .plata-cuentas { gap: 18px; }
     }
@@ -412,12 +464,18 @@ export class ViajeDetailPage implements OnInit {
   private readonly servicio = inject(ViajesService);
   private readonly gastosService = inject(TransporteGastosService);
   private readonly cajaTurbo = inject(CajaTurboService);
+  private readonly viaticosService = inject(ViaticosService);
   private readonly dialog = inject(MatDialog);
   private readonly snackbar = inject(MatSnackBar);
   private readonly auth = inject(AuthService);
 
   /** Id del viaje, enlazado desde la ruta /transporte/viajes/:id. */
   readonly id = input.required<string>();
+  /**
+   * `?vista=gastos` (la vuelta desde «Viáticos del viaje»): en el celular abre esa sección. Lo que
+   * no sea una vista conocida se ignora.
+   */
+  readonly vistaInicial = input<string | undefined>(undefined, { alias: 'vista' });
 
   readonly uploadsBase = UPLOADS_BASE;
   readonly etiquetasCategoria = ETIQUETAS_CATEGORIA_GASTO;
@@ -444,7 +502,27 @@ export class ViajeDetailPage implements OnInit {
     const v = this.viaje();
     return v ? cuadresDelViaje(v, this.ida(), this.regreso()) : null;
   });
-  readonly gastosFilasCts = computed(() => sumaGastosCts(this.viaje()?.gastos ?? []));
+  /**
+   * La tabla de gastos lleva solo los gastos normales: los pagados con viáticos no se corrigen
+   * aquí (el servidor los rechaza en las rutas de siempre) y van en un renglón del pie, «Pagado
+   * con viáticos (N gastos)», con el enlace a «Viáticos del viaje». Entre las dos, todas las filas.
+   */
+  readonly gastosTabla = computed(() => gastosNormales(this.viaje()?.gastos ?? []));
+  readonly gastosViaticos = computed(() => gastosDeViaticos(this.viaje()?.gastos ?? []));
+  readonly gastosFilasCts = computed(() => sumaGastosCts(this.gastosTabla()));
+  readonly viaticosFilasCts = computed(() => sumaGastosCts(this.gastosViaticos()));
+  /** Las cifras de viáticos del viaje (null con un servidor de antes de los viáticos). */
+  readonly viaticos = computed(() => {
+    const v = this.viaje();
+    return v ? viaticosDelViaje(v) : null;
+  });
+  /** La fila-tarjeta de entrada a «Viáticos del viaje» (arriba, en todas las vistas). */
+  readonly entrada = computed(() => {
+    const v = this.viaje();
+    return v ? entradaViaticos(v, { crear: this.puede('crear'), editar: this.puede('editar') }) : null;
+  });
+  /** El nombre con que se habla del conductor en los textos de viáticos. */
+  readonly conductor = computed(() => this.viaje()?.conductor_nombre?.trim() || 'el conductor');
   /** = la guardia de ViajeService.anular: algún flete con abonado > 0. */
   readonly cobradoDelViajeCts = computed(() =>
     (this.viaje()?.servicios ?? []).reduce((a, s) => a + cts(s.abonado), 0),
@@ -479,7 +557,7 @@ export class ViajeDetailPage implements OnInit {
    * «Valor» va al final, junto a las cifras del pie; la etiqueta del pie ocupa todo lo de antes.
    */
   readonly columnasGastos = computed(() => {
-    const gastos = this.viaje()?.gastos ?? [];
+    const gastos = this.gastosTabla();
     const columnas = ['fecha', 'categoria'];
     if (gastos.some((g) => hayTexto(g.concepto))) columnas.push('concepto');
     if (hayPagoAjeno(gastos)) columnas.push('pago');
@@ -491,15 +569,21 @@ export class ViajeDetailPage implements OnInit {
 
   /**
    * Qué renglones del pie de gastos se ven. Uno en $ 0 que no es el total no dice nada, y quitarlo
-   * no cambia la suma: «Gastos registrados» sale si hay gastos en la lista (cada uno vale más de
-   * cero) y «Pago del conductor» si no es $ 0. El total sale siempre, salvo que todo sea cero:
-   * entonces basta con «Sin gastos registrados en este viaje».
+   * no cambia la suma: «Gastos registrados» sale si hay gastos en la tabla (cada uno vale más de
+   * cero), «Pagado con viáticos» si hay alguno y «Pago del conductor» si no es $ 0. El total sale
+   * siempre, salvo que todo sea cero: entonces basta con «Sin gastos registrados en este viaje».
    */
   readonly pieGastos = computed(() => {
     const v = this.viaje();
-    const registrados = (v?.gastos.length ?? 0) > 0;
+    const registrados = this.gastosTabla().length > 0;
+    const viaticos = this.gastosViaticos().length > 0;
     const conductor = cts(v?.pago_conductor) !== 0;
-    return { registrados, conductor, total: registrados || conductor || cts(v?.total_gastos_viaje) !== 0 };
+    return {
+      registrados,
+      viaticos,
+      conductor,
+      total: registrados || viaticos || conductor || cts(v?.total_gastos_viaje) !== 0,
+    };
   });
 
   // ------------------------------------------------------------ plata del viaje
@@ -518,6 +602,8 @@ export class ViajeDetailPage implements OnInit {
       { rotulo: 'Puestos por la quesera', valor: v.puesto_por_quesera ?? 0 },
       // Un servidor de antes de lo fiado no manda puesto_por_proveedor: vale 0 (el cuadre también lo toma así).
       { rotulo: 'Quedó fiado', valor: v.puesto_por_proveedor ?? 0 },
+      // Uno de antes de los viáticos no manda viaticos_gastados: vale 0 (igual en el cuadre).
+      { rotulo: 'Pagado con viáticos', valor: v.viaticos_gastados ?? 0, viaticos: true },
     ];
     return partes
       .filter((p) => cts(p.valor) !== 0)
@@ -525,8 +611,32 @@ export class ViajeDetailPage implements OnInit {
   });
 
   /**
+   * Lo que va debajo de «Pagado con viáticos»: de dónde salió esa plata. Lo gastado con viáticos
+   * es lo que salió de la caja al entregárselos (entregado − devuelto) más lo que el conductor
+   * puso de su bolsillo (G = D − R + E, porque saldo = D − G − R = −E). Solo con lo gastado > 0.
+   */
+  readonly notaViaticosQuienPuso = computed<string | null>(() => {
+    const r = this.viaticos();
+    if (!r || r.gastadoCts <= 0) return null;
+    const quien = this.conductor();
+    const deLaCaja = r.entregadoCts - r.devueltoCts;
+    if (r.puestoDeMasCts <= 0) return `Esa plata salió de la caja cuando se le entregó a ${quien}.`;
+    if (deLaCaja <= 0) return `Según lo anotado, la puso ${quien} de su bolsillo: la turbo se la debe.`;
+    return (
+      `${pesosCts(deLaCaja)} salieron de la caja cuando se le entregaron y ${pesosCts(r.puestoDeMasCts)} ` +
+      `los puso ${quien} de su bolsillo, según lo anotado: la turbo se los debe.`
+    );
+  });
+
+  /** ¿Se le debe al conductor lo que puso en viáticos? Se le paga en «Viáticos del viaje». */
+  readonly viaticosPorPagarle = computed(
+    () => this.viaje()?.estado !== 'anulado' && (this.viaticos()?.puestoDeMasCts ?? 0) > 0,
+  );
+
+  /**
    * «¿Cuánta plata le dejó el viaje a la caja?» sin los renglones en $ 0. Cada uno conserva su
-   * signo: si no hubo cobros quedan dos restas, y la cuenta da lo mismo.
+   * signo: si no hubo cobros quedan dos restas, y la cuenta da lo mismo. Los viáticos salen de la
+   * caja el día que se le entregan al conductor y lo que devuelve vuelve a entrar.
    */
   readonly cuentaCaja = computed<RenglonPlata[]>(() => {
     const v = this.viaje();
@@ -535,8 +645,64 @@ export class ViajeDetailPage implements OnInit {
       { rotulo: 'Cobrado (lo que ya entró)', signo: '', valor: v.total_cobrado ?? 0 },
       { rotulo: 'Pago al conductor', signo: '−', valor: v.pago_conductor },
       { rotulo: 'Gastos pagados con la caja', signo: '−', valor: v.gastos_pagados_caja ?? 0 },
+      { rotulo: 'Viáticos entregados', signo: '−', valor: v.viaticos_entregados ?? 0 },
+      { rotulo: 'Viáticos devueltos', signo: '+', valor: v.viaticos_devueltos ?? 0 },
     ];
     return renglones.filter((r) => cts(r.valor) !== 0);
+  });
+
+  /**
+   * Las notas de viáticos de «Plata del viaje», solo las que son ciertas en este viaje. Lo que el
+   * conductor tiene es «según lo anotado». En un viaje anulado sus viáticos sí siguen en la caja.
+   */
+  readonly notasViaticos = computed<string[]>(() => {
+    const v = this.viaje();
+    const r = this.viaticos();
+    if (!v || !r) return [];
+    const quien = this.conductor();
+    const notas: string[] = [];
+    if (v.estado === 'anulado') {
+      if (r.entregadoCts > 0) {
+        notas.push('Los viáticos que se le entregaron y devolvió sí pasaron por la caja en sus fechas.');
+      }
+    } else if (r.porDevolverCts > 0) {
+      const p = pesosCts(r.porDevolverCts);
+      notas.push(
+        v.estado === 'en_curso'
+          ? `Según lo anotado, ${quien} tiene ${p} de viáticos sin gastar: lo que no gaste lo devuelve y vuelve a la caja.`
+          : `Según lo anotado, ${quien} tiene ${p} de viáticos sin gastar: cuando los devuelva, vuelven a la caja.`,
+      );
+    }
+    return notas;
+  });
+
+  /**
+   * Por qué no se puede anular el viaje (null = se puede): las MISMAS guardias de
+   * ViajeService.anular, en su orden. El motivo va fuera del ítem del menú, que sale deshabilitado.
+   */
+  readonly motivoNoAnular = computed<string | null>(() => {
+    const cobrado = this.cobradoDelViajeCts();
+    if (cobrado > 0) {
+      return `Tiene ${pesosCts(cobrado)} cobrados en abonos: para anularlo, primero hay que borrar esos abonos (en «Ver abonos» de cada flete).`;
+    }
+    const r = this.viaticos();
+    if (r && r.gastadoCts > 0) {
+      // Como mensaje_anular_con_gastos_de_viaticos: si al borrar esos gastos al conductor le quedaría
+      // plata en la mano (entregado − devuelto > 0), también hay que registrar la devolución; si no, no
+      // se le pide una devolución que no existe.
+      const devolucion = r.entregadoCts - r.devueltoCts > 0 ? ' y registre la devolución de la plata' : '';
+      return (
+        `Tiene ${pesosCts(r.gastadoCts)} en gastos de viáticos. Si el viaje se hizo, aunque sea en parte, ` +
+        `finalícelo en vez de anularlo. Si no se hizo, elimine esos gastos en «Viáticos del viaje»${devolucion}.`
+      );
+    }
+    if (r && r.porDevolverCts > 0) {
+      return (
+        `Según lo anotado, ${this.conductor()} todavía tiene ${pesosCts(r.porDevolverCts)} de viáticos ` +
+        'de este viaje: registre primero la devolución en «Viáticos del viaje».'
+      );
+    }
+    return null;
   });
 
   /** Ni un gasto ni pago del conductor: una línea en vez de cinco renglones en $ 0. */
@@ -558,10 +724,16 @@ export class ViajeDetailPage implements OnInit {
     const ops: { vista: Vista; nombre: string; cuenta: number | null; aviso: boolean }[] = [
       { vista: 'ida', nombre: 'Ida', cuenta: this.ida().vigentes, aviso: false },
       { vista: 'regreso', nombre: 'Regreso', cuenta: this.regreso().vigentes, aviso: false },
-      { vista: 'gastos', nombre: 'Gastos', cuenta: v.gastos.length, aviso: false },
+      // Cuenta las filas de la tabla: los pagados con viáticos van aparte, en un renglón del pie.
+      { vista: 'gastos', nombre: 'Gastos', cuenta: this.gastosTabla().length, aviso: false },
     ];
     if (v.gastos_pagados_caja !== undefined) {
-      ops.push({ vista: 'plata', nombre: 'Plata', cuenta: null, aviso: (this.deudaConElChofer() ?? 0) > 0 });
+      ops.push({
+        vista: 'plata',
+        nombre: 'Plata',
+        cuenta: null,
+        aviso: (this.deudaConElChofer() ?? 0) > 0 || this.viaticosPorPagarle(),
+      });
     }
     return ops;
   });
@@ -611,6 +783,8 @@ export class ViajeDetailPage implements OnInit {
   });
 
   ngOnInit(): void {
+    const inicial = this.vistaInicial();
+    if (inicial && VISTAS.includes(inicial)) this.vista.set(inicial as Vista);
     this.cargar();
   }
 
@@ -814,13 +988,19 @@ export class ViajeDetailPage implements OnInit {
   anular(): void {
     const viaje = this.viaje();
     if (!viaje) return;
-    // La misma guardia del servidor: con abonos no se anula (el ítem del menú sale deshabilitado).
-    if (this.cobradoDelViajeCts() > 0) return;
+    // Las mismas guardias del servidor: con abonos, gastos de viáticos o viáticos sin devolver no
+    // se anula (el ítem del menú sale deshabilitado, con el motivo).
+    if (this.motivoNoAnular()) return;
+    // Lo entregado y devuelto de viáticos sigue en la caja después de anular: se dice antes.
+    const viaticos =
+      (this.viaticos()?.entregadoCts ?? 0) > 0
+        ? ' Los viáticos que se le entregaron y devolvió siguen en la caja: fueron plata de verdad.'
+        : '';
     this.dialog
       .open(ConfirmDialog, {
         data: {
           titulo: 'Anular viaje',
-          mensaje: `¿Anular el viaje Nº ${viaje.numero}? Se anulan también sus fletes y el viaje deja de contar en los reportes.`,
+          mensaje: `¿Anular el viaje Nº ${viaje.numero}? Se anulan también sus fletes y el viaje deja de contar en los reportes.${viaticos}`,
           accion: 'Anular',
         },
       })
@@ -1014,6 +1194,39 @@ export class ViajeDetailPage implements OnInit {
       .subscribe((movimiento?: MovimientoTurbo) => {
         if (!movimiento) return;
         this.snackbar.open('Reintegro registrado', 'OK', { duration: 3000 });
+        this.cargar();
+      });
+  }
+
+  // ---------------------------------------------------------------- viáticos
+  /** Mientras trae la cuenta de viáticos para abrir la entrega (evita abrir dos diálogos). */
+  readonly abriendoEntrega = signal(false);
+
+  /**
+   * «Entregar viáticos» desde la fila-tarjeta: trae la cuenta de viáticos del viaje (el diálogo la
+   * necesita para sus textos y su fecha) y abre la entrega aquí mismo, sin pasar por la pantalla
+   * de viáticos. Si la consulta falla, lo dice.
+   */
+  async entregarViaticos(): Promise<void> {
+    const viaje = this.viaje();
+    if (!viaje || this.abriendoEntrega()) return;
+    this.abriendoEntrega.set(true);
+    let resumen: ViaticosDelViaje;
+    try {
+      resumen = await firstValueFrom(this.viaticosService.obtener(viaje.id));
+    } catch (err) {
+      avisarErrorAlGuardar(this.snackbar, err, 'No fue posible consultar los viáticos del viaje');
+      return;
+    } finally {
+      this.abriendoEntrega.set(false);
+    }
+    const data: ViaticosMovimientoData = { modo: 'entrega', resumen };
+    this.dialog
+      .open(ViaticosMovimientoDialog, { data, width: '560px' })
+      .afterClosed()
+      .subscribe((guardado?: ViaticoMovimiento) => {
+        if (!guardado) return;
+        this.snackbar.open('Entrega registrada', 'OK', { duration: 3000 });
         this.cargar();
       });
   }

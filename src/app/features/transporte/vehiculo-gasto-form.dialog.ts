@@ -9,16 +9,18 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
 import { Pagador, Vehiculo, VehiculoGasto, ViajeDetalle } from '../../core/models';
 import { dateToIso, hoyDate, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
+import { pesosExactos } from '../../shared/pipes';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
-import { cuerpoPagador, normalizarPagador } from './caja-calculos';
+import { aNumero, centavos, cuerpoPagador, normalizarPagador } from './caja-calculos';
 import { PagadorCampos } from './pagador-campos';
 import {
   CATEGORIAS_GASTO_VEHICULO,
@@ -61,6 +63,15 @@ export interface VehiculoGastoFormData {
     </h2>
     <mat-dialog-content>
       @if (!gastoGuardado()) {
+        <!-- Un gasto NUEVO de un viaje: lo que el conductor paga con la plata de viáticos se anota
+             en «Viáticos del viaje». Arriba, antes de la categoría: si se anota aquí, la plata se
+             cuenta dos veces (ya salió de la caja con la entrega). -->
+        @if (pistaViaticos(); as pista) {
+          <div class="pista-viaticos" role="note">
+            <p>{{ pista }}</p>
+            <button mat-stroked-button type="button" (click)="irAViaticos()">Ir a «Viáticos del viaje»</button>
+          </div>
+        }
         <form [formGroup]="form" class="form-grid" id="form-gasto-vehiculo" (ngSubmit)="guardar()">
           @if (mostrarVehiculo()) {
             <app-select-buscable
@@ -148,6 +159,22 @@ export interface VehiculoGastoFormData {
       }
     </mat-dialog-actions>
   `,
+  styles: `
+    .pista-viaticos {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      margin: 0 0 14px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border-left: 4px solid var(--mat-sys-outline);
+      background: var(--mat-sys-surface-container);
+      font-size: 0.86rem;
+      line-height: 1.4;
+    }
+    .pista-viaticos p { flex: 1 1 260px; margin: 0; }
+  `,
 })
 export class VehiculoGastoFormDialog {
   private readonly fb = inject(FormBuilder).nonNullable;
@@ -156,9 +183,39 @@ export class VehiculoGastoFormDialog {
   private readonly vehiculosService = inject(VehiculosService);
   private readonly dialogRef = inject(MatDialogRef<VehiculoGastoFormDialog>);
   private readonly snackbar = inject(MatSnackBar);
+  private readonly router = inject(Router);
 
   readonly data = inject<VehiculoGastoFormData>(MAT_DIALOG_DATA);
-  readonly categorias = CATEGORIAS_GASTO_VEHICULO;
+  /**
+   * Un gasto NUEVO de un viaje no ofrece «Viáticos»: esa plata se anota en «Viáticos del viaje».
+   * Los gastos generales (sin viaje) la siguen ofreciendo, y al editar uno viejo se conserva. Con un
+   * servidor de antes de los viáticos (el viaje no trae `viaticos_entregados`) no hay esa pantalla:
+   * todo queda como antes.
+   */
+  private readonly nuevoDeViaje =
+    !!this.data.viaje && !this.data.item && this.data.viaje.viaticos_entregados !== undefined;
+  readonly categorias: readonly string[] = this.nuevoDeViaje
+    ? CATEGORIAS_GASTO_VEHICULO.filter((c) => c !== 'viaticos')
+    : CATEGORIAS_GASTO_VEHICULO;
+  /**
+   * La pista de arriba en un gasto nuevo de un viaje (null = no sale: sin viaje, al editar, o con un
+   * servidor de antes de los viáticos, que no tendría esa pantalla). Con plata sin gastar se dice
+   * cuánta, «según lo anotado».
+   */
+  readonly pistaViaticos = computed<string | null>(() => {
+    const viaje = this.data.viaje;
+    if (!this.nuevoDeViaje || !viaje) return null;
+    const sinGastar = centavos(aNumero(viaje.viaticos_por_devolver));
+    if (sinGastar > 0) {
+      const quien = viaje.conductor_nombre?.trim() || 'el conductor';
+      return (
+        `Según lo anotado, ${quien} tiene ${pesosExactos(sinGastar / 100)} de viáticos sin gastar. ` +
+        'Si pagó este gasto con esa plata, anótelo en «Viáticos del viaje», no aquí: aquí se ' +
+        'contaría dos veces.'
+      );
+    }
+    return '¿Viáticos del conductor (almuerzo, hotel…)? Se anotan aparte, en «Viáticos del viaje».';
+  });
   readonly etiquetas = ETIQUETAS_CATEGORIA_GASTO;
   readonly guardando = signal(false);
   readonly gastoGuardado = signal<VehiculoGasto | null>(null);
@@ -312,5 +369,14 @@ export class VehiculoGastoFormDialog {
 
   finalizar(): void {
     this.dialogRef.close(true);
+  }
+
+  /** Cierra sin guardar y va a «Viáticos del viaje» (si escribió algo, pregunta antes). */
+  irAViaticos(): void {
+    const viaje = this.data.viaje;
+    if (!viaje || this.guardando()) return;
+    if (this.form.dirty && !confirm('¿Descartar lo que escribió en este gasto?')) return;
+    this.dialogRef.close();
+    void this.router.navigate(['/transporte/viajes', viaje.id, 'viaticos']);
   }
 }

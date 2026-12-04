@@ -34,6 +34,7 @@ import {
   claveDeNombre,
   contraparteLlevaNombre,
   deudaCon,
+  deudasDeViaticosPendientes,
   deudasPendientes,
   llaveDeDeuda,
   mensajeDelProblema,
@@ -139,9 +140,17 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
               </button>
             </div>
           } @else if (vehiculoActual() && pendientes().length === 0) {
-            <p class="full aviso" role="status">
-              La turbo no le debe nada a nadie en este vehículo: no hay nada que pagar.
-            </p>
+            <!-- «No le debe nada a nadie» solo si es verdad: lo que se le debe a un conductor por los
+                 viáticos de un viaje no se paga aquí (el servidor lo rechaza), pero sí se debe. -->
+            @if (textoViaticosPendientes(); as viaticos) {
+              <p class="full aviso aviso-viaticos" role="status">
+                Aquí no hay deudas que pagar. {{ viaticos }}
+              </p>
+            } @else {
+              <p class="full aviso" role="status">
+                La turbo no le debe nada a nadie en este vehículo: no hay nada que pagar.
+              </p>
+            }
           } @else if (vehiculoActual()) {
             <!-- Sin pista: lo que se debe ya se lee en la opción elegida («… — se le debe $X») y otra vez
                  debajo del valor, que es donde evita pagar de más. -->
@@ -157,6 +166,9 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
             </mat-form-field>
             @if (avisoSinDeuda(); as aviso) {
               <p class="full aviso" role="status">{{ aviso }}</p>
+            }
+            @if (textoViaticosPendientes(); as viaticos) {
+              <p class="full nota nota-viaticos">{{ viaticos }}</p>
             }
           }
         } @else if (tipoActual() === 'prestamo') {
@@ -265,6 +277,7 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
     }
 
     .nota { margin: 0; color: var(--mat-sys-on-surface-variant); }
+    .nota-viaticos { font-size: 0.82rem; }
 
     .aviso {
       margin: 0;
@@ -369,8 +382,31 @@ export class MovimientoFormDialog {
     return !(lista.length === 1 && this.vehiculoActual() === lista[0].id);
   });
 
-  /** A quienes la turbo SÍ les debe hoy. */
+  /**
+   * A quienes la turbo SÍ les debe hoy y se les puede pagar aquí. La deuda de los viáticos de un viaje
+   * no está (se paga con una entrega en «Viáticos del viaje»: el servidor rechaza un pago suelto).
+   */
   readonly pendientes = computed(() => deudasPendientes(this.estado()));
+
+  /**
+   * Si la turbo le debe a algún conductor por los viáticos de un viaje, dónde se le paga: así la lista
+   * de «¿A quién le paga la turbo?» no se lee como si fuera todo lo que se debe.
+   */
+  readonly textoViaticosPendientes = computed(() => {
+    const viaticos = deudasDeViaticosPendientes(this.estado());
+    if (viaticos.length === 0) return null;
+    if (viaticos.length > 1) {
+      return 'Lo que la turbo les debe a los conductores por los viáticos de sus viajes se les paga desde «Viáticos del viaje», no aquí.';
+    }
+    const deuda = viaticos[0];
+    const viaje =
+      deuda.viaje_numero === null || deuda.viaje_numero === undefined
+        ? 'de su viaje'
+        : `del viaje Nº ${deuda.viaje_numero}`;
+    const nombre = deuda.nombre?.trim();
+    const quien = nombre ? `a ${nombre} por los viáticos ${viaje}` : `al conductor por los viáticos ${viaje}`;
+    return `Lo que la turbo le debe ${quien} se le paga desde «Viáticos del viaje», no aquí.`;
+  });
 
   /** La deuda que eligió quien paga (null si aún no eligió). */
   readonly deudaElegida = computed<DeudaTurbo | null>(() => {

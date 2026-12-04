@@ -63,7 +63,7 @@
     @if (v.estado === 'finalizado') {
       <div class="aviso-estado" role="status">
         <mat-icon aria-hidden="true">lock</mat-icon>
-        <p>Viaje finalizado: para corregir fletes o gastos hay que reabrirlo. Los abonos se pueden seguir registrando.</p>
+        <p>Viaje finalizado: para corregir fletes o gastos hay que reabrirlo. Los abonos y los viáticos se pueden seguir anotando.</p>
       </div>
     } @else if (v.estado === 'anulado') {
       <div class="aviso-estado anulado" role="status">
@@ -124,6 +124,30 @@
       }
     </section>
 
+    <!-- -------------------------------------------- entrada a los viáticos -->
+    <!-- A la vista en todas las secciones (también en el celular): la plata que se le entrega al
+         conductor no es un «gasto» para el dueño. Qué dice y qué ofrece sale de entradaViaticos
+         (viaje-cuentas.ts): no sale con un servidor de antes, en un anulado sin viáticos ni en un
+         finalizado sin nada que decir. -->
+    @if (entrada(); as e) {
+      <section class="viaticos-entrada" aria-label="Viáticos del viaje">
+        <div class="ve-texto">
+          <p class="ve-titulo">{{ e.titulo }}</p>
+          <p class="ve-linea">{{ e.linea }}</p>
+        </div>
+        @if (e.accion === 'ver') {
+          <a mat-stroked-button [routerLink]="['/transporte/viajes', v.id, 'viaticos']">
+            Ver viáticos del viaje <mat-icon iconPositionEnd>arrow_forward</mat-icon>
+          </a>
+        } @else if (e.accion === 'entregar') {
+          <!-- Abre la entrega aquí mismo: es lo primero que se hace al salir. -->
+          <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" [disabled]="abriendoEntrega()" (click)="entregarViaticos()">
+            <mat-icon>payments</mat-icon> Entregar viáticos
+          </button>
+        }
+      </section>
+    }
+
     <!-- ------------------------------------------------- totales del viaje -->
     <!-- La cifra grande sola: su cuenta se ve abajo (ida y regreso, el pie de gastos). Debajo solo
          sale un aviso si el reparto no da la cifra del servidor, y lo que explica un $ 0 por cobrar. -->
@@ -166,7 +190,7 @@
             <span class="op-cuenta">{{ op.cuenta }}</span>
           }
           @if (op.aviso) {
-            <span class="op-punto" aria-hidden="true"></span><span class="solo-lectores"> (hay un reintegro pendiente)</span>
+            <span class="op-punto" aria-hidden="true"></span><span class="solo-lectores"> (la turbo le debe plata al conductor)</span>
           }
         </button>
       }
@@ -329,7 +353,7 @@
       <div class="seccion-header">
         <h2>Gastos del viaje</h2>
         <span class="spacer"></span>
-        @if (v.estado === 'en_curso' && v.gastos.length > 0) {
+        @if (v.estado === 'en_curso' && gastosTabla().length > 0) {
           <button mat-stroked-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarGasto()">
             <mat-icon>add</mat-icon> Agregar gasto
           </button>
@@ -340,9 +364,9 @@
            en ningún gasto no sale (columnasGastos), y «f-vacia» oculta en el celular la casilla
            que solo diría «—». -->
       <mat-card class="table-card fichas tabla-seccion gastos">
-        @if (v.gastos.length === 0) {
+        @if (gastosTabla().length === 0) {
           <div class="vacio-seccion">
-            <p>Sin gastos registrados en este viaje.</p>
+            <p>{{ gastosViaticos().length > 0 ? 'No hay otros gastos (combustible, peajes…) en este viaje.' : 'Sin gastos registrados en este viaje.' }}</p>
             @if (v.estado === 'en_curso') {
               <button mat-stroked-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarGasto()">
                 <mat-icon>add</mat-icon> Agregar gasto
@@ -351,7 +375,9 @@
           </div>
         }
         <div class="zona-tabla">
-          <table mat-table [dataSource]="v.gastos">
+          <!-- Solo los gastos normales: los pagados con viáticos se corrigen en «Viáticos del viaje» y
+               van en el renglón «Pagado con viáticos» del pie. -->
+          <table mat-table [dataSource]="gastosTabla()">
             <ng-container matColumnDef="fecha">
               <th mat-header-cell *matHeaderCellDef>Fecha</th>
               <td mat-cell *matCellDef="let fila" class="f-tercio" [attr.data-label]="'Fecha'">{{ fila.fecha | date: 'dd/MM/yyyy' }}</td>
@@ -453,16 +479,26 @@
                  con «Sin gastos registrados». Van con [hidden] y no con @if, por lo mismo que el pie
                  de los fletes. -->
             <ng-container matColumnDef="pieRegEtq">
-              <td mat-footer-cell *matFooterCellDef [attr.colspan]="colspanPieGastos()">Gastos registrados ({{ v.gastos.length }})</td>
+              <td mat-footer-cell *matFooterCellDef [attr.colspan]="colspanPieGastos()">Gastos registrados ({{ gastosTabla().length }})</td>
             </ng-container>
             <ng-container matColumnDef="pieRegValor">
               <td mat-footer-cell *matFooterCellDef class="num">{{ pesos(gastosFilasCts()) | money: true }}</td>
+            </ng-container>
+            <!-- Los gastos pagados con viáticos, en un renglón: se ven y se corrigen en su pantalla. -->
+            <ng-container matColumnDef="pieViatEtq">
+              <td mat-footer-cell *matFooterCellDef class="pie-viat-etq" [attr.colspan]="colspanPieGastos()">
+                <span>Pagado con viáticos ({{ gastosViaticos().length }} {{ gastosViaticos().length === 1 ? 'gasto' : 'gastos' }})</span>
+                <a class="enlace-viaticos" [routerLink]="['/transporte/viajes', v.id, 'viaticos']" aria-label="Ver viáticos del viaje">Ver</a>
+              </td>
+            </ng-container>
+            <ng-container matColumnDef="pieViatValor">
+              <td mat-footer-cell *matFooterCellDef class="num">{{ pieGastos().registrados ? '+ ' : '' }}{{ pesos(viaticosFilasCts()) | money: true }}</td>
             </ng-container>
             <ng-container matColumnDef="pieCondEtq">
               <td mat-footer-cell *matFooterCellDef [attr.colspan]="colspanPieGastos()">Pago al conductor{{ v.conductor_nombre ? ' (' + v.conductor_nombre + ')' : '' }}</td>
             </ng-container>
             <ng-container matColumnDef="pieCondValor">
-              <td mat-footer-cell *matFooterCellDef class="num">{{ pieGastos().registrados ? '+ ' : '' }}{{ v.pago_conductor | money: true }}</td>
+              <td mat-footer-cell *matFooterCellDef class="num">{{ pieGastos().registrados || pieGastos().viaticos ? '+ ' : '' }}{{ v.pago_conductor | money: true }}</td>
             </ng-container>
             <ng-container matColumnDef="pieTotalEtq">
               <td mat-footer-cell *matFooterCellDef [attr.colspan]="colspanPieGastos()">Total gastos del viaje</td>
@@ -474,16 +510,24 @@
               <td mat-footer-cell *matFooterCellDef></td>
             </ng-container>
 
-            <tr mat-header-row *matHeaderRowDef="columnasGastos()" [hidden]="v.gastos.length === 0"></tr>
+            <tr mat-header-row *matHeaderRowDef="columnasGastos()" [hidden]="gastosTabla().length === 0"></tr>
             <tr mat-row *matRowDef="let fila; columns: columnasGastos()"></tr>
             <tr mat-footer-row class="pie-linea" *matFooterRowDef="['pieRegEtq', 'pieRegValor', 'pieRelleno']" [hidden]="!pieGastos().registrados"></tr>
+            <tr mat-footer-row class="pie-linea pie-viaticos" *matFooterRowDef="['pieViatEtq', 'pieViatValor', 'pieRelleno']" [hidden]="!pieGastos().viaticos"></tr>
             <tr mat-footer-row class="pie-linea" *matFooterRowDef="['pieCondEtq', 'pieCondValor', 'pieRelleno']" [hidden]="!pieGastos().conductor"></tr>
             <tr mat-footer-row class="pie-linea pie-total" *matFooterRowDef="['pieTotalEtq', 'pieTotalValor', 'pieRelleno']" [hidden]="!pieGastos().total"></tr>
           </table>
         </div>
       </mat-card>
       @if (!c.gastos) {
-        <p class="aviso-cuadre" role="alert">No cuadra: los gastos de la lista ({{ pesos(gastosFilasCts()) | money: true }}) más el pago al conductor ({{ v.pago_conductor | money: true }}) dan {{ pesos(c.sumaGastosCts) | money: true }}, y el total del viaje dice {{ v.total_gastos_viaje | money: true }}. Recargue la página; si sigue igual, avise.</p>
+        @if (pieGastos().viaticos) {
+          <p class="aviso-cuadre" role="alert">No cuadra: los gastos de la lista ({{ pesos(gastosFilasCts()) | money: true }}), los pagados con viáticos ({{ pesos(viaticosFilasCts()) | money: true }}) y el pago al conductor ({{ v.pago_conductor | money: true }}) dan {{ pesos(c.sumaGastosCts) | money: true }}, y el total del viaje dice {{ v.total_gastos_viaje | money: true }}. Recargue la página; si sigue igual, avise.</p>
+        } @else {
+          <p class="aviso-cuadre" role="alert">No cuadra: los gastos de la lista ({{ pesos(gastosFilasCts()) | money: true }}) más el pago al conductor ({{ v.pago_conductor | money: true }}) dan {{ pesos(c.sumaGastosCts) | money: true }}, y el total del viaje dice {{ v.total_gastos_viaje | money: true }}. Recargue la página; si sigue igual, avise.</p>
+        }
+      }
+      @if (c.viaticos === false) {
+        <p class="aviso-cuadre" role="alert">No cuadra: los gastos pagados con viáticos suman {{ pesos(c.sumaViaticosCts) | money: true }} y el viaje dice que se gastaron {{ v.viaticos_gastados | money: true }} de viáticos. Recargue la página; si sigue igual, avise.</p>
       }
     </section>
 
@@ -509,6 +553,9 @@
               <p>Lo que quedó fiado ({{ v.puesto_por_proveedor | money: true }}) no salió de la caja: la turbo se lo quedó debiendo a quien se lo fió. Si ya se le pagó, se ve en «<a routerLink="/transporte/caja">Caja y deudas</a>».</p>
             }
           }
+          @if ((viaticos()?.entregadoCts ?? 0) > 0) {
+            <p class="explica-viaticos">Los viáticos salieron de la caja el día que se le entregaron al conductor, y {{ (viaticos()?.devueltoCts ?? 0) > 0 ? 'lo que devolvió volvió a entrar' : 'lo que devuelva vuelve a entrar' }}. Lo que se gasta con ellos ya no vuelve a salir de la caja: se ve en «<a [routerLink]="['/transporte/viajes', v.id, 'viaticos']">Viáticos del viaje</a>».</p>
+          }
         </details>
         <mat-card class="plata-card">
           <div class="plata-cuentas">
@@ -531,6 +578,17 @@
                             }
                             @if ((deudaConElChofer() ?? 0) > 0) {
                               <span class="deuda-chofer">Hoy la turbo le debe a {{ choferAReintegrar() ?? 'el conductor' }} {{ deudaConElChofer() | money: true }} en total.</span>
+                            }
+                          </td>
+                        </tr>
+                      }
+                      @if (r.viaticos && notaViaticosQuienPuso()) {
+                        <tr class="fila-accion">
+                          <td colspan="3">
+                            <span class="deuda-chofer nota-viaticos">{{ notaViaticosQuienPuso() }}</span>
+                            @if (viaticosPorPagarle()) {
+                              <!-- Pagarle lo que puso es una entrega más de viáticos: se hace allá. -->
+                              <a mat-stroked-button class="accion-viaticos" [routerLink]="['/transporte/viajes', v.id, 'viaticos']">Ver viáticos del viaje</a>
                             }
                           </td>
                         </tr>
@@ -573,11 +631,17 @@
           <!-- A la vista, solo lo que dice algo de ESTE viaje, y solo cuando es cierto. Un viaje anulado
                no cuenta en la caja ni en las deudas (el servidor lo saca de las dos cuentas), aunque
                sus cifras sigan aquí: ninguna nota de un viaje vivo vale para él. -->
-          @if (v.estado === 'anulado' || positivo(v.saldo_cartera) || negativo(v.caja_del_viaje ?? 0)) {
+          @if (v.estado === 'anulado' || positivo(v.saldo_cartera) || negativo(v.caja_del_viaje ?? 0) || notasViaticos().length > 0) {
             <ul class="plata-notas">
               @if (v.estado === 'anulado') {
                 <li>Viaje anulado: sus gastos y el pago al conductor ya no cuentan en la caja ni en las deudas de la turbo.</li>
+                @for (nota of notasViaticos(); track nota) {
+                  <li>{{ nota }}</li>
+                }
               } @else {
+                @for (nota of notasViaticos(); track nota) {
+                  <li>{{ nota }}</li>
+                }
                 @if (positivo(v.saldo_cartera)) {
                   <li>Todavía falta por cobrar {{ v.saldo_cartera | money: true }}; esa plata aún no está en la caja.</li>
                 }
@@ -603,12 +667,12 @@
 
   <!-- Menús a nivel raíz: sus referencias se ven desde el encabezado y desde las tablas. -->
   <mat-menu #menuViaje="matMenu" aria-label="Más acciones del viaje">
-    <button mat-menu-item type="button" [disabled]="cobradoDelViajeCts() > 0" (click)="anular()">
+    <button mat-menu-item type="button" [disabled]="!!motivoNoAnular()" (click)="anular()">
       <mat-icon>block</mat-icon> Anular viaje
     </button>
-    @if (cobradoDelViajeCts() > 0) {
+    @if (motivoNoAnular(); as motivo) {
       <!-- Fuera del ítem: un ítem deshabilitado queda casi transparente y el motivo no se leería. -->
-      <p class="motivo-menu">Tiene {{ pesos(cobradoDelViajeCts()) | money: true }} cobrados en abonos: para anularlo, primero hay que borrar esos abonos (en «Ver abonos» de cada flete).</p>
+      <p class="motivo-menu">{{ motivo }}</p>
     }
   </mat-menu>
   <mat-menu #menuFlete="matMenu" aria-label="Opciones del flete">

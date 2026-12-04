@@ -3,6 +3,7 @@ import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/cor
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
+import { Router, provideRouter } from '@angular/router';
 import { Observable, Subject, of, throwError } from 'rxjs';
 
 import { EstadoCajaTurbo, Vehiculo, VehiculoGasto, ViajeDetalle } from '../../core/models';
@@ -88,6 +89,7 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
     await TestBed.configureTestingModule({
       imports: [VehiculoGastoFormDialog, NoopAnimationsModule],
       providers: [
+        provideRouter([]),
         provideNativeDateAdapter(),
         { provide: MAT_DATE_LOCALE, useValue: 'es-CO' },
         { provide: MAT_DIALOG_DATA, useValue: data },
@@ -569,6 +571,87 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
       expect(dialogo.form.controls.odometro.value).toBeNull();
       await dialogo.guardar();
       expect(gastos.update.calls.mostRecent().args[1].odometro).toBeNull();
+    });
+  });
+
+  describe('viáticos del conductor', () => {
+    /** Un viaje de un servidor que ya lleva «Viáticos del viaje». */
+    const conViaticos = (porDevolver = '0.00'): ViajeDetalle =>
+      ({ ...VIAJE, viaticos_entregados: porDevolver, viaticos_por_devolver: porDevolver }) as ViajeDetalle;
+    const pista = (): HTMLElement | null => (fixture.nativeElement as HTMLElement).querySelector('.pista-viaticos');
+    const textoPista = (): string => (pista()?.querySelector('p')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const VIEJO = {
+      id: 'g-9',
+      vehiculo_id: 'veh-1',
+      viaje_id: 'viaje-1',
+      fecha: '2026-03-05',
+      categoria: 'viaticos',
+      concepto: 'Almuerzo',
+      valor: '30000',
+      odometro: null,
+      pagado_por: 'caja',
+      pagado_por_nombre: null,
+    } as VehiculoGasto;
+
+    it('en un gasto NUEVO de un viaje no ofrece «Viáticos» y dice, arriba, dónde se anotan', async () => {
+      await abrir({ viaje: conViaticos() });
+      expect(dialogo.categorias).not.toContain('viaticos');
+      expect(dialogo.categorias).toContain('combustible');
+      expect(textoPista()).toBe('¿Viáticos del conductor (almuerzo, hotel…)? Se anotan aparte, en «Viáticos del viaje».');
+      // Arriba: antes del formulario (y de la categoría).
+      const form = (fixture.nativeElement as HTMLElement).querySelector('form')!;
+      expect(pista()!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('si el conductor tiene viáticos sin gastar, dice cuánto, según lo anotado', async () => {
+      await abrir({ viaje: conViaticos('180000.00') });
+      expect(textoPista()).toBe(
+        'Según lo anotado, Yojan Pérez tiene $ 180.000 de viáticos sin gastar. Si pagó este gasto con esa ' +
+          'plata, anótelo en «Viáticos del viaje», no aquí: aquí se contaría dos veces.',
+      );
+    });
+
+    it('«Ir a Viáticos del viaje» cierra sin guardar y lleva a la pantalla de viáticos del viaje', async () => {
+      await abrir({ viaje: conViaticos() });
+      const router = TestBed.inject(Router);
+      const navegar = spyOn(router, 'navigate').and.resolveTo(true);
+      const boton = pista()!.querySelector<HTMLButtonElement>('button')!;
+      expect((boton.textContent ?? '').trim()).toBe('Ir a «Viáticos del viaje»');
+      boton.click();
+      expect(cerrar).toHaveBeenCalledWith();
+      expect(navegar).toHaveBeenCalledWith(['/transporte/viajes', 'viaje-1', 'viaticos']);
+      expect(viajes.agregarGasto).not.toHaveBeenCalled();
+    });
+
+    it('con algo escrito pregunta antes de descartarlo; si no, se queda', async () => {
+      await abrir({ viaje: conViaticos() });
+      const navegar = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+      dialogo.form.controls.concepto.setValue('Almuerzo');
+      dialogo.form.markAsDirty();
+      spyOn(window, 'confirm').and.returnValue(false);
+      dialogo.irAViaticos();
+      expect(window.confirm).toHaveBeenCalled();
+      expect(cerrar).not.toHaveBeenCalled();
+      expect(navegar).not.toHaveBeenCalled();
+    });
+
+    it('un gasto general (sin viaje) sigue ofreciendo «Viáticos», sin pista', async () => {
+      await abrir({ vehiculoId: 'veh-1' });
+      expect(dialogo.categorias).toContain('viaticos');
+      expect(pista()).toBeNull();
+    });
+
+    it('al editar un gasto viejo de «Viáticos» del viaje, la categoría se conserva y no sale la pista', async () => {
+      await abrir({ viaje: conViaticos(), item: VIEJO });
+      expect(dialogo.categorias).toContain('viaticos');
+      expect(dialogo.form.controls.categoria.value).toBe('viaticos');
+      expect(pista()).toBeNull();
+    });
+
+    it('con un servidor de antes de los viáticos (sin esa pantalla) todo queda como antes', async () => {
+      await abrir({ viaje: VIAJE });
+      expect(dialogo.categorias).toContain('viaticos');
+      expect(pista()).toBeNull();
     });
   });
 });

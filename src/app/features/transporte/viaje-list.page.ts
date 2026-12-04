@@ -544,6 +544,44 @@ export class ViajeListPage implements OnInit {
     }
   }
 
+  /**
+   * Lo que el conductor tiene de viáticos sin gastar, según lo anotado: solo en un viaje
+   * FINALIZADO (en curso es lo normal, todavía lo va a gastar; un anulado no puede tenerlo).
+   * 0 con un servidor de antes de los viáticos.
+   */
+  viaticosSinGastar(viaje: Viaje): number {
+    return viaje.estado === 'finalizado' ? aNumero(viaje.viaticos_por_devolver) : 0;
+  }
+
+  /** Lo que el conductor puso de su bolsillo en viáticos y la turbo todavía le debe (no en un anulado). */
+  viaticosPuestoDeMas(viaje: Viaje): number {
+    return viaje.estado === 'anulado' ? 0 : aNumero(viaje.viaticos_puesto_de_mas);
+  }
+
+  /** ¿Tiene viáticos anotados (entregas, gastos o devoluciones)? El servidor no deja borrarlo. */
+  tieneViaticos(viaje: Viaje): boolean {
+    return (
+      centavos(aNumero(viaje.viaticos_entregados)) > 0 ||
+      centavos(aNumero(viaje.viaticos_gastados)) > 0 ||
+      centavos(aNumero(viaje.viaticos_devueltos)) > 0
+    );
+  }
+
+  /** Lo que explica cada nota de viáticos («según lo anotado»: es lo que dicen los registros). */
+  ayudaViaticos(viaje: Viaje, que: 'sin_gastar' | 'puso'): string {
+    const quien = viaje.conductor_nombre?.trim() || 'El conductor';
+    if (que === 'sin_gastar') {
+      return (
+        `Según lo anotado, ${quien} tiene esta plata de viáticos sin gastar. Si la devolvió, anote ` +
+        'la devolución en «Viáticos del viaje»; si la gastó, anote en qué'
+      );
+    }
+    return (
+      `Según lo anotado, ${quien} gastó en viáticos esta plata más de lo que se le entregó: la turbo ` +
+      'se la debe. Se le paga desde «Viáticos del viaje»'
+    );
+  }
+
   /** La caja en rojo no se pinta como una cifra más. */
   cajaNegativa(estado: EstadoCajaTurbo): boolean {
     return centavos(aNumero(estado.caja)) < 0;
@@ -577,6 +615,10 @@ export class ViajeListPage implements OnInit {
    */
   eliminarViaje(viaje: Viaje, evento?: Event): void {
     evento?.stopPropagation(); // la fila entera abre el detalle
+    if (this.tieneViaticos(viaje)) {
+      this.noSePuedeEliminarPorViaticos(viaje);
+      return;
+    }
     const cobrado = aNumero(viaje.total_cobrado);
     const conAbonos = centavos(cobrado) > 0;
     const que = `el viaje Nº ${viaje.numero} (${viaje.origen} → ${viaje.destino}, ${comoFecha(viaje.fecha_salida)})`;
@@ -599,6 +641,30 @@ export class ViajeListPage implements OnInit {
         } catch (err) {
           avisarErrorAlGuardar(this.snackbar, err, 'No fue posible eliminar el viaje');
         }
+      });
+  }
+
+  /**
+   * Un viaje con viáticos no se borra (la misma guardia de ViajeService.validar_eliminar): en vez
+   * de un «¿Eliminar?» que el servidor siempre rechaza, se dice por qué y se ofrece ir a verlos. Un
+   * viaje anulado ya no deja tocar sus viáticos: allá solo se pueden ver.
+   */
+  private noSePuedeEliminarPorViaticos(viaje: Viaje): void {
+    const quien = viaje.conductor_nombre?.trim() || 'el conductor';
+    const mensaje =
+      viaje.estado === 'anulado'
+        ? `El viaje Nº ${viaje.numero} está anulado, pero a ${quien} se le entregaron ` +
+          `${pesosExactos(aNumero(viaje.viaticos_entregados))} de viáticos y los devolvió: esa plata sí ` +
+          'pasó por la caja en sus fechas. Por eso el viaje no se puede eliminar: la caja dejaría de mostrarla.'
+        : `El viaje Nº ${viaje.numero} tiene viáticos anotados (entregas, gastos o devoluciones): es plata ` +
+          'que de verdad se movió. Para eliminar el viaje, elimine primero sus viáticos en «Viáticos del viaje».';
+    this.dialog
+      .open(ConfirmDialog, {
+        data: { titulo: 'No se puede eliminar', mensaje, accion: 'Ver viáticos del viaje', peligro: false },
+      })
+      .afterClosed()
+      .subscribe((ver) => {
+        if (ver) void this.router.navigate(['/transporte/viajes', viaje.id, 'viaticos']);
       });
   }
 

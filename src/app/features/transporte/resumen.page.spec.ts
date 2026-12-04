@@ -622,11 +622,139 @@ describe('TransporteResumenPage', () => {
 
     it('un saldo de caja negativo se pinta en rojo, no se esconde', async () => {
       await armar((_, c) => {
-        c.respuestaCaja = of({ ...CAJA, estado: { ...CAJA.estado, caja: '-45000' } });
+        // −45.000 + 200.000 − 250.000 = −95.000: la cuenta sigue dando.
+        c.respuestaCaja = of({ ...CAJA, estado: { ...CAJA.estado, caja: '-45000', posicion_neta: '-95000' } });
       });
       expect(tarjeta('Caja de la turbo')).toMatch(/-\s?\$\s?45\.000/);
       const valor = tarjetaDe('Caja de la turbo')!.querySelector('.valor') as HTMLElement;
       expect(valor.classList).toContain('negativa');
+      expect(texto()).not.toContain('No cuadra');
+    });
+
+    describe('viáticos sin gastar', () => {
+      /**
+       * Yojan tiene 40.000 de viáticos del viaje Nº 9 sin gastar: salieron de la caja pero siguen
+       * siendo de la turbo. 850.000 + 200.000 + 40.000 − 250.000 = 840.000.
+       */
+      const CON_VIATICOS: CajaTurbo = {
+        ...CAJA,
+        estado: {
+          ...CAJA.estado,
+          viaticos_en_poder: '40000.00',
+          viaticos_por_viaje: [
+            { viaje_id: 'viaje-9', viaje_numero: 9, conductor: 'Yojan Pérez', por_devolver: '40000.00' },
+          ],
+          posicion_neta: '840000',
+        },
+      };
+      const aCentavos = (cifra: string | null): number =>
+        Math.round(Number((cifra ?? '').replace(/[^\d,-]/g, '').replace(',', '.')) * 100);
+
+      it('va en la cuenta de «Si cobra y paga todo», que lo dice y suma exacto la cifra', async () => {
+        await armar((_, c) => (c.respuestaCaja = of(CON_VIATICOS)));
+        expect(titulos().slice(-4)).toEqual([
+          'Por cobrar',
+          'Viáticos sin gastar',
+          'Debe la turbo',
+          'Si cobra y paga todo, quedaría',
+        ]);
+        expect(tarjeta('Viáticos sin gastar')).toBe('$ 40.000');
+        expect(subTarjeta('Si cobra y paga todo, quedaría')).toBe(
+          'Caja + por cobrar + viáticos sin gastar − lo que debe',
+        );
+        expect(
+          aCentavos(tarjeta('Caja de la turbo')) +
+            aCentavos(tarjeta('Por cobrar')) +
+            aCentavos(tarjeta('Viáticos sin gastar')) -
+            aCentavos(tarjeta('Debe la turbo')),
+        ).toBe(aCentavos(tarjeta('Si cobra y paga todo, quedaría')));
+        expect(texto()).not.toContain('No cuadra');
+      });
+
+      it('dice quién los tiene «según lo anotado» y de qué viaje, y lleva a sus viáticos', async () => {
+        await armar((_, c) => (c.respuestaCaja = of(CON_VIATICOS)));
+        expect(subsDe('Viáticos sin gastar')).toEqual([
+          'Según lo anotado, los tiene Yojan Pérez (viaje Nº 9)',
+          'Ver viáticos del viaje →',
+        ]);
+        expect(tarjetaDe('Viáticos sin gastar')!.closest('a')?.getAttribute('href')).toBe(
+          '/transporte/viajes/viaje-9/viaticos',
+        );
+        // En el celular, con un solo viaje, «Por cobrar» y la de viáticos van de a dos.
+        expect(tarjetaDe('Viáticos sin gastar')!.closest('.kpi-ancho')).toBeNull();
+        expect(tarjetaDe('Por cobrar')!.closest('.kpi-ancho')).toBeNull();
+      });
+
+      it('con varios viajes, uno por renglón con su enlace, y la lista suma la cifra', async () => {
+        await armar((_, c) => {
+          c.respuestaCaja = of({
+            ...CON_VIATICOS,
+            estado: {
+              ...CON_VIATICOS.estado,
+              viaticos_en_poder: '140000.00',
+              viaticos_por_viaje: [
+                { viaje_id: 'viaje-9', viaje_numero: 9, conductor: 'Yojan Pérez', por_devolver: '40000.00' },
+                { viaje_id: 'viaje-14', viaje_numero: 14, conductor: 'Pedro', por_devolver: '100000.00' },
+              ],
+              posicion_neta: '940000',
+            },
+          });
+        });
+        const card = tarjetaDe('Viáticos sin gastar')!;
+        const filas = Array.from(card.querySelectorAll('.viaticos-por-viaje li')) as HTMLElement[];
+        expect(filas.map((li) => limpio(li.querySelector('a')!.textContent))).toEqual([
+          'Yojan Pérez · viaje Nº 9',
+          'Pedro · viaje Nº 14',
+        ]);
+        expect(filas.map((li) => li.querySelector('a')!.getAttribute('href'))).toEqual([
+          '/transporte/viajes/viaje-9/viaticos',
+          '/transporte/viajes/viaje-14/viaticos',
+        ]);
+        const suma = filas.reduce((t, li) => t + aCentavos(limpio(li.querySelector('.cifra-viaje')!.textContent)), 0);
+        expect(suma).toBe(aCentavos(tarjeta('Viáticos sin gastar')));
+        // En el celular la lista va a lo ancho, y «Por cobrar» también (no queda sola en medio renglón).
+        expect(card.classList).toContain('kpi-ancho');
+        expect(tarjetaDe('Por cobrar')!.closest('.kpi-ancho')).not.toBeNull();
+      });
+
+      it('con dos cifras de cartera, la cuenta dice cuál suma y nombra los viáticos', async () => {
+        await armar((_, c) => {
+          c.respuestaCaja = of({
+            ...CON_VIATICOS,
+            estado: { ...CON_VIATICOS.estado, por_cobrar: '260000.50', posicion_neta: '900000.50' },
+          });
+        });
+        expect(subTarjeta('Si cobra y paga todo, quedaría')).toBe(
+          'Caja + por cobrar al 31/03/2026 + viáticos sin gastar − lo que debe',
+        );
+        expect(texto()).not.toContain('No cuadra');
+      });
+
+      it('si la cifra del servidor no da la cuenta, lo dice', async () => {
+        await armar((_, c) => {
+          c.respuestaCaja = of({ ...CON_VIATICOS, estado: { ...CON_VIATICOS.estado, posicion_neta: '800000' } });
+        });
+        expect(limpio(tarjetaDe('Si cobra y paga todo, quedaría')!.textContent)).toContain(
+          'No cuadra: las cifras de arriba no dan esta cuenta.',
+        );
+      });
+
+      it('un servidor de antes de los viáticos: no hay tarjeta ni se nombran', async () => {
+        await armar();
+        expect(titulos()).not.toContain('Viáticos sin gastar');
+        expect(texto()).not.toContain('viáticos');
+      });
+
+      it('con los viáticos en cero no hay tarjeta y la cuenta es la de siempre', async () => {
+        await armar((_, c) => {
+          c.respuestaCaja = of({
+            ...CAJA,
+            estado: { ...CAJA.estado, viaticos_en_poder: '0.00', viaticos_por_viaje: [] },
+          });
+        });
+        expect(titulos()).not.toContain('Viáticos sin gastar');
+        expect(subTarjeta('Si cobra y paga todo, quedaría')).toBe('Caja + por cobrar − lo que debe');
+      });
     });
   });
 

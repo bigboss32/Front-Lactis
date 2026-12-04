@@ -639,6 +639,278 @@ describe('CajaTurboPage', () => {
     expect(valorDelFlujo('Total de gastos')).toBe('$ 90.000');
   });
 
+  describe('viáticos', () => {
+    /** Lo que Yojan puso de su bolsillo en los viáticos del viaje Nº 8 (una fila propia, por viaje). */
+    const VIATICOS_8: DeudaTurbo = {
+      contraparte: 'viaticos',
+      nombre: 'Yojan Pérez',
+      prestado: '0.00',
+      gastos_pagados: '50000.00',
+      pagado: '0.00',
+      saldo: '50000.00',
+      viaje_id: 'viaje-8',
+      viaje_numero: 8,
+    };
+    /**
+     * El período con viáticos: se le entregaron 300.000 a los conductores y devolvieron 40.000; gastaron
+     * 260.000 con esa plata. Del viaje Nº 9 Yojan tiene todavía 40.000 sin gastar, y en el Nº 8 puso
+     * 50.000 de su bolsillo. Todas las cifras cuadran como en el servidor:
+     *   caja final = 100.000 + 1.140.000 − 650.000 = 590.000
+     *   debe = 250.000 + 120.000 + 50.000 = 420.000
+     *   si cobra y paga todo = 590.000 + 200.000 + 40.000 − 420.000 = 410.000
+     */
+    const base = cajaCon([QUESERA, YOJAN, VIATICOS_8]);
+    const CON_VIATICOS: CajaTurbo = {
+      ...base,
+      entradas: {
+        cobros_fletes: '800000', prestamos: '300000', aportes: '0', ajustes: '0',
+        viaticos_devueltos: '40000.00', total: '1140000.00',
+      },
+      salidas: {
+        gastos: '200000', pago_conductores: '100000', mantenimientos: '0', documentos: '0',
+        pagos_deudas: '50000', retiros: '0', ajustes: '0', viaticos_entregados: '300000.00',
+        total: '650000.00',
+      },
+      variacion: '490000',
+      caja_final: '590000',
+      egresos_por_pagador: {
+        caja: '300000', conductor: '120000', quesera: '0', proveedor: '0', viaticos: '260000.00',
+        total: '680000.00',
+      },
+      estado: {
+        ...base.estado,
+        caja: '590000',
+        total_deuda: '420000',
+        por_cobrar: '200000',
+        viaticos_en_poder: '40000.00',
+        viaticos_por_viaje: [{ viaje_id: 'viaje-9', viaje_numero: 9, conductor: 'Yojan Pérez', por_devolver: '40000.00' }],
+        posicion_neta: '410000',
+      },
+    };
+    const conCaja = (caja: CajaTurbo) => (s: ServicioFalso) => (s.respuestaCaja = of(caja));
+
+    /** El enlace de la fila de viáticos en la tabla de deudas (null si no lo hay). */
+    const enlaceDeViaticos = (): HTMLAnchorElement | null =>
+      fixture.nativeElement.querySelector('.deudas-card tr.mat-mdc-row a.ir-viaticos');
+
+    it('«Cómo se movió la caja»: entregados salen, devueltos entran, y lo que se ve suma exacto cada total', async () => {
+      await armar(conCaja(CON_VIATICOS));
+      expect(rotulosDelFlujo()).toEqual([
+        'Caja al empezar',
+        'Entradas',
+        'Cobros de fletes',
+        'Préstamos recibidos',
+        'Viáticos devueltos por conductores',
+        'Total entradas',
+        'Salidas',
+        'Gastos del vehículo (los que pagó la caja)',
+        'Pago a conductores',
+        'Viáticos entregados a conductores',
+        'Pagos de deudas (quesera, administrador, conductores y fiados)',
+        'Total salidas',
+        'Caja al final',
+      ]);
+      expect(valorDelFlujo('Viáticos devueltos por conductores')).toBe('$ 40.000');
+      expect(valorDelFlujo('Viáticos entregados a conductores')).toBe('$ 300.000');
+      expect(centavosDelGrupo('Entradas')).toBe(aCentavos(valorDelFlujo('Total entradas')!));
+      expect(centavosDelGrupo('Salidas')).toBe(aCentavos(valorDelFlujo('Total salidas')!));
+      expect(
+        aCentavos(valorDelFlujo('Caja al empezar')!) +
+          aCentavos(valorDelFlujo('Total entradas')!) -
+          aCentavos(valorDelFlujo('Total salidas')!),
+      ).toBe(aCentavos(valorDelFlujo('Caja al final')!));
+      expect(texto()).not.toContain('No cuadra');
+      // La explicación plegada dice cuándo salen y entran, y dónde se ven las entregas.
+      const plegada = fixture.nativeElement.querySelector(
+        '.flujo-card:not(.pagadores-card) details.explicacion',
+      ) as HTMLElement;
+      expect(limpio(plegada.textContent)).toContain(
+        'Los viáticos salen de la caja el día que se le entregan al conductor',
+      );
+      expect(limpio(plegada.textContent)).toContain('no en la lista de movimientos de abajo');
+    });
+
+    it('sin viáticos no hay renglones ni explicación de viáticos (todo en cero no se ve)', async () => {
+      await armar(conCaja(cajaCon([QUESERA, YOJAN], {
+        entradas: { cobros_fletes: '800000', prestamos: '300000', aportes: '0', viaticos_devueltos: '0.00', total: '1100000' },
+      })));
+      expect(valorDelFlujo('Viáticos devueltos por conductores')).toBeNull();
+      expect(valorDelFlujo('Viáticos entregados a conductores')).toBeNull();
+      expect(valorDelFlujo('Pagado con viáticos')).toBeNull();
+      expect(texto()).not.toContain('viáticos');
+      expect(texto()).not.toContain('Viáticos');
+    });
+
+    it('si el total trae viáticos que no vinieron desglosados, dice «No cuadra»', async () => {
+      await armar(conCaja({ ...CON_VIATICOS, salidas: { ...CON_VIATICOS.salidas, viaticos_entregados: undefined } }));
+      expect(texto()).toContain('No cuadra: los renglones de las salidas no suman el total.');
+    });
+
+    it('«¿Quién puso la plata?» tiene «Pagado con viáticos», suma exacto el total y dice de dónde salió esa plata', async () => {
+      await armar(conCaja(CON_VIATICOS));
+      expect(valorDelFlujo('Pagado con viáticos')).toBe('$ 260.000');
+      expect(valorDelFlujo('Total de gastos')).toBe('$ 680.000');
+      expect(centavosDePagadores()).toBe(aCentavos(valorDelFlujo('Total de gastos')!));
+      // A la vista (no en un tooltip): esa plata ya había salido de la caja al entregarla.
+      const nota = limpio(fixture.nativeElement.querySelector('.pagadores-card .nota-viaticos')?.textContent ?? null);
+      expect(nota).toContain('Lo pagado con viáticos salió de la caja el día que se le entregó la plata al conductor.');
+      expect(nota).toContain('lo de más lo puso él y está en lo que debe la turbo');
+    });
+
+    it('«¿Quién puso la plata?» dice «No cuadra» si los renglones no suman el total', async () => {
+      await armar(conCaja({
+        ...CON_VIATICOS,
+        egresos_por_pagador: { ...CON_VIATICOS.egresos_por_pagador, total: '680000.01' },
+      }));
+      const tarjeta = limpio(fixture.nativeElement.querySelector('.pagadores-card')?.textContent ?? null);
+      expect(tarjeta).toContain('No cuadra: los renglones no suman el total de gastos.');
+    });
+
+    it('la cifra «Viáticos sin gastar» va en la cuenta y las cinco cifras dan exacto lo que quedaría', async () => {
+      await armar(conCaja(CON_VIATICOS));
+      expect(titulosDeLasCifras()).toEqual([
+        'Caja de la turbo',
+        'Por cobrar',
+        'Viáticos sin gastar',
+        'Debe la turbo',
+        'Si cobra y paga todo, quedaría',
+      ]);
+      expect(valorDe('Viáticos sin gastar')).toBe('$ 40.000');
+      expect(subDe('Si cobra y paga todo, quedaría')).toBe('Caja + por cobrar + viáticos sin gastar − lo que debe');
+      // 590.000 + 200.000 + 40.000 − 420.000 = 410.000
+      expect(
+        aCentavos(valorDe('Caja de la turbo')) +
+          aCentavos(valorDe('Por cobrar')) +
+          aCentavos(valorDe('Viáticos sin gastar')) -
+          aCentavos(valorDe('Debe la turbo')),
+      ).toBe(aCentavos(valorDe('Si cobra y paga todo, quedaría')));
+      expect(fixture.nativeElement.querySelector('.no-cuadra-kpi')).toBeNull();
+    });
+
+    it('con un solo viaje dice quién los tiene «según lo anotado» y la tarjeta lleva a sus viáticos', async () => {
+      await armar(conCaja(CON_VIATICOS));
+      const subs = (Array.from(tarjeta('Viáticos sin gastar').querySelectorAll('.sub')) as HTMLElement[]).map((p) =>
+        limpio(p.textContent),
+      );
+      expect(subs).toEqual(['Según lo anotado, los tiene Yojan Pérez (viaje Nº 9)', 'Ver viáticos del viaje →']);
+      expect(tarjeta('Viáticos sin gastar').closest('a.kpi-enlace')?.getAttribute('href')).toBe(
+        '/transporte/viajes/viaje-9/viaticos',
+      );
+      // En el celular van de a dos: la de viáticos al lado de «Debe la turbo», y la última sola a lo ancho.
+      expect(tarjeta('Viáticos sin gastar').closest('.kpi-ancho')).toBeNull();
+      expect(tarjeta('Si cobra y paga todo, quedaría').classList).toContain('kpi-ancho');
+    });
+
+    it('con varios viajes, cada uno con su enlace y su cifra, y la lista suma exacto la tarjeta', async () => {
+      await armar(conCaja({
+        ...CON_VIATICOS,
+        estado: {
+          ...CON_VIATICOS.estado,
+          viaticos_en_poder: '140000.00',
+          viaticos_por_viaje: [
+            { viaje_id: 'viaje-9', viaje_numero: 9, conductor: 'Yojan Pérez', por_devolver: '40000.00' },
+            { viaje_id: 'viaje-14', viaje_numero: 14, conductor: 'Pedro', por_devolver: '100000.00' },
+          ],
+          posicion_neta: '510000',
+        },
+      }));
+      const card = tarjeta('Viáticos sin gastar');
+      expect(card.closest('a.kpi-enlace')).toBeNull();
+      const filas = Array.from(card.querySelectorAll('.viaticos-por-viaje li')) as HTMLElement[];
+      expect(filas.map((li) => limpio(li.querySelector('a')!.textContent))).toEqual([
+        'Yojan Pérez · viaje Nº 9',
+        'Pedro · viaje Nº 14',
+      ]);
+      expect(filas.map((li) => li.querySelector('a')!.getAttribute('href'))).toEqual([
+        '/transporte/viajes/viaje-9/viaticos',
+        '/transporte/viajes/viaje-14/viaticos',
+      ]);
+      const suma = filas.reduce((t, li) => t + aCentavos(limpio(li.querySelector('.cifra-viaje')!.textContent)), 0);
+      expect(suma).toBe(aCentavos(valorDe('Viáticos sin gastar')));
+      expect(limpio(card.textContent)).toContain('Según lo anotado, los tienen:');
+      expect(card.querySelector('.no-cuadra-kpi')).toBeNull();
+      // En el celular la lista va a lo ancho (sin estirar la tarjeta de al lado), y «Debe la turbo» y
+      // la última quedan de a dos.
+      expect(card.classList).toContain('kpi-ancho');
+      expect(tarjeta('Si cobra y paga todo, quedaría').classList).not.toContain('kpi-ancho');
+    });
+
+    it('si la lista por viaje no suma la cifra, lo dice', async () => {
+      await armar(conCaja({
+        ...CON_VIATICOS,
+        estado: { ...CON_VIATICOS.estado, viaticos_en_poder: '40000.01', posicion_neta: '410000.01' },
+      }));
+      expect(limpio(tarjeta('Viáticos sin gastar').textContent)).toContain('No cuadra: los viajes no suman esta cifra.');
+    });
+
+    it('si «Si cobra y paga todo» no da la cuenta de las otras cifras, lo dice', async () => {
+      await armar(conCaja({ ...CON_VIATICOS, estado: { ...CON_VIATICOS.estado, posicion_neta: '370000' } }));
+      expect(limpio(tarjeta('Si cobra y paga todo, quedaría').textContent)).toContain(
+        'No cuadra: las cifras de arriba no dan esta cuenta.',
+      );
+    });
+
+    it('sin viáticos sin gastar no hay tarjeta y la cuenta escrita es la de siempre', async () => {
+      await armar(conCaja({
+        ...CON_VIATICOS,
+        estado: { ...CON_VIATICOS.estado, viaticos_en_poder: '0.00', viaticos_por_viaje: [], posicion_neta: '370000' },
+      }));
+      expect(titulosDeLasCifras()).not.toContain('Viáticos sin gastar');
+      expect(subDe('Si cobra y paga todo, quedaría')).toBe('Caja + por cobrar − lo que debe');
+      expect(fixture.nativeElement.querySelector('.no-cuadra-kpi')).toBeNull();
+    });
+
+    it('la fila de viáticos dice quién y de qué viaje, y suma en el total como las demás', async () => {
+      await armar(conCaja(CON_VIATICOS));
+      expect(filaDeDeuda(2)[0]).toBe('Yojan Pérez · viáticos del viaje Nº 8');
+      // Aparte de la fila de Yojan por sus otros gastos de bolsillo.
+      expect(filaDeDeuda(1)[0]).toBe('Yojan Pérez');
+      expect(centavosDeLosSaldos()).toBe(aCentavos(valorDe('Debe la turbo')));
+      expect(pieDeDeudas()).toContain('$ 420.000');
+    });
+
+    it('su acción NO abre el pago suelto (el servidor lo rechaza): lleva a «Viáticos del viaje» del viaje', async () => {
+      await armar(conCaja(CON_VIATICOS));
+      // «Pagar» solo en la quesera y en Yojan por nombre; la de viáticos tiene su enlace.
+      expect(botonesPagar().length).toBe(2);
+      const enlace = enlaceDeViaticos();
+      expect(enlace).not.toBeNull();
+      expect(limpio(enlace!.querySelector('.mdc-button__label')!.textContent)).toBe('Pagarle');
+      expect(enlace!.getAttribute('href')).toBe('/transporte/viajes/viaje-8/viaticos');
+      // Y aunque se llamara, no abre el diálogo del pago.
+      componente.pagarDeuda(VIATICOS_8);
+      expect(dialogoAbierto).not.toHaveBeenCalled();
+      // A la vista dice dónde se le paga (en el celular no hay tooltip).
+      expect(limpio(fixture.nativeElement.querySelector('.deudas-card .nota-viaticos')?.textContent ?? null)).toContain(
+        'se le paga desde «Viáticos del viaje», no con «Pagar deuda»',
+      );
+    });
+
+    it('a quien solo consulta, el enlace dice «Ver viáticos» (no le promete pagar)', async () => {
+      puedeCrear = false;
+      await armar(conCaja(CON_VIATICOS));
+      expect(botonesPagar().length).toBe(0);
+      const enlace = enlaceDeViaticos();
+      expect(limpio(enlace!.querySelector('.mdc-button__label')!.textContent)).toBe('Ver viáticos');
+      expect(enlace!.getAttribute('href')).toBe('/transporte/viajes/viaje-8/viaticos');
+    });
+
+    it('ya cubierta (saldo en cero) la fila se ve con «Ver viáticos», sin «Pagarle»', async () => {
+      const cubierta: DeudaTurbo = { ...VIATICOS_8, pagado: '50000.00', saldo: '0.00' };
+      await armar(conCaja({
+        ...CON_VIATICOS,
+        estado: { ...CON_VIATICOS.estado, deudas: [QUESERA, YOJAN, cubierta], total_deuda: '370000', posicion_neta: '460000' },
+      }));
+      expect(limpio(enlaceDeViaticos()!.querySelector('.mdc-button__label')!.textContent)).toBe('Ver viáticos');
+    });
+
+    it('sin fila de viáticos no hay enlace ni nota de viáticos en la tabla', async () => {
+      await armar();
+      expect(enlaceDeViaticos()).toBeNull();
+      expect(fixture.nativeElement.querySelector('.deudas-card .nota-viaticos')).toBeNull();
+    });
+  });
+
   describe('lo fiado', () => {
     const BOMBA: DeudaTurbo = {
       contraparte: 'proveedor',

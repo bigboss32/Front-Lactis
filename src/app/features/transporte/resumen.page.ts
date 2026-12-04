@@ -29,10 +29,11 @@ import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { PageHeader } from '../../shared/page-header';
 import { CantidadPipe, MoneyPipe } from '../../shared/pipes';
 import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
-import { dateToIso, hoyDate } from '../../shared/date-utils';
+import { comoFecha, dateToIso, hoyDate } from '../../shared/date-utils';
 import { detalleDeError } from '../../shared/errores-ui';
 import {
   MAX_VIAJES_EN_GRAFICA,
+  ViaticosSinGastar,
   aNumero,
   centavos,
   datosClientes,
@@ -41,10 +42,16 @@ import {
   indicadoresDeTransporte,
   nombreDelCliente,
   opcionesDePesos,
+  posicionCuadra,
+  subtituloPosicion,
   sumarMontos,
   textoPorcentaje,
+  textoQuienTieneViaticos,
   utilidadPorRuta,
   viajesSinOdometro,
+  viaticosEnPoderDe,
+  viaticosSinGastarCuadra,
+  viaticosSinGastarPorViaje,
 } from './caja-calculos';
 import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { CajaTurboService } from './caja.service';
@@ -216,7 +223,7 @@ export interface FilaIndicador {
 
         <!-- ------------------------------------------------ la caja de la turbo -->
         <!-- Las cifras de «Si cobra y paga todo, quedaría», TODAS al final del rango: caja + por
-             cobrar − lo que debe. El detalle (préstamos, pagos, la deuda con cada persona y las
+             cobrar (+ viáticos sin gastar, si los hay) − lo que debe. El detalle (préstamos, pagos, la deuda con cada persona y las
              gráficas de cómo se movió la caja) vive en Caja y deudas: aquí se enlaza, no se copia. -->
         <div class="seccion-header">
           <h2 class="titulo-seccion">
@@ -256,13 +263,15 @@ export interface FilaIndicador {
                 <p class="sub">Lo que debería haber, sumando banco y efectivo</p>
               </mat-card>
 
+              <!-- Con la lista de viáticos de varios viajes (a lo ancho), en el celular cada cifra va
+                   en su renglón: «Por cobrar» no queda sola en medio renglón. -->
               @if (porCobrarHoyAparte()) {
-                <mat-card class="total-card">
+                <mat-card class="total-card" [class.kpi-ancho]="viaticosEnLista()">
                   <p class="titulo">Por cobrar al {{ c.hasta | date: 'dd/MM/yyyy' }}</p>
                   <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
                 </mat-card>
               } @else {
-                <a class="kpi-enlace" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
+                <a class="kpi-enlace" [class.kpi-ancho]="viaticosEnLista()" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
                   <mat-card class="total-card">
                     <p class="titulo">Por cobrar</p>
                     <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
@@ -271,7 +280,43 @@ export interface FilaIndicador {
                 </a>
               }
 
-              <mat-card class="total-card">
+              <!-- Solo si los conductores tienen viáticos sin gastar: salieron de la caja pero siguen
+                   siendo de la turbo, y «Si cobra y paga todo» los suma (va en el orden de la cuenta).
+                   Con un solo viaje toda la tarjeta lleva a sus viáticos; con varios, cada viaje es
+                   un enlace con su cifra, y la lista suma exacto la tarjeta. -->
+              @if (viaticosSinGastar() !== 0) {
+                @if (porViajeEnUnEnlace(); as fila) {
+                  <a class="kpi-enlace tarjeta-viaticos" [routerLink]="fila.ruta" matTooltip="Abrir los viáticos del viaje">
+                    <mat-card class="total-card">
+                      <p class="titulo">Viáticos sin gastar</p>
+                      <p class="valor">{{ viaticosSinGastar() | money: true }}</p>
+                      <p class="sub">{{ quienTiene(fila) }}</p>
+                      <p class="sub">Ver viáticos del viaje →</p>
+                    </mat-card>
+                  </a>
+                } @else {
+                  <mat-card class="total-card tarjeta-viaticos kpi-ancho">
+                    <p class="titulo">Viáticos sin gastar</p>
+                    <p class="valor">{{ viaticosSinGastar() | money: true }}</p>
+                    <p class="sub">Según lo anotado, los tienen:</p>
+                    <ul class="viaticos-por-viaje">
+                      @for (fila of viaticosPorViaje(); track fila.viajeId) {
+                        <li>
+                          <a [routerLink]="fila.ruta">{{ fila.etiqueta }}</a>
+                          <span class="cifra-viaje">{{ fila.valor | money: true }}</span>
+                        </li>
+                      }
+                    </ul>
+                    @if (!viaticosCuadran()) {
+                      <p class="no-cuadra-kpi" role="alert">No cuadra: los viajes no suman esta cifra. Avise para revisarlo.</p>
+                    }
+                  </mat-card>
+                }
+              }
+
+              <!-- Con la tarjeta de los viáticos, en el celular «Debe la turbo» queda sola en su
+                   renglón: ocupa el ancho en vez de dejar medio renglón vacío. -->
+              <mat-card class="total-card" [class.kpi-ancho]="viaticosSinGastar() !== 0">
                 <p class="titulo">Debe la turbo</p>
                 <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
               </mat-card>
@@ -281,13 +326,12 @@ export interface FilaIndicador {
                 <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
                   {{ c.estado.posicion_neta | money: true }}
                 </p>
-                <p class="sub">
-                  @if (porCobrarHoyAparte()) {
-                    Caja + por cobrar al {{ c.hasta | date: 'dd/MM/yyyy' }} − lo que debe
-                  } @else {
-                    Caja + por cobrar − lo que debe
-                  }
-                </p>
+                <!-- La cuenta que hace el servidor, con los viáticos sin gastar si los hay; con dos
+                     cifras de cartera dice cuál suma (la del corte). -->
+                <p class="sub">{{ subtituloPosicion() }}</p>
+                @if (!posicionCuadra()) {
+                  <p class="no-cuadra-kpi" role="alert">No cuadra: las cifras de arriba no dan esta cuenta. Avise para revisarlo.</p>
+                }
               </mat-card>
             }
 
@@ -562,6 +606,40 @@ export interface FilaIndicador {
       .kpi-grid.cifras .total-card .valor { font-size: min(1.5rem, 13.5cqi); }
     }
     .desglose-gastos .cifra-rubro { white-space: nowrap; }
+
+    // «Viáticos sin gastar»: con varios viajes, uno por renglón (el enlace y su cifra).
+    .viaticos-por-viaje {
+      margin: 4px 0 0;
+      padding: 0;
+      list-style: none;
+      font-size: 0.8rem;
+    }
+    .viaticos-por-viaje li {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0 8px;
+      padding: 2px 0;
+    }
+    /* En una tarjeta angosta la cifra baja al renglón de abajo, a la derecha, en vez de partir el nombre. */
+    .viaticos-por-viaje a { color: var(--mat-sys-primary); white-space: nowrap; }
+    .viaticos-por-viaje .cifra-viaje { margin-left: auto; }
+    .viaticos-por-viaje .cifra-viaje { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    /* Con el dedo, cada viaje es un blanco de 44 px de alto (no un renglón de letra pequeña). */
+    @media (max-width: 700px), (pointer: coarse) {
+      .viaticos-por-viaje li { align-items: center; padding: 0; }
+      .viaticos-por-viaje a { display: inline-flex; align-items: center; min-height: 44px; }
+    }
+    // Un «No cuadra» dentro de una tarjeta de cifra (no debería salir nunca).
+    .no-cuadra-kpi {
+      margin: 6px 0 0;
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      background: var(--mat-sys-error-container);
+      color: var(--mat-sys-on-error-container);
+    }
 
     // La explicación plegada de las cifras, pegada a ellas (la cuadrícula deja 24 px debajo).
     .explicacion-cifras { margin: -16px 0 20px; }
@@ -1090,6 +1168,37 @@ export class TransporteResumenPage implements OnInit {
     }
     return 'Toda la cartera de fletes';
   });
+
+  // ------------------------------------------------- viáticos sin gastar y la cuenta de la cifra
+  /** Los viáticos que los conductores tienen sin gastar al corte (0 con un servidor de antes). */
+  readonly viaticosSinGastar = computed(() => viaticosEnPoderDe(this.caja()?.estado));
+  /** Quién los tiene y de qué viaje. */
+  readonly viaticosPorViaje = computed(() => viaticosSinGastarPorViaje(this.caja()?.estado));
+  readonly viaticosCuadran = computed(() => viaticosSinGastarCuadra(this.caja()?.estado));
+  /** Con un solo viaje (y que dé la cifra) toda la tarjeta es el enlace a sus viáticos. */
+  readonly porViajeEnUnEnlace = computed<ViaticosSinGastar | null>(() => {
+    const filas = this.viaticosPorViaje();
+    return filas.length === 1 && this.viaticosCuadran() ? filas[0] : null;
+  });
+  /** ¿La tarjeta de los viáticos es la lista de varios viajes (a lo ancho en el celular)? */
+  readonly viaticosEnLista = computed(() => this.viaticosSinGastar() !== 0 && this.porViajeEnUnEnlace() === null);
+  /**
+   * «Caja + por cobrar (al dd/MM/aaaa) (+ viáticos sin gastar) − lo que debe»: la cuenta que hace el
+   * servidor. Con dos tarjetas de cartera dice que la que suma es la del corte.
+   */
+  readonly subtituloPosicion = computed(() => {
+    const c = this.caja();
+    return subtituloPosicion(c?.estado, c && this.porCobrarHoyAparte() ? comoFecha(c.hasta) : null);
+  });
+  readonly posicionCuadra = computed(() => {
+    const c = this.caja();
+    return c === null || posicionCuadra(c.estado);
+  });
+
+  /** Quién tiene los viáticos sin gastar de un viaje, dicho como lo anotado (no como un hecho). */
+  quienTiene(fila: ViaticosSinGastar): string {
+    return textoQuienTieneViaticos(fila);
+  }
 
   // ------------------------------------------------------ indicadores y tablas
   /** Indicadores derivados del resumen; null mientras no hay resumen. */

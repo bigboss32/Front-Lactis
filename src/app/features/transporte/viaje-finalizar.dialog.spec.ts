@@ -98,7 +98,7 @@ describe('ViajeFinalizarDialog', () => {
     );
     expect(avisos[0]).toBe(
       'Después de finalizar, los fletes y los gastos quedan bloqueados; para corregirlos hay que ' +
-        'reabrir el viaje. Los abonos se pueden seguir anotando.',
+        'reabrir el viaje. Los abonos y los viáticos se pueden seguir anotando.',
     );
     // Va después del formulario, no encima de los campos.
     const form = raiz().querySelector('form#form-finalizar')!;
@@ -131,5 +131,64 @@ describe('ViajeFinalizarDialog', () => {
     const texto = (raiz().textContent ?? '').replace(/\s+/g, ' ');
     expect(texto).not.toContain('no tiene pago al conductor');
     expect(raiz().querySelectorAll('p.aviso-finalizar').length).toBe(1);
+  });
+
+  describe('viáticos (desde los campos del viaje; solo avisa, no bloquea)', () => {
+    const VIAT = {
+      conductor_nombre: 'Yojan Pérez',
+      pago_conductor: '150000.00',
+      viaticos_entregados: '300000.00',
+      viaticos_gastados: '0.00',
+      viaticos_devueltos: '0.00',
+      viaticos_saldo: '300000.00',
+      viaticos_por_devolver: '300000.00',
+      viaticos_puesto_de_mas: '0.00',
+    };
+    const nota = (): string =>
+      (raiz().querySelector('p.nota-viaticos')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    it('sin ningún gasto anotado no dice «le sobran»: dice que falta anotar y que se puede después', async () => {
+      await abrir(VIAT);
+      expect(nota()).toBe(
+        'Todavía no se ha anotado ningún gasto de los viáticos: según lo anotado, Yojan Pérez tiene ' +
+          '$ 300.000 sin gastar. Puede finalizar igual y anotar después, en «Viáticos del viaje», en ' +
+          'qué los gastó o la devolución.',
+      );
+      expect(raiz().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBeFalse();
+    });
+
+    it('con gastos y plata sin gastar: lo que tiene, según lo anotado', async () => {
+      await abrir({ ...VIAT, viaticos_gastados: '260000.00', viaticos_saldo: '40000.00', viaticos_por_devolver: '40000.00' });
+      expect(nota()).toBe(
+        'Según lo anotado, Yojan Pérez tiene $ 40.000 de viáticos sin gastar. Si gastó más, anote en ' +
+          'qué; si los devolvió, anote la devolución. Las dos cosas se pueden hacer también después ' +
+          'de finalizar, en «Viáticos del viaje».',
+      );
+    });
+
+    it('si puso de su bolsillo: la turbo se los debe y se le pagan después', async () => {
+      await abrir({
+        ...VIAT,
+        viaticos_gastados: '350000.00',
+        viaticos_saldo: '-50000.00',
+        viaticos_por_devolver: '0.00',
+        viaticos_puesto_de_mas: '50000.00',
+      });
+      expect(nota()).toBe(
+        'Según lo anotado, Yojan Pérez puso $ 50.000 de su bolsillo en viáticos: la turbo se los ' +
+          'debe. Puede finalizar igual y pagárselos después, en «Viáticos del viaje».',
+      );
+    });
+
+    it('cuadrado, sin viáticos o con un servidor de antes: no dice nada de viáticos', async () => {
+      await abrir({ ...VIAT, viaticos_gastados: '300000.00', viaticos_saldo: '0.00', viaticos_por_devolver: '0.00' });
+      expect(raiz().querySelector('p.nota-viaticos')).toBeNull();
+      TestBed.resetTestingModule();
+      await abrir({ ...VIAT, viaticos_entregados: '0.00', viaticos_saldo: '0.00', viaticos_por_devolver: '0.00' });
+      expect(raiz().querySelector('p.nota-viaticos')).toBeNull();
+      TestBed.resetTestingModule();
+      await abrir({ pago_conductor: '150000.00' });
+      expect(raiz().querySelector('p.nota-viaticos')).toBeNull();
+    });
   });
 });

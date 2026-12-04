@@ -188,4 +188,53 @@ describe('ViajeFormDialog', () => {
       'Escríbalo siempre igual: lo que se le debe se junta por el nombre.',
     );
   });
+
+  // ------------------------------------------------------------ viáticos
+  const viajeConConductor = (extra: Partial<Viaje> = {}): Viaje =>
+    ({
+      id: 'v-1',
+      vehiculo_id: 'veh-1',
+      fecha_salida: '2026-11-23',
+      origen: 'Nápoles',
+      destino: 'Bogotá',
+      conductor_nombre: 'Yojan Pérez',
+      pago_conductor: '200000',
+      odometro_salida: null,
+      observaciones: null,
+      ...extra,
+    }) as unknown as Viaje;
+
+  it('con viáticos anotados no deja quitar el conductor (el servidor lo rechaza) y dice por qué', async () => {
+    await abrir(pagina([LA_TURBO]), {
+      item: viajeConConductor({ viaticos_entregados: '300000.00', viaticos_gastados: '0.00', viaticos_devueltos: '0.00' }),
+    });
+    const control = dialogo.form.controls.conductor_nombre;
+    expect(control.valid).toBeTrue();
+    control.setValue('   ');
+    control.markAsTouched();
+    fixture.detectChanges();
+    expect(control.hasError('conViaticos')).toBeTrue();
+    expect(dialogo.form.valid).toBeFalse();
+    expect((raiz().querySelector('mat-error')?.textContent ?? '').trim()).toBe(
+      'No se puede quitar el conductor: este viaje tiene viáticos anotados a su nombre.',
+    );
+    await dialogo.guardar();
+    expect(actualizar).not.toHaveBeenCalled();
+
+    // Cambiarlo por otro sí se puede (lo de los viáticos pasa a su nombre).
+    control.setValue('Don Luis');
+    expect(dialogo.form.valid).toBeTrue();
+  });
+
+  it('sin viáticos (o con un servidor de antes) el conductor se puede dejar vacío, como siempre', async () => {
+    await abrir(pagina([LA_TURBO]), {
+      item: viajeConConductor({ viaticos_entregados: '0.00', viaticos_gastados: '0.00', viaticos_devueltos: '0.00' }),
+    });
+    dialogo.form.controls.conductor_nombre.setValue('');
+    expect(dialogo.form.valid).toBeTrue();
+    TestBed.resetTestingModule();
+    await abrir(pagina([LA_TURBO]), { item: viajeConConductor() });
+    dialogo.form.controls.conductor_nombre.setValue('');
+    expect(dialogo.form.valid).toBeTrue();
+  });
 });

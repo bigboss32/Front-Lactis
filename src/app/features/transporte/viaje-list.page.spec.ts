@@ -854,4 +854,79 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(filtros()).toContain('Vehículo');
     });
   });
+
+  describe('viáticos', () => {
+    const VIAT = {
+      viaticos_entregados: '0.00',
+      viaticos_gastados: '0.00',
+      viaticos_devueltos: '0.00',
+      viaticos_saldo: '0.00',
+      viaticos_por_devolver: '0.00',
+      viaticos_puesto_de_mas: '0.00',
+    };
+    /** Finalizado con $ 40.000 sin gastar, según lo anotado. */
+    const SOBRAN = viaje(5, { ...VIAT, viaticos_entregados: '300000.00', viaticos_gastados: '260000.00', viaticos_saldo: '40000.00', viaticos_por_devolver: '40000.00' });
+    /** En curso con plata sin gastar: es lo normal, no lleva nota. */
+    const EN_CURSO = viaje(6, { ...SOBRAN, id: 'v-6', numero: 6, estado: 'en_curso' });
+    /** Gastó $ 50.000 más de lo entregado: la turbo se los debe. */
+    const PUSO = viaje(7, { ...VIAT, viaticos_entregados: '300000.00', viaticos_gastados: '350000.00', viaticos_saldo: '-50000.00', viaticos_puesto_de_mas: '50000.00' });
+    /** Anulado con la entrega devuelta: no se puede borrar (esa plata pasó por la caja). */
+    const ANULADO = viaje(8, { ...VIAT, estado: 'anulado', viaticos_entregados: '300000.00', viaticos_devueltos: '300000.00' });
+
+    const armarConViaticos = (): Promise<void> =>
+      armar((_, v) => {
+        v.respuesta = of(pagina([SOBRAN, EN_CURSO, PUSO, ANULADO, TODO_CAJA]));
+      });
+    const notas = (fila: number): string[] =>
+      (Array.from(celda(fila, 'Gastos').querySelectorAll('.nota-viaticos')) as HTMLElement[]).map((n) => limpio(n.textContent));
+
+    it('en un viaje finalizado dice lo que el conductor tiene sin gastar; en curso no (es lo normal)', async () => {
+      await armarConViaticos();
+      expect(notas(0)).toEqual(['viáticos sin gastar $ 40.000']);
+      expect(notas(1)).toEqual([]);
+    });
+
+    it('dice lo que se le debe al conductor por viáticos, con su ayuda «según lo anotado»', async () => {
+      await armarConViaticos();
+      expect(notas(2)).toEqual(['viáticos: se le deben $ 50.000']);
+      const tooltip = fixture.debugElement
+        .queryAll(By.css('.nota-viaticos'))
+        .map((n) => n.injector.get(MatTooltip).message);
+      expect(tooltip).toEqual([componente.ayudaViaticos(SOBRAN, 'sin_gastar'), componente.ayudaViaticos(PUSO, 'puso')]);
+      expect(tooltip[1]).toContain('Según lo anotado, Yojan Pérez');
+    });
+
+    it('sin viáticos, o con un servidor de antes, no hay notas de viáticos', async () => {
+      await armarConViaticos();
+      expect(notas(3)).toEqual([]);
+      expect(notas(4)).toEqual([]);
+    });
+
+    it('eliminar un viaje con viáticos no pide confirmar ni llama al servidor: dice por qué y ofrece verlos', async () => {
+      await armarConViaticos();
+      const router = TestBed.inject(Router);
+      const navegar = spyOn(router, 'navigate').and.resolveTo(true);
+      const boton = fixture.nativeElement.querySelector('button[aria-label="Eliminar el viaje 5"]') as HTMLButtonElement;
+      boton.click();
+      await estabilizar();
+      const datos = dialogoAbierto.calls.mostRecent().args[1].data;
+      expect(datos.titulo).toBe('No se puede eliminar');
+      expect(datos.mensaje).toContain('tiene viáticos anotados (entregas, gastos o devoluciones)');
+      expect(datos.accion).toBe('Ver viáticos del viaje');
+      expect(datos.peligro).toBeFalse();
+      expect(viajes.eliminar).not.toHaveBeenCalled();
+      expect(navegar).toHaveBeenCalledWith(['/transporte/viajes', 'v-5', 'viaticos']);
+    });
+
+    it('un viaje anulado con viáticos dice que esa plata sí pasó por la caja', async () => {
+      confirma = false;
+      await armarConViaticos();
+      const boton = fixture.nativeElement.querySelector('button[aria-label="Eliminar el viaje 8"]') as HTMLButtonElement;
+      boton.click();
+      await estabilizar();
+      const mensaje = limpio(dialogoAbierto.calls.mostRecent().args[1].data.mensaje);
+      expect(mensaje).toContain('a Yojan Pérez se le entregaron $ 300.000 de viáticos y los devolvió');
+      expect(viajes.eliminar).not.toHaveBeenCalled();
+    });
+  });
 });

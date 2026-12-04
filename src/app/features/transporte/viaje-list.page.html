@@ -229,6 +229,19 @@
                   fiado {{ fila.puesto_por_proveedor | money: true }}
                 </span>
               }
+              <!-- Viáticos, solo cuando hay algo pendiente que hacer y es cierto según el estado: lo
+                   que el conductor tiene sin gastar, en un viaje finalizado (en curso es lo normal:
+                   todavía lo va a gastar), y lo que puso de su bolsillo y la turbo le debe. -->
+              @if (viaticosSinGastar(fila) > 0) {
+                <span class="nota nota-viaticos" [matTooltip]="ayudaViaticos(fila, 'sin_gastar')">
+                  viáticos sin&nbsp;gastar {{ fila.viaticos_por_devolver | money: true }}
+                </span>
+              }
+              @if (viaticosPuestoDeMas(fila) > 0) {
+                <span class="nota nota-viaticos" [matTooltip]="ayudaViaticos(fila, 'puso')">
+                  viáticos: se&nbsp;le&nbsp;deben {{ fila.viaticos_puesto_de_mas | money: true }}
+                </span>
+              }
             </td>
           </ng-container>
 

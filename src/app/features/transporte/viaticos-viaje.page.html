@@ -1,0 +1,386 @@
+<div class="page pagina-transporte">
+  <app-page-header [titulo]="titulo()" [subtitulo]="subtitulo()">
+    <!-- Vuelve a la sección «Gastos» del detalle (en el celular), donde están las filas de viáticos. -->
+    <a mat-button class="accion-volver" [routerLink]="['/transporte/viajes', id()]" [queryParams]="{ vista: 'gastos' }" aria-label="Volver al viaje">
+      <mat-icon>arrow_back</mat-icon> Volver al viaje
+    </a>
+    @if (acciones(); as a) {
+      <!-- El único botón relleno de la pantalla. En el celular es el botón flotante, así que aquí
+           solo sale en el PC; si no es el principal (todavía no se ha entregado nada), va con borde. -->
+      @if (a.anotar) {
+        @if (esPrincipal('anotar')) {
+          <button mat-flat-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="anotarGasto()">
+            <mat-icon>add</mat-icon> Anotar gasto
+          </button>
+        } @else {
+          <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="anotarGasto()">
+            <mat-icon>add</mat-icon> Anotar gasto
+          </button>
+        }
+      }
+    }
+  </app-page-header>
+
+  @if (cargando()) {
+    <mat-progress-bar mode="indeterminate" />
+  }
+
+  @if (errorCarga(); as error) {
+    <div class="error-state" role="alert">
+      <mat-icon aria-hidden="true">cloud_off</mat-icon>
+      <p>{{ error }}</p>
+      <button mat-stroked-button type="button" (click)="cargar()">
+        <mat-icon>refresh</mat-icon> Reintentar
+      </button>
+    </div>
+  }
+
+  @if (resumen(); as r) {
+    @let a = acciones()!;
+    @let c = cuadres()!;
+    @let res = resultado()!;
+
+    @if (r.estado === 'anulado') {
+      <div class="aviso-estado anulado" role="status">
+        <mat-icon aria-hidden="true">block</mat-icon>
+        <p>
+          Viaje anulado: sus viáticos ya no se modifican.
+          @if (r.movimientos.length > 0) {
+            {{ hayDevoluciones() ? 'Las entregas y las devoluciones sí pasaron por la caja en sus fechas.' : 'Las entregas sí salieron de la caja en sus fechas.' }}
+          }
+        </p>
+      </div>
+    } @else if (!conductor() && !vacio()) {
+      <div class="aviso-estado" role="status">
+        <mat-icon aria-hidden="true">person_off</mat-icon>
+        <p>
+          Este viaje no tiene conductor: para entregar, anotar gastos o registrar devoluciones, escriba primero
+          quién maneja en «Editar viaje». <a [routerLink]="['/transporte/viajes', id()]">Volver al viaje</a>
+        </p>
+      </div>
+    }
+
+    @if (vacio()) {
+      <!-- ---------------------------------------------------------- nada anotado -->
+      <mat-card class="vacio-card">
+        <p>{{ res.textos[0] }}</p>
+        @if (!conductor() && r.estado !== 'anulado') {
+          <a mat-stroked-button [routerLink]="['/transporte/viajes', id()]">
+            <mat-icon>arrow_back</mat-icon> Volver al viaje
+          </a>
+        }
+        @if (a.entregar) {
+          <!-- En el celular este es el botón flotante. -->
+          <button mat-flat-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="abrirMovimiento('entrega')">
+            <mat-icon>payments</mat-icon> Entregar viáticos
+          </button>
+        }
+      </mat-card>
+      @if (notaViejos(); as nota) {
+        <p class="nota-viejos">{{ nota }}</p>
+      }
+    } @else {
+      <!-- ------------------------------------------------------------- cifras -->
+      <div class="kpi-grid cifras-viaticos">
+        <mat-card class="total-card">
+          <p class="titulo">Se le entregó</p>
+          <p class="valor">{{ r.entregado | money: true }}</p>
+          @if (entregas() > 1) {
+            <p class="sub">{{ entregas() }} entregas</p>
+          }
+        </mat-card>
+        <mat-card class="total-card">
+          <p class="titulo">Gastó</p>
+          <p class="valor">{{ r.gastado | money: true }}</p>
+          @if (r.gastos.length > 0) {
+            <p class="sub">{{ r.gastos.length === 1 ? '1 gasto' : r.gastos.length + ' gastos' }}</p>
+          }
+        </mat-card>
+        <!-- «Devolvió» en $ 0 no dice nada: solo sale si devolvió algo (o si la lista trae devoluciones). -->
+        @if (positivo(r.devuelto) || hayDevoluciones()) {
+          <mat-card class="total-card">
+            <p class="titulo">Devolvió</p>
+            <p class="valor">{{ r.devuelto | money: true }}</p>
+          </mat-card>
+        }
+      </div>
+
+      <!-- ---------------------------------------------------------- resultado -->
+      <mat-card class="resultado" aria-live="polite">
+        <h2>{{ res.titulo }}</h2>
+        @for (t of res.textos; track $index) {
+          <p>{{ t }}</p>
+        }
+        @if (res.frase) {
+          <p class="frase">{{ res.frase }}</p>
+        }
+        @if ((res.boton === 'devolver' && a.devolver) || (res.boton === 'pagar' && a.pagar)) {
+          <div class="acciones-resultado">
+            @if (res.boton === 'devolver') {
+              <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="abrirMovimiento('devolucion')">
+                <mat-icon>undo</mat-icon> Registrar devolución
+              </button>
+            } @else {
+              <button
+                mat-stroked-button
+                type="button"
+                *hasPermission="'transporte:crear'"
+                [attr.aria-label]="textoPagar() + ' a ' + (conductor() ?? 'el conductor')"
+                (click)="abrirMovimiento('pago')"
+              >
+                <mat-icon>payments</mat-icon> {{ textoPagar() }}
+              </button>
+            }
+          </div>
+        }
+      </mat-card>
+      @if (!c.saldo) {
+        <p class="aviso-cuadre" role="alert">No cuadra: lo entregado menos lo gastado y lo devuelto da {{ pesos(c.saldoCalculadoCts) | money: true }}, y el servidor dice otra cosa. Recargue la página; si sigue igual, avise.</p>
+      }
+      @if (notaViejos(); as nota) {
+        <p class="nota-viejos">{{ nota }}</p>
+      }
+
+      <!-- ------------------------------------------------------------- gastos -->
+      <section aria-labelledby="titulo-gastos-viaticos">
+        <div class="seccion-header">
+          <h2 id="titulo-gastos-viaticos">En qué se gastó</h2>
+        </div>
+        <!-- Ficha en el celular: en qué (título) y valor arriba, la fecha debajo, y la foto y las
+             acciones en la misma fila al pie (ver _transporte-movil.scss). -->
+        <mat-card class="table-card fichas lista">
+          @if (r.gastos.length === 0) {
+            <p class="lista-vacia">Todavía no se ha anotado en qué se gastó.</p>
+          }
+          <div class="zona-tabla">
+            <table mat-table [dataSource]="r.gastos">
+              <ng-container matColumnDef="fecha">
+                <th mat-header-cell *matHeaderCellDef class="c-fecha">Fecha</th>
+                <td mat-cell *matCellDef="let g" class="c-fecha f-sub">{{ g.fecha | date: 'dd/MM/yyyy' }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="concepto">
+                <th mat-header-cell *matHeaderCellDef>En qué</th>
+                <td mat-cell *matCellDef="let g" class="f-titulo">{{ g.concepto || '—' }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="foto">
+                <th mat-header-cell *matHeaderCellDef class="c-foto">Foto</th>
+                <td
+                  mat-cell
+                  *matCellDef="let g"
+                  class="c-foto f-pie"
+                  [class.f-vacia]="!g.adjunto_url && !a.subirFoto"
+                >
+                  @if (g.adjunto_url) {
+                    <a class="ver-foto" [href]="uploadsBase + '/' + g.adjunto_url" target="_blank" rel="noopener" [attr.aria-label]="'Ver la foto del recibo de ' + (g.concepto || 'este gasto')">
+                      <mat-icon aria-hidden="true">attach_file</mat-icon> Ver foto
+                    </a>
+                  } @else if (a.subirFoto) {
+                    <button
+                      mat-button
+                      type="button"
+                      class="boton-foto"
+                      *hasPermission="'transporte:crear'"
+                      [disabled]="subiendoFotoDe() === g.id"
+                      [attr.aria-label]="'Subir la foto del recibo de ' + (g.concepto || 'este gasto')"
+                      (click)="elegirFoto(g)"
+                    >
+                      <mat-icon>add_a_photo</mat-icon> {{ subiendoFotoDe() === g.id ? 'Subiendo…' : 'Subir foto' }}
+                    </button>
+                  } @else {
+                    —
+                  }
+                </td>
+              </ng-container>
+
+              <ng-container matColumnDef="valor">
+                <th mat-header-cell *matHeaderCellDef class="num c-num">Valor</th>
+                <td mat-cell *matCellDef="let g" class="num c-num f-estado f-fuerte">{{ g.valor | money: true }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="acciones">
+                <th mat-header-cell *matHeaderCellDef class="col-acciones"><span class="solo-lectores">Acciones</span></th>
+                <td mat-cell *matCellDef="let g" class="col-acciones f-pie-acciones" [class.f-vacia]="!a.corregirGasto && !a.eliminarGasto">
+                  @if (a.corregirGasto) {
+                    <button
+                      mat-icon-button
+                      type="button"
+                      *hasPermission="'transporte:editar'"
+                      matTooltip="Corregir"
+                      [attr.aria-label]="'Corregir el gasto ' + (g.concepto || '')"
+                      (click)="corregirGasto(g)"
+                    >
+                      <mat-icon>edit</mat-icon>
+                    </button>
+                  }
+                  @if (a.eliminarGasto) {
+                    <button
+                      mat-icon-button
+                      type="button"
+                      *hasPermission="'transporte:eliminar'"
+                      matTooltip="Eliminar"
+                      [attr.aria-label]="'Eliminar el gasto ' + (g.concepto || '')"
+                      (click)="eliminarGasto(g)"
+                    >
+                      <mat-icon>delete</mat-icon>
+                    </button>
+                  }
+                </td>
+              </ng-container>
+
+              <!-- El total va SIEMPRE presente y se oculta con [hidden]: MatTable registra el pie en el
+                   primer render. Es la suma de la lista; si no da «Gastó», lo dice el aviso de abajo. -->
+              <ng-container matColumnDef="pieEtq">
+                <td mat-footer-cell *matFooterCellDef [attr.colspan]="3">Total gastado ({{ r.gastos.length }})</td>
+              </ng-container>
+              <ng-container matColumnDef="pieValor">
+                <td mat-footer-cell *matFooterCellDef class="num c-num">{{ pesos(c.sumaGastosCts) | money: true }}</td>
+              </ng-container>
+              <ng-container matColumnDef="pieRelleno">
+                <td mat-footer-cell *matFooterCellDef></td>
+              </ng-container>
+
+              <tr mat-header-row *matHeaderRowDef="columnasGastos" [hidden]="r.gastos.length === 0"></tr>
+              <tr mat-row *matRowDef="let g; columns: columnasGastos"></tr>
+              <tr mat-footer-row class="pie-linea pie-total" *matFooterRowDef="['pieEtq', 'pieValor', 'pieRelleno']" [hidden]="r.gastos.length === 0"></tr>
+            </table>
+          </div>
+        </mat-card>
+        @if (!c.gastos) {
+          <p class="aviso-cuadre" role="alert">No cuadra: los gastos de la lista suman {{ pesos(c.sumaGastosCts) | money: true }} y «Gastó» dice {{ r.gastado | money: true }}. Recargue la página; si sigue igual, avise.</p>
+        }
+        @if (notaSinPermisos()) {
+          <p class="nota-permisos">Si se equivocó en un gasto, pídale a un administrador que lo corrija.</p>
+        }
+      </section>
+
+      <!-- ------------------------------------------------ entregas y devoluciones -->
+      <section aria-labelledby="titulo-movimientos-viaticos">
+        <!-- «Entregar más» vive junto a la lista de entregas (sin nada anotado, «Entregar viáticos»
+             es el botón relleno de la tarjeta del estado vacío). -->
+        <div class="seccion-header">
+          <h2 id="titulo-movimientos-viaticos">Plata entregada y devuelta</h2>
+          <span class="spacer"></span>
+          @if (a.entregar) {
+            <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="abrirMovimiento('entrega')">
+              <mat-icon>payments</mat-icon> {{ textoEntregar() }}
+            </button>
+          }
+        </div>
+        <mat-card class="table-card fichas lista">
+          @if (r.movimientos.length === 0) {
+            <p class="lista-vacia">Todavía no se le ha entregado plata de viáticos para este viaje.</p>
+          }
+          <div class="zona-tabla">
+            <table mat-table [dataSource]="r.movimientos">
+              <ng-container matColumnDef="fecha">
+                <th mat-header-cell *matHeaderCellDef class="c-fecha">Fecha</th>
+                <td mat-cell *matCellDef="let m" class="c-fecha f-pie">{{ m.fecha | date: 'dd/MM/yyyy' }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="tipo">
+                <th mat-header-cell *matHeaderCellDef class="c-tipo">Qué fue</th>
+                <td mat-cell *matCellDef="let m" class="c-tipo f-titulo">{{ etiquetaMovimiento(m) }}</td>
+              </ng-container>
+
+              <!-- La nota y, si el servidor no deja borrarlo, el porqué A LA VISTA (en el celular no
+                   hay «pasar el mouse» para leer un tooltip). -->
+              <ng-container matColumnDef="nota">
+                <th mat-header-cell *matHeaderCellDef>Nota</th>
+                <td
+                  mat-cell
+                  *matCellDef="let m"
+                  class="f-sub"
+                  [class.f-vacia]="!m.concepto && !(a.eliminarMovimiento && motivoParaNoEliminar(m))"
+                >
+                  <!-- Sin nota, la raya solo sale si no hay motivo (en la ficha del celular quedaba sola en un renglón). -->
+                  @if (m.concepto) {
+                    {{ m.concepto }}
+                  } @else if (!(a.eliminarMovimiento && motivoParaNoEliminar(m))) {
+                    —
+                  }
+                  @if (a.eliminarMovimiento && motivoParaNoEliminar(m); as motivo) {
+                    <span class="motivo-fila" [attr.id]="'motivo-' + m.id">{{ motivo }}</span>
+                  }
+                </td>
+              </ng-container>
+
+              <ng-container matColumnDef="valor">
+                <th mat-header-cell *matHeaderCellDef class="num c-num">Valor</th>
+                <td mat-cell *matCellDef="let m" class="num c-num f-estado f-fuerte">{{ m.valor | money: true }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="acciones">
+                <th mat-header-cell *matHeaderCellDef class="col-acciones"><span class="solo-lectores">Acciones</span></th>
+                <td mat-cell *matCellDef="let m" class="col-acciones f-pie-acciones" [class.f-vacia]="!a.eliminarMovimiento">
+                  @if (a.eliminarMovimiento) {
+                    <button
+                      mat-icon-button
+                      type="button"
+                      *hasPermission="'transporte:eliminar'"
+                      [disabled]="!!motivoParaNoEliminar(m)"
+                      [attr.aria-describedby]="motivoParaNoEliminar(m) ? 'motivo-' + m.id : null"
+                      [matTooltip]="motivoParaNoEliminar(m) ?? 'Eliminar'"
+                      [attr.aria-label]="(esDevolucion(m) ? 'Eliminar la devolución de ' : 'Eliminar la entrega de ') + (m.valor | money: true)"
+                      (click)="eliminarMovimiento(m)"
+                    >
+                      <mat-icon>delete</mat-icon>
+                    </button>
+                  }
+                </td>
+              </ng-container>
+
+              <!-- Pie: lo entregado y lo devuelto, cada uno la suma de su tipo en la lista. -->
+              <ng-container matColumnDef="pieEntEtq">
+                <td mat-footer-cell *matFooterCellDef [attr.colspan]="3">Entregado</td>
+              </ng-container>
+              <ng-container matColumnDef="pieEntValor">
+                <td mat-footer-cell *matFooterCellDef class="num c-num">{{ pesos(c.sumaEntregasCts) | money: true }}</td>
+              </ng-container>
+              <ng-container matColumnDef="pieDevEtq">
+                <td mat-footer-cell *matFooterCellDef [attr.colspan]="3">Devuelto</td>
+              </ng-container>
+              <ng-container matColumnDef="pieDevValor">
+                <td mat-footer-cell *matFooterCellDef class="num c-num">{{ pesos(c.sumaDevolucionesCts) | money: true }}</td>
+              </ng-container>
+              <ng-container matColumnDef="pieRelleno">
+                <td mat-footer-cell *matFooterCellDef></td>
+              </ng-container>
+
+              <tr mat-header-row *matHeaderRowDef="columnasMovimientos" [hidden]="r.movimientos.length === 0"></tr>
+              <tr mat-row *matRowDef="let m; columns: columnasMovimientos"></tr>
+              <tr mat-footer-row class="pie-linea pie-total" *matFooterRowDef="['pieEntEtq', 'pieEntValor', 'pieRelleno']" [hidden]="r.movimientos.length === 0"></tr>
+              <tr mat-footer-row class="pie-linea pie-total" *matFooterRowDef="['pieDevEtq', 'pieDevValor', 'pieRelleno']" [hidden]="!hayDevoluciones()"></tr>
+            </table>
+          </div>
+        </mat-card>
+        @if (!c.entregas) {
+          <p class="aviso-cuadre" role="alert">No cuadra: las entregas de la lista suman {{ pesos(c.sumaEntregasCts) | money: true }} y «Se le entregó» dice {{ r.entregado | money: true }}. Recargue la página; si sigue igual, avise.</p>
+        }
+        @if (!c.devoluciones) {
+          <p class="aviso-cuadre" role="alert">No cuadra: las devoluciones de la lista suman {{ pesos(c.sumaDevolucionesCts) | money: true }} y «Devolvió» dice {{ r.devuelto | money: true }}. Recargue la página; si sigue igual, avise.</p>
+        }
+      </section>
+    }
+
+    <!-- Lo que vale para cualquier viaje, plegado. -->
+    <details class="explicacion explicacion-viaticos">
+      <summary>¿Cómo funciona?</summary>
+      <p>Al salir, la caja de la turbo le entrega al conductor una plata para viáticos. Esa plata sale de la caja el día que se le entrega.</p>
+      <p>Cada gasto que él haga con ella (almuerzo, hotel, parqueadero…) se anota aquí y cuenta como gasto del viaje: baja la utilidad. Todo lo que se paga con los viáticos sale como «Viáticos» en el resumen, aunque sea un parqueadero.</p>
+      <p>Si le sobra, la devuelve y vuelve a entrar a la caja. Si gastó más de lo que se le entregó, lo que puso de su bolsillo la turbo se lo debe, y se le paga con «Pagarle»: es una entrega más, que sale de la caja.</p>
+      <p>Con el viaje finalizado se puede seguir anotando todo, porque el conductor suele rendir cuentas al volver. Un viaje anulado ya no se modifica.</p>
+    </details>
+
+    <!-- Botón flotante del celular: el mismo botón relleno del PC. -->
+    @if (a.principal) {
+      <button mat-flat-button type="button" class="accion-principal solo-celular" *hasPermission="'transporte:crear'" (click)="hacerPrincipal()">
+        <mat-icon>{{ a.principal === 'entregar' ? 'payments' : 'add' }}</mat-icon> {{ textoPrincipal() }}
+      </button>
+    }
+  }
+
+  <!-- El selector de archivos de «Subir foto» de la lista (uno para toda la pantalla). -->
+  <input #campoFoto type="file" accept="image/*,.pdf" hidden (change)="subirFoto($event)" />
+</div>

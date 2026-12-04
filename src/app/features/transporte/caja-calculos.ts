@@ -3,12 +3,14 @@ import { ChartData, ChartOptions } from 'chart.js';
 import {
   ClienteAnalisis,
   DeudaTurbo,
+  EgresosPorPagador,
   EntradasCaja,
   EstadoCajaTurbo,
   GranularidadCaja,
   Monto,
   MovimientoTurbo,
   Pagador,
+  PagadorLeido,
   PuntoCajaTurbo,
   ResumenTransporte,
   SalidasCaja,
@@ -65,9 +67,22 @@ export const ETIQUETAS_PAGADOR: Record<Pagador, string> = {
   proveedor: 'Fiado: la turbo quedó debiendo',
 };
 
-/** Lo que llegue del servidor como Pagador; lo desconocido se trata como caja (lo de siempre). */
-export function normalizarPagador(valor: string | null | undefined): Pagador {
-  return valor === 'conductor' || valor === 'quesera' || valor === 'proveedor' ? valor : 'caja';
+/**
+ * Cómo se lee un gasto pagado con los viáticos del conductor (en las filas y en «¿Quién puso la
+ * plata?»). No dice «el conductor» ni su nombre: esa plata la puso la caja al entregársela.
+ */
+export const ROTULO_PAGADO_CON_VIATICOS = 'Pagado con viáticos';
+
+/**
+ * Lo que llegue del servidor como pagador; lo desconocido se trata como caja (lo de siempre).
+ * 'viaticos' (un gasto pagado con la plata de viáticos que la caja le entregó al conductor) se
+ * reconoce para no pintarlo como «Caja de la turbo», pero NO está en `ETIQUETAS_PAGADOR`: nadie lo
+ * escoge en un formulario, solo lo pone «Viáticos del viaje».
+ */
+export function normalizarPagador(valor: string | null | undefined): PagadorLeido {
+  return valor === 'conductor' || valor === 'quesera' || valor === 'proveedor' || valor === 'viaticos'
+    ? valor
+    : 'caja';
 }
 
 /**
@@ -101,6 +116,7 @@ export function etiquetaPagador(
   const pagador = normalizarPagador(pagadoPor);
   if (pagador === 'caja') return null;
   if (pagador === 'quesera') return 'La quesera';
+  if (pagador === 'viaticos') return ROTULO_PAGADO_CON_VIATICOS;
   if (pagador === 'proveedor') return nombre ? `Quedó fiado: ${nombre}` : 'Quedó fiado';
   return nombre ? `Conductor: ${nombre}` : 'El conductor';
 }
@@ -116,6 +132,10 @@ export function explicacionPagador(
 ): string | null {
   const etiqueta = etiquetaPagador(pagadoPor, nombre);
   if (etiqueta === null) return null;
+  if (normalizarPagador(pagadoPor) === 'viaticos') {
+    // No lo «puso» el conductor: es plata de la turbo que ya había salido de la caja al entregársela.
+    return 'Se pagó con los viáticos que la caja le entregó al conductor: se ve en «Viáticos del viaje».';
+  }
   if (normalizarPagador(pagadoPor) === 'proveedor') {
     const quien = nombre?.trim() ? ` a ${nombre.trim()}` : '';
     return `Quedó debiendo${quien} (fiado): no salió de la caja. Lo que ya se le pagó se ve en «Caja y deudas».`;
@@ -226,11 +246,43 @@ export function contraparteLlevaNombre(contraparte: string | null | undefined): 
 export function nombreDeLaContraparte(contraparte: string, nombre: string | null): string {
   if (contraparte === 'ninguna') return '—';
   if (contraparte === 'admin') return 'El administrador';
+  // Sin el viaje (ver `nombreDeLaDeuda`, que sí lo dice): al menos que no se lea «La quesera».
+  if (contraparte === 'viaticos') return nombre?.trim() ? `${nombre.trim()} · viáticos` : 'Viáticos de un viaje';
   if (contraparte === 'proveedor') return `${nombre?.trim() || 'Proveedor sin nombre'} (fiado)`;
   return contraparte === 'conductor' ? (nombre?.trim() || 'Conductor sin nombre') : 'La quesera';
 }
 
 // ------------------------------------------------------------------------ deudas
+/**
+ * ¿Es la deuda de los viáticos de UN viaje (lo que el conductor puso de su bolsillo)? Esa no se paga
+ * con un pago suelto (el servidor lo rechaza): se le paga con una entrega en «Viáticos del viaje».
+ */
+export function esDeudaDeViaticos(deuda: Pick<DeudaTurbo, 'contraparte'>): boolean {
+  return deuda.contraparte === 'viaticos';
+}
+
+/** La ruta de «Viáticos del viaje» de ese viaje. */
+export function rutaDeViaticos(viajeId: string): string {
+  return `/transporte/viajes/${viajeId}/viaticos`;
+}
+
+/** «Nº 8», o «» si el servidor no manda el número. */
+function numeroDeViaje(numero: number | null | undefined): string {
+  return numero === null || numero === undefined ? '' : ` Nº ${numero}`;
+}
+
+/**
+ * Cómo se llama una fila de «Lo que debe la turbo». La de viáticos dice de quién y de qué viaje
+ * («Yojan · viáticos del viaje Nº 8»): un conductor puede tener una por viaje, y la de sus otros
+ * gastos de bolsillo va aparte, con su nombre solo.
+ */
+export function nombreDeLaDeuda(deuda: DeudaTurbo): string {
+  if (!esDeudaDeViaticos(deuda)) return nombreDeLaContraparte(deuda.contraparte, deuda.nombre);
+  const viaje = `viáticos del viaje${numeroDeViaje(deuda.viaje_numero)}`;
+  const nombre = deuda.nombre?.trim();
+  return nombre ? `${nombre} · ${viaje}` : `Conductor · ${viaje}`;
+}
+
 /**
  * "Yojan" y "yojan  " son el mismo chofer (así los junta el servidor). También lo son
  * "Pérez" con la é de una sola pieza y con la "e" más el acento suelto: se ven iguales y
@@ -255,9 +307,15 @@ function esLaMisma(deuda: DeudaTurbo, contraparte: string, nombre: string | null
  * 'proveedor:bomba texaco'. El chofer y el proveedor se juntan por su nombre sin importar
  * mayúsculas ni espacios de sobra, como en el servidor.
  */
-export function llaveDeDeuda(contraparte: string, nombre: string | null): string {
+export function llaveDeDeuda(
+  contraparte: string,
+  nombre: string | null,
+  viajeId?: string | null,
+): string {
   if (contraparte === 'conductor') return `conductor:${claveDeNombre(nombre)}`;
   if (contraparte === 'proveedor') return `proveedor:${claveDeNombre(nombre)}`;
+  // Una por viaje: el mismo conductor puede tener la de varios viajes.
+  if (contraparte === 'viaticos') return `viaticos:${viajeId ?? ''}`;
   return contraparte === 'admin' ? 'admin' : 'quesera';
 }
 
@@ -271,9 +329,18 @@ export function deudaCon(
   return fila ? aNumero(fila.saldo) : 0;
 }
 
-/** Las contrapartes a las que la turbo SÍ les debe hoy (saldo mayor que cero). */
+/**
+ * Las contrapartes a las que la turbo SÍ les debe hoy (saldo mayor que cero) y que se pueden pagar
+ * con un pago suelto («Pagar deuda»). La de los viáticos de un viaje no está: se paga con una entrega
+ * en «Viáticos del viaje» (ver `deudasDeViaticosPendientes`).
+ */
 export function deudasPendientes(estado: EstadoCajaTurbo | null | undefined): DeudaTurbo[] {
-  return (estado?.deudas ?? []).filter((d) => centavos(aNumero(d.saldo)) > 0);
+  return (estado?.deudas ?? []).filter((d) => !esDeudaDeViaticos(d) && centavos(aNumero(d.saldo)) > 0);
+}
+
+/** Lo que el conductor de cada viaje puso de su bolsillo en los viáticos y todavía se le debe. */
+export function deudasDeViaticosPendientes(estado: EstadoCajaTurbo | null | undefined): DeudaTurbo[] {
+  return (estado?.deudas ?? []).filter((d) => esDeudaDeViaticos(d) && centavos(aNumero(d.saldo)) > 0);
 }
 
 export interface ResumenDeDeudas {
@@ -285,24 +352,31 @@ export interface ResumenDeDeudas {
   choferes: number;
   /** Suma de los saldos con los proveedores que le fiaron (la bomba, el taller…). */
   proveedores: number;
-  /** quesera + administrador + choferes + proveedores: es lo mismo que `total_deuda` del servidor. */
+  /** Lo que los conductores pusieron de su bolsillo en los viáticos de sus viajes (nunca negativo). */
+  viaticos: number;
+  /**
+   * quesera + administrador + choferes + proveedores + viáticos: es lo mismo que `total_deuda` del
+   * servidor.
+   */
   total: number;
 }
 
 /**
- * Cuánto de lo que debe la turbo es a la quesera, al administrador, a choferes y a proveedores
- * por lo fiado (suma exacta, en centavos).
+ * Cuánto de lo que debe la turbo es a la quesera, al administrador, a choferes, a proveedores
+ * por lo fiado y a los conductores por los viáticos (suma exacta, en centavos).
  */
 export function resumenDeDeudas(deudas: DeudaTurbo[]): ResumenDeDeudas {
   let quesera = 0;
   let administrador = 0;
   let choferes = 0;
   let proveedores = 0;
+  let viaticos = 0;
   for (const deuda of deudas) {
     const cts = centavos(aNumero(deuda.saldo));
     if (deuda.contraparte === 'conductor') choferes += cts;
     else if (deuda.contraparte === 'proveedor') proveedores += cts;
     else if (deuda.contraparte === 'admin') administrador += cts;
+    else if (esDeudaDeViaticos(deuda)) viaticos += cts;
     else quesera += cts;
   }
   return {
@@ -310,7 +384,8 @@ export function resumenDeDeudas(deudas: DeudaTurbo[]): ResumenDeDeudas {
     administrador: administrador / 100,
     choferes: choferes / 100,
     proveedores: proveedores / 100,
-    total: (quesera + administrador + choferes + proveedores) / 100,
+    viaticos: viaticos / 100,
+    total: (quesera + administrador + choferes + proveedores + viaticos) / 100,
   };
 }
 
@@ -472,37 +547,66 @@ export function ajustesDe(lado: { ajustes?: Monto } | null | undefined): number 
 }
 
 const ROTULO_AJUSTES = 'Cuadres con el banco';
+export const ROTULO_VIATICOS_DEVUELTOS = 'Viáticos devueltos por conductores';
+export const ROTULO_VIATICOS_ENTREGADOS = 'Viáticos entregados a conductores';
+
+/** Un renglón que solo se agrega si no es cero (los ajustes y los viáticos: casi siempre lo son). */
+interface FilaOpcional extends FilaDelFlujo {
+  opcional?: boolean;
+}
 
 /**
- * Arma un lado del flujo: los renglones fijos siempre y el de los ajustes solo si no es cero (casi
- * siempre lo es). Se esconda o no, los renglones suman exacto el total: un renglón escondido vale 0.
+ * Arma un lado del flujo: los renglones fijos siempre, y los opcionales (ajustes con el banco,
+ * viáticos) solo si no son cero. Se escondan o no, los renglones suman exacto el total: un renglón
+ * escondido vale 0.
  */
-function desglose(fijas: FilaDelFlujo[], ajustes: number, total: Monto): DesgloseDelFlujo {
-  const filas = centavos(ajustes) !== 0 ? [...fijas, { etiqueta: ROTULO_AJUSTES, valor: ajustes }] : fijas;
+function desglose(renglones: FilaOpcional[], total: Monto): DesgloseDelFlujo {
+  const filas: FilaDelFlujo[] = renglones
+    .filter((fila) => !fila.opcional || centavos(fila.valor) !== 0)
+    .map(({ etiqueta, valor }) => ({ etiqueta, valor }));
   const suma = filas.reduce((acumulado, fila) => acumulado + centavos(fila.valor), 0);
   const totalNumero = aNumero(total);
   return { filas, total: totalNumero, cuadra: suma === centavos(totalNumero) };
 }
 
-/** Las entradas de la caja del período, renglón por renglón (como las manda el servidor). */
+/** Lo que los conductores devolvieron de los viáticos en el período; 0 si el servidor no lo manda. */
+export function viaticosDevueltosDe(entradas: EntradasCaja | null | undefined): number {
+  return aNumero(entradas?.viaticos_devueltos ?? 0);
+}
+
+/** Lo que se les entregó a los conductores para viáticos en el período; 0 si el servidor no lo manda. */
+export function viaticosEntregadosDe(salidas: SalidasCaja | null | undefined): number {
+  return aNumero(salidas?.viaticos_entregados ?? 0);
+}
+
+/**
+ * Las entradas de la caja del período, renglón por renglón (como las manda el servidor):
+ * total = cobros + préstamos + aportes + viáticos devueltos + ajustes.
+ */
 export function desgloseDeEntradas(entradas: EntradasCaja): DesgloseDelFlujo {
   return desglose(
     [
       { etiqueta: 'Cobros de fletes', valor: aNumero(entradas.cobros_fletes) },
       { etiqueta: 'Préstamos recibidos', valor: aNumero(entradas.prestamos) },
       { etiqueta: 'Aportes (plata que no se devuelve)', valor: aNumero(entradas.aportes) },
+      { etiqueta: ROTULO_VIATICOS_DEVUELTOS, valor: viaticosDevueltosDe(entradas), opcional: true },
+      { etiqueta: ROTULO_AJUSTES, valor: ajustesDe(entradas), opcional: true },
     ],
-    ajustesDe(entradas),
     entradas.total,
   );
 }
 
-/** Las salidas de la caja del período, renglón por renglón (como las manda el servidor). */
+/**
+ * Las salidas de la caja del período, renglón por renglón (como las manda el servidor). Los
+ * viáticos salen el día que se le entregan al conductor; lo que él gaste con ellos ya no vuelve a
+ * salir (no está en «Gastos del vehículo»).
+ */
 export function desgloseDeSalidas(salidas: SalidasCaja): DesgloseDelFlujo {
   return desglose(
     [
       { etiqueta: 'Gastos del vehículo (los que pagó la caja)', valor: aNumero(salidas.gastos) },
       { etiqueta: 'Pago a conductores', valor: aNumero(salidas.pago_conductores) },
+      { etiqueta: ROTULO_VIATICOS_ENTREGADOS, valor: viaticosEntregadosDe(salidas), opcional: true },
       { etiqueta: 'Mantenimientos', valor: aNumero(salidas.mantenimientos) },
       { etiqueta: 'Documentos', valor: aNumero(salidas.documentos) },
       {
@@ -510,10 +614,118 @@ export function desgloseDeSalidas(salidas: SalidasCaja): DesgloseDelFlujo {
         valor: aNumero(salidas.pagos_deudas),
       },
       { etiqueta: 'Retiros', valor: aNumero(salidas.retiros) },
+      { etiqueta: ROTULO_AJUSTES, valor: ajustesDe(salidas), opcional: true },
     ],
-    ajustesDe(salidas),
     salidas.total,
   );
+}
+
+// ------------------------------------------------- quién puso la plata de los gastos
+export const ROTULO_PAGADOR_CAJA = 'La caja de la turbo';
+
+/**
+ * «¿Quién puso la plata de los gastos?», renglón por renglón, con su cuadre contra el total del
+ * servidor: total = caja + conductores + quesera + fiado + pagado con viáticos. Lo fiado y lo pagado
+ * con viáticos solo van si no son cero (un servidor de antes no los manda: valen 0). Los demás van
+ * siempre: la pantalla esconde los que están en $0, y esconder un cero no cambia la suma.
+ */
+export function desgloseDePagadores(egresos: EgresosPorPagador): DesgloseDelFlujo {
+  return desglose(
+    [
+      { etiqueta: ROTULO_PAGADOR_CAJA, valor: aNumero(egresos.caja) },
+      { etiqueta: 'Los conductores, de su bolsillo', valor: aNumero(egresos.conductor) },
+      { etiqueta: 'La quesera', valor: aNumero(egresos.quesera) },
+      { etiqueta: 'Quedó fiado', valor: aNumero(egresos.proveedor ?? 0), opcional: true },
+      { etiqueta: ROTULO_PAGADO_CON_VIATICOS, valor: aNumero(egresos.viaticos ?? 0), opcional: true },
+    ],
+    egresos.total,
+  );
+}
+
+// ------------------------------------------- si cobra y paga todo, y los viáticos sin gastar
+/** Los viáticos que los conductores tienen sin gastar al corte; 0 si el servidor no lo manda. */
+export function viaticosEnPoderDe(estado: EstadoCajaTurbo | null | undefined): number {
+  return aNumero(estado?.viaticos_en_poder ?? 0);
+}
+
+/** Un viaje cuyo conductor tiene viáticos sin gastar, listo para pintar. */
+export interface ViaticosSinGastar {
+  viajeId: string;
+  /** «Yojan Pérez · viaje Nº 8» (o «Viaje Nº 8» si el viaje no tiene conductor anotado). */
+  etiqueta: string;
+  /** Solo el conductor (null si el viaje no tiene). */
+  conductor: string | null;
+  /** «viaje Nº 8» (en minúscula: va dentro de una frase). */
+  viaje: string;
+  valor: number;
+  /** /transporte/viajes/:id/viaticos */
+  ruta: string;
+}
+
+/**
+ * Quién tiene viáticos sin gastar y de qué viaje, en el orden del servidor (por número de viaje).
+ * Solo los mayores que cero.
+ */
+export function viaticosSinGastarPorViaje(estado: EstadoCajaTurbo | null | undefined): ViaticosSinGastar[] {
+  return (estado?.viaticos_por_viaje ?? [])
+    .filter((fila) => centavos(aNumero(fila.por_devolver)) > 0)
+    .map((fila) => {
+      const conductor = fila.conductor?.trim() || null;
+      const viaje = `viaje${numeroDeViaje(fila.viaje_numero)}`;
+      return {
+        viajeId: fila.viaje_id,
+        etiqueta: conductor ? `${conductor} · ${viaje}` : viaje.charAt(0).toUpperCase() + viaje.slice(1),
+        conductor,
+        viaje,
+        valor: aNumero(fila.por_devolver),
+        ruta: rutaDeViaticos(fila.viaje_id),
+      };
+    });
+}
+
+/**
+ * Quién tiene los viáticos sin gastar de un viaje, como lo anotado y no como un hecho (pudo
+ * gastarlos y no haberlo anotado todavía): «Según lo anotado, los tiene Yojan Pérez (viaje Nº 8)».
+ */
+export function textoQuienTieneViaticos(fila: ViaticosSinGastar): string {
+  return fila.conductor
+    ? `Según lo anotado, los tiene ${fila.conductor} (${fila.viaje})`
+    : `Según lo anotado, son del ${fila.viaje}`;
+}
+
+/** ¿La lista por viaje suma exacto (al centavo) los viáticos sin gastar del servidor? */
+export function viaticosSinGastarCuadra(estado: EstadoCajaTurbo | null | undefined): boolean {
+  const suma = viaticosSinGastarPorViaje(estado).reduce((total, fila) => total + centavos(fila.valor), 0);
+  return suma === centavos(viaticosEnPoderDe(estado));
+}
+
+/**
+ * La cuenta escrita debajo de «Si cobra y paga todo, quedaría». Los viáticos sin gastar solo se
+ * nombran si no son cero: salieron de la caja pero siguen siendo de la turbo, y el servidor los suma.
+ * `porCobrarAl` (dd/MM/aaaa) dice a qué fecha es lo por cobrar cuando en la pantalla hay dos cifras de
+ * cartera (la del corte y la de hoy).
+ */
+export function subtituloPosicion(
+  estado: EstadoCajaTurbo | null | undefined,
+  porCobrarAl: string | null = null,
+): string {
+  const porCobrar = porCobrarAl ? `por cobrar al ${porCobrarAl}` : 'por cobrar';
+  const viaticos = centavos(viaticosEnPoderDe(estado)) !== 0 ? ' + viáticos sin gastar' : '';
+  return `Caja + ${porCobrar}${viaticos} − lo que debe`;
+}
+
+/**
+ * ¿La cuenta escrita da la cifra del servidor? caja + por cobrar + viáticos sin gastar − lo que debe
+ * = si cobra y paga todo, al centavo. (Un servidor de antes de los viáticos no los manda: valen 0 y
+ * la cuenta es la de siempre.)
+ */
+export function posicionCuadra(estado: EstadoCajaTurbo): boolean {
+  const suma =
+    centavos(aNumero(estado.caja)) +
+    centavos(aNumero(estado.por_cobrar)) +
+    centavos(viaticosEnPoderDe(estado)) -
+    centavos(aNumero(estado.total_deuda));
+  return suma === centavos(aNumero(estado.posicion_neta));
 }
 
 // ---------------------------------------------------------------- gráficas

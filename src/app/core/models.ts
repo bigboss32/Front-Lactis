@@ -1452,6 +1452,13 @@ export interface ViajeServicio extends TenantFields {
  * turbo le queda debiendo a ese proveedor (por su nombre) hasta que le pague.
  */
 export type Pagador = 'caja' | 'conductor' | 'quesera' | 'proveedor';
+/**
+ * Todo lo que puede llegar como `pagado_por` de un gasto: lo de `Pagador` y 'viaticos' = se pagó con
+ * la plata de viáticos que la caja le entregó al conductor de un viaje. Solo se lee: un gasto así se
+ * anota y se corrige en «Viáticos del viaje» (/transporte/viajes/:id/viaticos), nunca escogiendo
+ * el pagador en un formulario de gasto.
+ */
+export type PagadorLeido = Pagador | 'viaticos';
 
 export interface VehiculoGasto extends TenantFields {
   vehiculo_id: string;
@@ -1463,8 +1470,11 @@ export interface VehiculoGasto extends TenantFields {
   valor: Monto;
   odometro: Monto | null;
   adjunto_url: string | null;
-  /** Quién puso la plata. El servidor lo manda siempre ('caja' por defecto). */
-  pagado_por: Pagador | string;
+  /**
+   * Quién puso la plata. El servidor lo manda siempre ('caja' por defecto). 'viaticos' = pagado con
+   * los viáticos del conductor (solo en gastos de un viaje).
+   */
+  pagado_por: PagadorLeido | string;
   /** Solo si pagó el chofer o quedó fiado ('proveedor'): a quién se le debe. */
   pagado_por_nombre: string | null;
 }
@@ -1492,9 +1502,13 @@ export interface Viaje extends TenantFields {
   utilidad: Monto;
   saldo_cartera: Monto;
   /**
-   * La plata del viaje, en efectivo. total_gastos_viaje = pago_conductor + gastos_pagados_caja +
-   * puesto_por_conductor + puesto_por_quesera + puesto_por_proveedor. Opcionales: un servidor
-   * viejo no los manda (y uno de antes de lo fiado no manda `puesto_por_proveedor`: vale 0).
+   * La plata del viaje, en efectivo. Los SEIS pedazos:
+   *   total_gastos_viaje = pago_conductor + gastos_pagados_caja + puesto_por_conductor +
+   *                        puesto_por_quesera + puesto_por_proveedor + viaticos_gastados
+   *   caja_del_viaje = total_cobrado - pago_conductor - gastos_pagados_caja
+   *                    - viaticos_entregados + viaticos_devueltos
+   * Opcionales: un servidor viejo no los manda (y uno de antes de lo fiado no manda
+   * `puesto_por_proveedor`, ni uno de antes de los viáticos los `viaticos_*`: valen 0).
    */
   total_cobrado?: Monto;
   gastos_pagados_caja?: Monto;
@@ -1503,6 +1517,21 @@ export interface Viaje extends TenantFields {
   /** Gastos del viaje que quedaron fiados (pagador 'proveedor'): no salieron de la caja. */
   puesto_por_proveedor?: Monto;
   caja_del_viaje?: Monto;
+  // Los viáticos del viaje (ver «Viáticos del viaje»):
+  //   viaticos_saldo = viaticos_entregados - viaticos_gastados - viaticos_devueltos
+  //                  = viaticos_por_devolver - viaticos_puesto_de_mas
+  /** Lo que la caja le entregó al conductor (también lo que se le pagó por lo que puso de más). */
+  viaticos_entregados?: Monto;
+  /** Gastos del viaje pagados con esa plata (pagado_por 'viaticos'). */
+  viaticos_gastados?: Monto;
+  /** Lo que el conductor devolvió a la caja. */
+  viaticos_devueltos?: Monto;
+  /** entregados - gastados - devueltos (con signo). */
+  viaticos_saldo?: Monto;
+  /** Lo que el conductor tiene sin gastar, según lo anotado (si el saldo es > 0; si no, 0). */
+  viaticos_por_devolver?: Monto;
+  /** Lo que el conductor puso de su bolsillo: la turbo se lo debe (si el saldo es < 0; si no, 0). */
+  viaticos_puesto_de_mas?: Monto;
 }
 
 /** Detalle del viaje (= reporte de rentabilidad): servicios y gastos. */
@@ -1730,20 +1759,47 @@ export interface CuadreCaja {
 }
 
 /**
+ * 'viaticos' = lo que el conductor de UN viaje puso de su bolsillo en los viáticos (una fila por
+ * viaje). Solo se lee: se le paga con una entrega en «Viáticos del viaje», nunca con un pago suelto.
+ */
+export type ContraparteDeuda = ContraparteTurbo | 'viaticos';
+
+/**
  * Lo que la turbo le debe a UNA contraparte: la quesera, el administrador, un chofer o un proveedor
- * que le fió (estos dos, por su nombre). `saldo` negativo = la turbo le pagó de más (queda a favor
- * de ella).
+ * que le fió (estos dos, por su nombre), o el conductor de un viaje por lo que puso de más en los
+ * viáticos (`contraparte: 'viaticos'`, con `viaje_id` y `viaje_numero`). `saldo` negativo = la turbo
+ * le pagó de más (queda a favor de ella); el de viáticos nunca es negativo.
  */
 export interface DeudaTurbo {
-  contraparte: ContraparteTurbo | string;
-  /** Null para la quesera y el administrador. */
+  contraparte: ContraparteDeuda | string;
+  /** Null para la quesera y el administrador. En la de viáticos, el conductor del viaje (o null). */
   nombre: string | null;
+  /** Préstamos recibidos (un proveedor y la de viáticos: siempre 0). */
   prestado: Monto;
-  /** Gastos que esa contraparte puso de su bolsillo (o, si es un proveedor, que le fió a la turbo). */
+  /**
+   * Gastos que esa contraparte puso de su bolsillo (o, si es un proveedor, que le fió a la turbo); en
+   * la de viáticos, lo que el conductor puso de más.
+   */
   gastos_pagados: Monto;
+  /** Lo que la turbo ya le devolvió; en la de viáticos, lo que una entrega posterior le cubrió. */
   pagado: Monto;
   /** prestado + gastos_pagados − pagado. */
   saldo: Monto;
+  /** Solo en la de viáticos: de qué viaje es (null u omitido en las demás). */
+  viaje_id?: string | null;
+  viaje_numero?: number | null;
+}
+
+/**
+ * Plata de viáticos que el conductor de un viaje tiene sin gastar al corte, según lo anotado
+ * (entregado − gastado − devuelto, si es mayor que 0). Sigue siendo de la turbo.
+ */
+export interface ViaticosEnPoder {
+  viaje_id: string;
+  viaje_numero: number | null;
+  /** El conductor del viaje (null si el viaje no tiene). */
+  conductor: string | null;
+  por_devolver: Monto;
 }
 
 /** GET /transporte/caja/estado: cómo está la turbo AL CORTE (sin `hasta`: todo lo registrado). */
@@ -1757,7 +1813,15 @@ export interface EstadoCajaTurbo {
   total_deuda: Monto;
   /** Cartera de fletes al corte. */
   por_cobrar: Monto;
-  /** caja + por_cobrar − total_deuda. */
+  /**
+   * Viáticos entregados que los conductores todavía tienen sin gastar (según lo anotado): salieron
+   * de la caja pero siguen siendo de la turbo. Opcional: un servidor de antes de los viáticos no lo
+   * manda (vale 0).
+   */
+  viaticos_en_poder?: Monto;
+  /** Quién la tiene y de qué viaje, por número de viaje (Σ por_devolver = viaticos_en_poder). */
+  viaticos_por_viaje?: ViaticosEnPoder[];
+  /** caja + por_cobrar + viaticos_en_poder − total_deuda. */
   posicion_neta: Monto;
 }
 
@@ -1770,6 +1834,12 @@ export interface EntradasCaja {
    * Opcional: un servidor de antes del cuadre no lo manda (vale 0).
    */
   ajustes?: Monto;
+  /**
+   * Lo que los conductores devolvieron de los viáticos que se les entregaron (vuelve a la caja).
+   * Opcional: un servidor de antes de los viáticos no lo manda (vale 0).
+   */
+  viaticos_devueltos?: Monto;
+  /** cobros_fletes + prestamos + aportes + ajustes + viaticos_devueltos. */
   total: Monto;
 }
 
@@ -1786,12 +1856,19 @@ export interface SalidasCaja {
    * Opcional: un servidor de antes del cuadre no lo manda (vale 0).
    */
   ajustes?: Monto;
+  /**
+   * Plata entregada a los conductores para viáticos (también lo que se les pagó por lo que pusieron
+   * de más: es una entrega). Sale el día que se entrega; lo que el conductor gaste con ella ya no
+   * vuelve a salir. Opcional: un servidor de antes de los viáticos no lo manda (vale 0).
+   */
+  viaticos_entregados?: Monto;
+  /** La suma de todo lo de arriba. */
   total: Monto;
 }
 
 /**
  * Todos los egresos del vehículo del período según quién puso la plata.
- * total = caja + conductor + quesera + proveedor.
+ * total = caja + conductor + quesera + proveedor + viaticos.
  */
 export interface EgresosPorPagador {
   caja: Monto;
@@ -1799,6 +1876,12 @@ export interface EgresosPorPagador {
   quesera: Monto;
   /** Lo que quedó fiado. Opcional: un servidor de antes de lo fiado no lo manda (vale 0). */
   proveedor?: Monto;
+  /**
+   * Gastos pagados con los viáticos del conductor (esa plata salió de la caja al entregarla; si el
+   * conductor puso de más, eso está en lo que debe la turbo). Opcional: un servidor de antes de los
+   * viáticos no lo manda (vale 0).
+   */
+  viaticos?: Monto;
   total: Monto;
 }
 
@@ -1878,4 +1961,98 @@ export interface AnalisisTransporte {
   vehiculo_id: string | null;
   viajes: ViajeAnalisis[];
   clientes: ClienteAnalisis[];
+}
+
+// --------------------------------------------- viáticos del viaje (transporte)
+/** 'entrega' = salió de la caja hacia el conductor; 'devolucion' = el conductor devolvió y volvió a la caja. */
+export type TipoMovimientoViatico = 'entrega' | 'devolucion';
+
+/**
+ * Una entrega o una devolución de viáticos. Pagarle al conductor lo que puso de su bolsillo también
+ * es una entrega.
+ */
+export interface ViaticoMovimiento extends TenantFields {
+  viaje_id: string;
+  tipo: TipoMovimientoViatico | string;
+  fecha: string;
+  valor: Monto;
+  /** «En efectivo», «por Nequi»… (opcional). */
+  concepto: string | null;
+  /**
+   * Solo en GET .../viaticos: si el servidor rechazaría borrar este movimiento, el mismo mensaje que
+   * daría (p. ej. la entrega sin la cual una devolución habría sido mayor que lo que el conductor
+   * tenía ese día, o el viaje anulado); null si se puede borrar. La pantalla deshabilita el botón y
+   * muestra este texto (visible, no solo en un tooltip). Las respuestas de POST lo traen en null.
+   */
+  motivo_para_no_eliminar?: string | null;
+}
+
+/** Cuerpo de POST .../viaticos/entregas y .../viaticos/devoluciones (el tipo lo da la ruta). */
+export interface ViaticoMovimientoPayload {
+  /** ISO 'YYYY-MM-DD'; no puede ser futura. */
+  fecha: string;
+  /** Mayor que 0, dos decimales. */
+  valor: number;
+  concepto?: string | null;
+}
+
+/** Cuerpo de POST .../viaticos/gastos: en qué se gastó plata de los viáticos. */
+export interface ViaticoGastoPayload {
+  /** ISO 'YYYY-MM-DD'; no puede ser futura. */
+  fecha: string;
+  /** En qué se gastó (almuerzo, hotel, parqueadero…). Obligatorio: el servidor lo exige con su mensaje. */
+  concepto: string;
+  /** Mayor que 0, dos decimales. */
+  valor: number;
+}
+
+/**
+ * Cuerpo de PUT .../viaticos/gastos/{id}: solo se corrige la fecha, el concepto y el valor (el
+ * pagador, la categoría y el viaje de un gasto de viáticos no cambian).
+ */
+export interface ViaticoGastoUpdatePayload {
+  fecha?: string;
+  concepto?: string;
+  valor?: number;
+}
+
+/**
+ * GET /transporte/viajes/{id}/viaticos: todo lo de «Viáticos del viaje» en una respuesta, ya
+ * calculado:
+ *   saldo = entregado − gastado − devuelto = por_devolver − puesto_de_mas
+ *   Σ gastos[].valor = gastado; Σ entregas = entregado; Σ devoluciones = devuelto
+ * Toda la plata llega con dos decimales ("0.00").
+ */
+export interface ViaticosDelViaje {
+  viaje_id: string;
+  numero: number;
+  /** 'en_curso' | 'finalizado' | 'anulado'. Anulado = solo lectura; finalizado SÍ permite viáticos. */
+  estado: string;
+  vehiculo_id: string;
+  vehiculo_placa: string | null;
+  vehiculo_nombre: string | null;
+  conductor_nombre: string | null;
+  origen: string;
+  destino: string;
+  fecha_salida: string;
+  fecha_regreso: string | null;
+  entregado: Monto;
+  gastado: Monto;
+  devuelto: Monto;
+  /** entregado − gastado − devuelto (con signo). */
+  saldo: Monto;
+  /** Lo que el conductor tiene sin gastar, según lo anotado (saldo > 0; si no, 0). */
+  por_devolver: Monto;
+  /** Lo que puso de su bolsillo: la turbo se lo debe (saldo < 0; si no, 0). */
+  puesto_de_mas: Monto;
+  /** Entregas y devoluciones, en orden (fecha, creación, id). */
+  movimientos: ViaticoMovimiento[];
+  /** Gastos pagados con los viáticos (pagado_por 'viaticos', categoría 'viaticos'), en el mismo orden. */
+  gastos: VehiculoGasto[];
+  /**
+   * Gastos del viaje con categoría 'viaticos' anotados como gasto normal (pagados por la caja, el
+   * chofer, la quesera o fiados): NO entran en esta cuenta; la pantalla los menciona aparte si no
+   * son 0.
+   */
+  viaticos_como_gasto_normal: Monto;
 }
