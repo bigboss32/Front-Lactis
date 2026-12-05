@@ -504,6 +504,24 @@ describe('TelegramPage', () => {
     expect(privacidad()).not.toContain('notas de voz a texto');
   });
 
+  it('el párrafo de privacidad nombra a quien convierte la respuesta en voz solo si el servidor lo usa', async () => {
+    const privacidad = (): string => plano(raiz().querySelector('p.privacidad-ia')?.textContent);
+
+    await armar(estadoTelegram({ ia_servicio: 'Google (Gemini)', voz_servicio: 'Google (Gemini)' }));
+    expect(privacidad()).not.toContain('ElevenLabs');
+    expect(privacidad()).not.toContain('convierte en voz');
+
+    fixture.componentInstance.estado.set(
+      estadoTelegram({ ia_servicio: 'Google (Gemini)', voz_servicio: 'Google (Gemini)', habla_servicio: 'ElevenLabs' }),
+    );
+    fixture.detectChanges();
+    expect(privacidad()).toContain('que lee el gasto y pasa las notas de voz a texto.');
+    expect(privacidad()).toContain(
+      'Cuando un conductor manda una nota de voz, la respuesta del bot también se envía a ElevenLabs, que la convierte en voz',
+    );
+    expect(privacidad()).toContain('puede llevar lo anotado, el saldo y el viaje, pero no el nombre del conductor ni el de su empresa.');
+  });
+
   it('nada de «turbo» en la página', async () => {
     await armar(
       estadoTelegram({

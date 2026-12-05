@@ -2168,6 +2168,8 @@ export interface TelegramEstado {
   ia_servicio?: string | null;
   /** Quién pasa las notas de voz a texto: «OpenAI», «Deepgram», «Google (Gemini)». */
   voz_servicio?: string | null;
+  /** Quién convierte en voz la respuesta del bot a una nota de voz: «ElevenLabs» (o null). */
+  habla_servicio?: string | null;
   /** Si el bot está abierto para la empresa activa. */
   habilitado: boolean;
   /** Sin la @. */

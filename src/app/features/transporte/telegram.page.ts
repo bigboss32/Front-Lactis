@@ -251,6 +251,19 @@ export class TelegramPage implements OnInit {
    */
   readonly textoPrivacidad = computed(() => {
     const e = this.estado();
+    const habla = e?.habla_servicio ?? null;
+    const base = this.privacidadIa();
+    if (!habla) {
+      return base;
+    }
+    return (
+      `${base} Cuando un conductor manda una nota de voz, la respuesta del bot también se envía a ${habla}, que la ` +
+      'convierte en voz; esa respuesta puede llevar lo anotado, el saldo y el viaje, pero no el nombre del conductor ni el de su empresa.'
+    );
+  });
+
+  private readonly privacidadIa = computed(() => {
+    const e = this.estado();
     const ia = e?.ia_servicio ?? null;
     const voz = e?.voz_servicio ?? null;
     const cierre = 'Lactis no le envía el nombre del conductor, el de su empresa, los saldos ni los viajes.';
