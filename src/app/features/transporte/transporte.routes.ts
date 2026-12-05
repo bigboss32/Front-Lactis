@@ -45,4 +45,11 @@ export const TRANSPORTE_ROUTES: Routes = [
     title: 'Mantenimiento | Lactis',
     loadComponent: () => import('./mantenimiento.page').then((m) => m.MantenimientoPage),
   },
+  {
+    // Vincular el Telegram de los conductores (para que le manden los gastos al bot) y el propio
+    // (para recibir los avisos).
+    path: 'telegram',
+    title: 'Telegram | Lactis',
+    loadComponent: () => import('./telegram.page').then((m) => m.TelegramPage),
+  },
 ];

@@ -25,6 +25,8 @@ const ETIQUETAS_TIPO: Record<string, string> = {
   proveedores_sin_liquidar: 'Proveedores sin liquidar',
   pagos_pendientes: 'Pagos pendientes',
   usuario_bloqueado: 'Usuario bloqueado',
+  // Los avisos del bot de Telegram (vínculo propio confirmado, «Necesito que haga algo»).
+  telegram_gasto: 'Telegram',
 };
 
 @Component({

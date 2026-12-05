@@ -5,7 +5,8 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { EMPTY, Observable, of, throwError } from 'rxjs';
 
-import { Page, Vehiculo, Viaje } from '../../core/models';
+import { Page, SugerenciaConductorTransporte, SugerenciasConductoresTransporte, Vehiculo, Viaje } from '../../core/models';
+import { TelegramService } from './telegram.service';
 import { VehiculosService } from './vehiculos.service';
 import { ViajeFormData, ViajeFormDialog } from './viaje-form.dialog';
 import { ViajesService } from './viajes.service';
@@ -20,6 +21,12 @@ const LA_OTRA = { id: 'veh-2', placa: 'XYZ789', nombre: 'La otra', odometro_actu
 const pagina = (items: Vehiculo[]): Observable<Page<Vehiculo>> =>
   of({ items, total: items.length, page: 1, page_size: 100, pages: 1 });
 
+/** Las sugerencias del «Conductor» (GET /transporte/conductores/sugerencias). */
+const sugerencias = (conductores: SugerenciaConductorTransporte[]): Observable<SugerenciasConductoresTransporte> =>
+  of({ conductores });
+const PEDRO_VINCULADO: SugerenciaConductorTransporte = { nombre: 'Pedro Pérez', vinculado: true, tiene_viajes: true };
+const YOJAN_SIN_TELEGRAM: SugerenciaConductorTransporte = { nombre: 'Yojan', vinculado: false, tiene_viajes: true };
+
 describe('ViajeFormDialog', () => {
   let fixture: ComponentFixture<ViajeFormDialog>;
   let dialogo: ViajeFormDialog;
@@ -29,6 +36,7 @@ describe('ViajeFormDialog', () => {
   const abrir = async (
     vehiculos: Observable<Page<Vehiculo>> = pagina([LA_TURBO]),
     data: ViajeFormData | null = null,
+    conductores: Observable<SugerenciasConductoresTransporte> = sugerencias([]),
   ): Promise<void> => {
     crear = jasmine.createSpy('create').and.returnValue(of({ id: 'v-9' }));
     actualizar = jasmine.createSpy('update').and.returnValue(of({ id: 'v-1' }));
@@ -50,6 +58,7 @@ describe('ViajeFormDialog', () => {
         { provide: MatSnackBar, useValue: { open: jasmine.createSpy('snack') } },
         { provide: VehiculosService, useValue: { list: () => vehiculos } },
         { provide: ViajesService, useValue: { create: crear, update: actualizar } },
+        { provide: TelegramService, useValue: { sugerenciasConductores: () => conductores } },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(ViajeFormDialog);
@@ -236,5 +245,81 @@ describe('ViajeFormDialog', () => {
     await abrir(pagina([LA_TURBO]), { item: viajeConConductor() });
     dialogo.form.controls.conductor_nombre.setValue('');
     expect(dialogo.form.valid).toBeTrue();
+  });
+
+  // ------------------------------------------------- conductor y Telegram (U0)
+  const escribirConductor = (nombre: string): void => {
+    const input = raiz().querySelector<HTMLInputElement>('input[formcontrolname="conductor_nombre"]')!;
+    input.value = nombre;
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+  };
+  const pistaConductor = (): string =>
+    (
+      raiz().querySelector('input[formcontrolname="conductor_nombre"]')!.closest('mat-form-field')!.querySelector('mat-hint')
+        ?.textContent ?? ''
+    ).trim();
+
+  it('«Conductor» autocompleta con los nombres de los viajes y de los vinculados, y acepta uno nuevo', async () => {
+    await abrir(pagina([LA_TURBO]), null, sugerencias([PEDRO_VINCULADO, YOJAN_SIN_TELEGRAM]));
+    const input = raiz().querySelector<HTMLInputElement>('input[formcontrolname="conductor_nombre"]')!;
+    expect(input.getAttribute('autocomplete')).toBe('off');
+    expect(dialogo.conductoresFiltrados().map((s) => s.nombre)).toEqual(['Pedro Pérez', 'Yojan']);
+
+    escribirConductor('  PEDRO ');
+    expect(dialogo.conductoresFiltrados().map((s) => s.nombre)).toEqual(['Pedro Pérez']);
+
+    // Un nombre que no está en la lista se guarda igual: el campo no se vuelve obligatorio.
+    escribirConductor('Don Luis');
+    expect(dialogo.conductoresFiltrados()).toEqual([]);
+    dialogo.form.patchValue({ origen: 'Nápoles', destino: 'Cali' });
+    await dialogo.guardar();
+    expect(crear.calls.mostRecent().args[0].conductor_nombre).toBe('Don Luis');
+  });
+
+  it('si lo escrito no es el nombre de ningún vinculado, avisa con el más parecido (y deja guardar)', async () => {
+    await abrir(pagina([LA_TURBO]), null, sugerencias([PEDRO_VINCULADO, YOJAN_SIN_TELEGRAM]));
+    // «Peres» con s: no es el mismo nombre para el bot (sí lo sería «Perez» sin tilde).
+    escribirConductor('Pedro Peres');
+    expect(pistaConductor()).toBe(
+      'Ojo: ningún conductor vinculado a Telegram se llama así. Si es Pedro Pérez, escríbalo igual para que el bot le anote los gastos.',
+    );
+    dialogo.form.patchValue({ origen: 'Nápoles', destino: 'Cali' });
+    expect(dialogo.form.valid).toBeTrue();
+    await dialogo.guardar();
+    expect(crear).toHaveBeenCalled();
+  });
+
+  it('no avisa si el bot sí encuentra al conductor (mismo nombre, o «Don Pedro» con un solo Pedro vinculado)', async () => {
+    await abrir(pagina([LA_TURBO]), null, sugerencias([PEDRO_VINCULADO, YOJAN_SIN_TELEGRAM]));
+    const normal = 'Escríbalo siempre igual: lo que se le debe se junta por el nombre.';
+    escribirConductor('pedro  pérez');
+    expect(pistaConductor()).toBe(normal);
+    escribirConductor('Don Pedro');
+    expect(pistaConductor()).toBe(normal);
+    escribirConductor('');
+    expect(pistaConductor()).toBe(normal);
+  });
+
+  it('«Pedro Perez» sin tilde no avisa: el bot compara sin tildes y sí encuentra a «Pedro Pérez»', async () => {
+    await abrir(pagina([LA_TURBO]), null, sugerencias([PEDRO_VINCULADO, YOJAN_SIN_TELEGRAM]));
+    escribirConductor('Pedro Perez');
+    expect(dialogo.avisoTelegram()).toBeNull();
+    expect(pistaConductor()).toBe('Escríbalo siempre igual: lo que se le debe se junta por el nombre.');
+    escribirConductor('PEDRO PEREZ');
+    expect(dialogo.avisoTelegram()).toBeNull();
+    escribirConductor('Doña Pedro Perez');
+    expect(dialogo.avisoTelegram()).toBeNull();
+  });
+
+  it('sin vinculados, o si las sugerencias no cargan, no avisa nada y se escribe a mano', async () => {
+    await abrir(pagina([LA_TURBO]), null, sugerencias([YOJAN_SIN_TELEGRAM]));
+    escribirConductor('Cualquiera');
+    expect(dialogo.avisoTelegram()).toBeNull();
+    TestBed.resetTestingModule();
+    await abrir(pagina([LA_TURBO]), null, throwError(() => new Error('sin red')));
+    escribirConductor('Cualquiera');
+    expect(dialogo.avisoTelegram()).toBeNull();
+    expect(dialogo.conductoresFiltrados()).toEqual([]);
   });
 });

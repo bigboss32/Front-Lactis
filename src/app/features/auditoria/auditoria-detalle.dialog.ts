@@ -14,6 +14,7 @@ import { Auditoria } from '../../core/models';
     <mat-dialog-content>
       <div class="meta">
         <div><span class="etiqueta">Fecha</span> {{ data.registro.created_at | date: 'dd/MM/yyyy HH:mm:ss' }}</div>
+        <div><span class="etiqueta">Quién</span> {{ data.registro.usuario_nombre || '—' }}</div>
         <div><span class="etiqueta">Módulo</span> {{ data.registro.modulo }}</div>
         <div><span class="etiqueta">Acción</span> {{ data.registro.accion }}</div>
         <div><span class="etiqueta">Entidad</span> {{ data.registro.entidad }}</div>

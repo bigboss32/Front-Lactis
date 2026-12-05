@@ -1372,6 +1372,11 @@ export interface Auditoria {
   entidad_id: string | null;
   antes: Record<string, unknown> | null;
   despues: Record<string, unknown> | null;
+  /**
+   * Quién lo hizo, legible: el nombre del usuario o, si lo anotó un conductor desde Telegram,
+   * «Pedro Pérez (Telegram)». Null si no se sabe (un servidor de antes no lo manda).
+   */
+  usuario_nombre?: string | null;
 }
 
 export interface LoginAudit {
@@ -1477,6 +1482,19 @@ export interface VehiculoGasto extends TenantFields {
   pagado_por: PagadorLeido | string;
   /** Solo si pagó el chofer o quedó fiado ('proveedor'): a quién se le debe. */
   pagado_por_nombre: string | null;
+  /**
+   * De dónde salió: 'lactis' (anotado a mano) o 'telegram' (lo anotó el bot con lo que mandó el
+   * conductor). Opcional porque un servidor de antes no lo manda: léase con `?? 'lactis'`.
+   */
+  origen?: 'lactis' | 'telegram' | string;
+  /** Solo de Telegram: el mensaje del bot que lo creó. */
+  telegram_mensaje_id?: string | null;
+  /** Solo de Telegram: el conductor que lo mandó. */
+  reportado_por?: string | null;
+  /** Solo de Telegram: lo que mandó, tal cual («(nota de voz) …»). */
+  mensaje_original?: string | null;
+  /** Solo de Telegram: lo que leyó la IA (comida, combustible, peaje…). */
+  categoria_leida?: string | null;
 }
 
 /** Viaje del listado, con los agregados que calcula el backend (evita N+1). */
@@ -2055,4 +2073,145 @@ export interface ViaticosDelViaje {
    * son 0.
    */
   viaticos_como_gasto_normal: Monto;
+}
+
+// ----------------------------------------------------------------------------- Telegram
+// «Transporte > Telegram»: los conductores le mandan los gastos del viaje al bot y Lactis los
+// anota en los viáticos. Los tipos copian EXACTO el JSON de Back-Lactis/app/modules/telegram/
+// schemas.py. El servidor nunca manda el chat_id, el token del bot ni el hash de un código.
+
+/**
+ * Cuántos avisos recibe el dueño por cada gasto que anota un conductor:
+ * - 'cada_gasto': uno por gasto, sin sonido (el de fábrica).
+ * - 'resumen': uno al día, a las 8 p. m. hora de Colombia.
+ * - 'ninguno': ninguno por gasto.
+ * Lo que necesita que él haga algo (reenvíos, preguntas sin responder, fin de viaje, cambio de
+ * Telegram) le llega siempre, con sonido.
+ */
+export type TelegramAvisosModo = 'cada_gasto' | 'resumen' | 'ninguno';
+
+/** El viaje en curso que el bot le encuentra a un conductor (con la misma regla de nombres). */
+export interface TelegramViajeEnCurso {
+  id: string;
+  numero: number;
+  destino: string;
+  /** ISO 'YYYY-MM-DD'. */
+  fecha_salida: string;
+}
+
+/** Un conductor vinculado: fila de «Conductores vinculados». */
+export interface TelegramVinculo {
+  id: string;
+  /** Hoy siempre 'conductor' (los vínculos de los dueños no se listan). */
+  tipo: 'conductor' | string;
+  estado: string;
+  conductor_nombre: string | null;
+  usuario_id: string | null;
+  /** Sin la @. Null si la persona no tiene usuario en Telegram. */
+  telegram_usuario: string | null;
+  telegram_nombre: string | null;
+  vinculado_en: string;
+  ultimo_mensaje_en: string | null;
+  /**
+   * El más reciente de sus viajes en curso. Null = el bot no le encuentra viaje a ese nombre
+   * (la página avisa que revise el «Conductor» del viaje).
+   */
+  viaje_en_curso: TelegramViajeEnCurso | null;
+  viajes_en_curso: number;
+}
+
+/**
+ * El Telegram del usuario que mira la página («Sus avisos»). 'pendiente' = alguien abrió su enlace
+ * propio y falta que él confirme en Lactis que ese Telegram es suyo, antes de `confirmar_antes_de`.
+ */
+export interface TelegramMiVinculo {
+  id: string;
+  estado: 'pendiente' | 'activo' | string;
+  telegram_usuario: string | null;
+  telegram_nombre: string | null;
+  vinculado_en: string;
+  avisos_modo: TelegramAvisosModo;
+  confirmar_antes_de: string | null;
+}
+
+/** Un enlace de conductor que todavía no se usa («Enlaces sin usar»). No trae el código: solo se ve al crearlo. */
+export interface TelegramCodigo {
+  id: string;
+  tipo: 'conductor' | string;
+  conductor_nombre: string | null;
+  vence_en: string;
+}
+
+/** El enlace recién creado. Es la ÚNICA vez que se ve: en la base solo queda el hash. */
+export interface TelegramCodigoCreado {
+  id: string;
+  tipo: 'conductor' | 'usuario' | string;
+  codigo: string;
+  /** https://t.me/<bot>?start=<código> */
+  enlace: string;
+  vence_en: string;
+  conductor_nombre: string | null;
+  /** Si hay viajes con ese nombre de conductor (si no, se le avisa que lo escriba igual en el viaje). */
+  tiene_viajes: boolean;
+  /** Si ese conductor ya tiene un Telegram vinculado: cuando abra este enlace, el otro se cae. */
+  ya_vinculado: boolean;
+  /** El QR del enlace: documento SVG completo, para mostrarlo como <img src="data:image/svg+xml;base64,…">. */
+  qr_svg: string | null;
+}
+
+/** GET /transporte/telegram: todo lo que pinta la página. */
+export interface TelegramEstado {
+  bot_configurado: boolean;
+  ia_configurada: boolean;
+  voz_configurada: boolean;
+  /** Si el bot está abierto para la empresa activa. */
+  habilitado: boolean;
+  /** Sin la @. */
+  bot_usuario: string | null;
+  /** El propio: el pendiente si alguien abrió su enlace y falta confirmar; si no, el activo. */
+  mi_vinculo: TelegramMiVinculo | null;
+  /**
+   * El propio que HOY recibe los avisos (estado 'activo'), aunque haya un pendiente: los dos conviven
+   * hasta que el pendiente se confirma (y reemplaza a este) o se cae. Sin pendiente es el mismo de
+   * `mi_vinculo`. Opcional: un servidor de antes no lo manda.
+   */
+  mi_vinculo_activo?: TelegramMiVinculo | null;
+  vinculos: TelegramVinculo[];
+  codigos_pendientes: TelegramCodigo[];
+  es_superadmin: boolean;
+}
+
+/** Un nombre para autocompletar el conductor (de los viajes o de un vínculo). */
+export interface SugerenciaConductorTransporte {
+  nombre: string;
+  /** Tiene un Telegram vinculado y activo. */
+  vinculado: boolean;
+  tiene_viajes: boolean;
+}
+
+/** GET /transporte/conductores/sugerencias, en orden alfabético. */
+export interface SugerenciasConductoresTransporte {
+  conductores: SugerenciaConductorTransporte[];
+}
+
+export interface TelegramErrorReciente {
+  motivo: string;
+  fecha: string;
+}
+
+/** GET/POST/DELETE /telegram/admin/webhook: la tarjeta del administrador general (todo Lactis). */
+export interface TelegramWebhookEstado {
+  bot_configurado: boolean;
+  ia_configurada: boolean;
+  voz_configurada: boolean;
+  bot_usuario: string | null;
+  /** La URL que Telegram tiene registrada. Null = sin conectar (o no se pudo consultar). */
+  url_registrada: string | null;
+  /** Mensajes que Telegram tiene esperando para entregar. */
+  pendientes: number;
+  ultimo_error_telegram: string | null;
+  errores_24h: number;
+  ultimos_errores: TelegramErrorReciente[];
+  /** Lecturas de la IA de hoy (hora de Colombia), sumando todas las empresas. */
+  lecturas_hoy: number;
 }

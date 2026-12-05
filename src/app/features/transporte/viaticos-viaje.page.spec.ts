@@ -17,6 +17,7 @@ import {
   resumenVacio,
   resumenViaticos,
 } from './viaticos-calculos.spec';
+import { MensajeTelegramDialog } from './marca-telegram';
 import { CONCEPTO_PAGO_DE_BOLSILLO, ViaticosMovimientoDialog } from './viaticos-movimiento.dialog';
 import { ViaticosGastoDialog } from './viaticos-gasto.dialog';
 import { ViaticosViajePage } from './viaticos-viaje.page';
@@ -314,6 +315,44 @@ describe('ViaticosViajePage', () => {
     const ver = raiz().querySelector<HTMLAnchorElement>('a.ver-foto');
     expect(ver?.getAttribute('href')).toContain('viaticos/recibo.jpg');
     expect(boton('Subir foto')?.getAttribute('aria-label')).toBe('Subir la foto del recibo de Almuerzo');
+  });
+
+  // ------------------------------------------------------------------ Telegram
+  it('lo que anotó el bot dice «· por Telegram» junto a la fecha, y «Ver mensaje» abre lo que mandó', async () => {
+    await armar(resumenViaticos({
+      gastado: '260000.00',
+      gastos: [
+        gastoViatico({
+          id: 'g-1',
+          valor: '200000.00',
+          concepto: 'Combustible: ACPM – Puerto Boyacá',
+          origen: 'telegram',
+          reportado_por: 'Yojan',
+          mensaje_original: '(nota de voz) tanqueé 200 mil de ACPM en Puerto Boyacá',
+        }),
+        gastoViatico({ id: 'g-2', valor: '60000.00', concepto: 'Almuerzo' }),
+      ],
+    }));
+    // Solo las filas de «En qué se gastó» (la tabla de entregas y devoluciones también tiene c-fecha).
+    const filas = Array.from(raiz().querySelectorAll<HTMLTableRowElement>('tr.mat-mdc-row')).filter((tr) =>
+      tr.querySelector('td.c-fecha app-marca-telegram'),
+    );
+    expect(filas.length).toBe(2);
+    const fecha = filas[0].querySelector('td.c-fecha')!;
+    const marca = fecha.querySelector('.marca');
+    expect(plano(marca?.textContent)).toBe('· send por Telegram');
+    expect(marca?.getAttribute('aria-label')).toBe('Anotado por Telegram por Yojan');
+    // El de Lactis no lleva nada (y no se agregó ninguna columna).
+    expect(filas[1].querySelector('td.c-fecha .marca')).toBeNull();
+    expect(boton('Ver mensaje')).toBeDefined();
+    expect(botones().filter((b) => plano(b.textContent) === 'Ver mensaje').length).toBe(1);
+
+    const ver = fecha.querySelector<HTMLButtonElement>('button.ver-mensaje')!;
+    expect(ver.getAttribute('aria-label')).toBe('Ver mensaje de Yojan por Telegram');
+    ver.click();
+    const [componente, config] = abrir.calls.mostRecent().args;
+    expect(componente).toBe(MensajeTelegramDialog);
+    expect(config.data.gasto.id).toBe('g-1');
   });
 
   // --------------------------------------------------------------------- notas

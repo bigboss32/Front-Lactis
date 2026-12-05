@@ -21,6 +21,7 @@ import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { PageHeader } from '../../shared/page-header';
 import { MoneyPipe } from '../../shared/pipes';
 import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
+import { MarcaTelegram } from './marca-telegram';
 import { cts } from './viaje-cuentas';
 import {
   AccionPrincipalViaticos,
@@ -59,7 +60,7 @@ import { ViaticosService } from './viaticos.service';
   imports: [
     DatePipe, RouterLink,
     MatCardModule, MatTableModule, MatButtonModule, MatIconModule, MatProgressBarModule, MatTooltipModule,
-    PageHeader, MoneyPipe, HasPermissionDirective,
+    PageHeader, MoneyPipe, HasPermissionDirective, MarcaTelegram,
   ],
   templateUrl: './viaticos-viaje.page.html',
   styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, `

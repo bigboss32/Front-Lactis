@@ -34,6 +34,7 @@ import { AbonoFleteFormDialog } from './abono-flete-form.dialog';
 import { AbonosFleteListDialog } from './abonos-flete-list.dialog';
 import { aNumero, choferQuePusoMas, deudaCon, etiquetaPagador, explicacionPagador, hayPagoAjeno } from './caja-calculos';
 import { CajaTurboService } from './caja.service';
+import { MarcaTelegram, textoGastosPorTelegram } from './marca-telegram';
 import { MovimientoFormDialog } from './movimiento-form.dialog';
 import { ProductosFlete } from './productos-flete';
 import { ETIQUETAS_CATEGORIA_GASTO, TransporteGastosService } from './transporte-gastos.service';
@@ -123,7 +124,7 @@ function hayTexto(valor: string | null | undefined): boolean {
     DatePipe, RouterLink,
     MatCardModule, MatTableModule, MatButtonModule, MatIconModule, MatMenuModule,
     MatProgressBarModule, MatTooltipModule,
-    PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, ProductosFlete,
+    PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, ProductosFlete, MarcaTelegram,
   ],
   templateUrl: './viaje-detail.page.html',
   styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, `
@@ -167,6 +168,19 @@ function hayTexto(valor: string | null | undefined): boolean {
       .viaticos-entrada { padding: 12px 14px; margin-bottom: 14px; }
       .viaticos-entrada a, .viaticos-entrada button { flex: 1 1 100%; min-height: 44px; }
     }
+    /* Cuántos de los pagados con viáticos llegaron por Telegram (los anota el bot), en el mismo renglón. */
+    .marca-telegram-pie {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-left: 4px;
+      font-size: 0.8rem;
+      font-weight: 400;
+      color: var(--mat-sys-on-surface-variant);
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+    .marca-telegram-pie mat-icon { width: 14px; height: 14px; font-size: 14px; }
     /* El enlace del renglón «Pagado con viáticos» del pie de gastos. */
     .enlace-viaticos { margin-left: 8px; color: var(--mat-sys-primary); font-weight: 500; white-space: nowrap; }
     @media (max-width: 700px), (pointer: coarse) {
@@ -511,6 +525,8 @@ export class ViajeDetailPage implements OnInit {
   readonly gastosViaticos = computed(() => gastosDeViaticos(this.viaje()?.gastos ?? []));
   readonly gastosFilasCts = computed(() => sumaGastosCts(this.gastosTabla()));
   readonly viaticosFilasCts = computed(() => sumaGastosCts(this.gastosViaticos()));
+  /** «2 por Telegram» / «todos por Telegram» junto a «Pagado con viáticos», o '' si ninguno. */
+  readonly viaticosPorTelegram = computed(() => textoGastosPorTelegram(this.gastosViaticos()));
   /** Las cifras de viáticos del viaje (null con un servidor de antes de los viáticos). */
   readonly viaticos = computed(() => {
     const v = this.viaje();

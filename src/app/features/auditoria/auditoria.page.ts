@@ -51,7 +51,7 @@ export class AuditoriaPage implements OnInit {
   private readonly dialog = inject(MatDialog);
 
   // -------------------------------------------------------------- operaciones
-  readonly columnasOps = ['fecha', 'modulo', 'accion', 'entidad', 'ip'];
+  readonly columnasOps = ['fecha', 'quien', 'modulo', 'accion', 'entidad', 'ip'];
   readonly operaciones = signal<Auditoria[]>([]);
   readonly totalOps = signal(0);
   readonly cargandoOps = signal(false);

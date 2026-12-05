@@ -197,6 +197,8 @@ export const NEGOCIOS: Negocio[] = [
           { label: 'Cartera de fletes', icon: 'account_balance_wallet', route: '/transporte/cartera', modulo: 'transporte' },
           { label: 'Vehículos', icon: 'directions_bus', route: '/transporte/vehiculos', modulo: 'transporte' },
           { label: 'Mantenimiento', icon: 'build', route: '/transporte/mantenimiento', modulo: 'transporte' },
+          // 'send' es el avión de papel: el ícono de Material que más se parece al de Telegram.
+          { label: 'Telegram', icon: 'send', route: '/transporte/telegram', modulo: 'transporte' },
           { label: 'Resumen', icon: 'insights', route: '/transporte/resumen', modulo: 'transporte' },
         ],
       },

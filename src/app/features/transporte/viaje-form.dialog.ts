@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
+import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -9,13 +10,16 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom } from 'rxjs';
 
-import { Vehiculo, Viaje } from '../../core/models';
+import { SugerenciaConductorTransporte, Vehiculo, Viaje } from '../../core/models';
 import { dateToIso, hoyDate, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
+import { claveDeNombre } from './caja-calculos';
+import { avisoConductorSinTelegram } from './nombres-conductor';
+import { TelegramService } from './telegram.service';
 import { VehiculosService } from './vehiculos.service';
 import { tieneViaticosAnotados } from './viaje-cuentas';
 import { ViajesService } from './viajes.service';
@@ -44,7 +48,7 @@ export interface ViajeFormData {
   selector: 'app-viaje-form',
   imports: [
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
-    MatButtonModule, MatDatepickerModule, MilesInputDirective, SelectBuscable,
+    MatButtonModule, MatDatepickerModule, MatAutocompleteModule, MilesInputDirective, SelectBuscable,
     SpinnerBoton,
   ],
   // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
@@ -88,8 +92,34 @@ export interface ViajeFormData {
              segundo renglón quedaba montado sobre «Observaciones». -->
         <mat-form-field subscriptSizing="dynamic">
           <mat-label>Conductor</mat-label>
-          <input matInput formControlName="conductor_nombre" maxlength="150" [required]="conViaticos" />
-          <mat-hint>Escríbalo siempre igual: lo que se le debe se junta por el nombre.</mat-hint>
+          <!-- Autocompleta con los nombres de los viajes y de los vinculados a Telegram (U0): el bot
+               encuentra el viaje del conductor por este nombre. Acepta un nombre nuevo y sigue
+               siendo opcional. -->
+          <input
+            matInput
+            formControlName="conductor_nombre"
+            maxlength="150"
+            autocomplete="off"
+            [matAutocomplete]="autoConductor"
+            [required]="conViaticos"
+          />
+          <mat-autocomplete #autoConductor="matAutocomplete">
+            @for (s of conductoresFiltrados(); track s.nombre) {
+              <mat-option [value]="s.nombre">
+                {{ s.nombre }}
+                @if (s.vinculado) {
+                  <span class="nota-opcion"> · tiene Telegram</span>
+                }
+              </mat-option>
+            }
+          </mat-autocomplete>
+          @if (avisoTelegram(); as aviso) {
+            <!-- Reemplaza la pista de siempre (las dos piden escribir el nombre igual) para no sumar
+                 un tercer renglón; como mat-hint, el lector de pantalla lo lee con el campo. -->
+            <mat-hint class="aviso-telegram">{{ aviso }}</mat-hint>
+          } @else {
+            <mat-hint>Escríbalo siempre igual: lo que se le debe se junta por el nombre.</mat-hint>
+          }
           @if (form.controls.conductor_nombre.hasError('conViaticos')) {
             <!-- La misma regla del servidor (MENSAJE_QUITAR_CONDUCTOR_CON_VIATICOS): cambiarlo por otro sí se puede. -->
             <mat-error>No se puede quitar el conductor: este viaje tiene viáticos anotados a su nombre.</mat-error>
@@ -124,11 +154,17 @@ export interface ViajeFormData {
       </button>
     </mat-dialog-actions>
   `,
+  styles: `
+    .nota-opcion { color: var(--mat-sys-on-surface-variant); font-size: 0.85rem; }
+    /* Se nota más que la pista de siempre, pero no es rojo: el viaje se puede guardar igual. */
+    .aviso-telegram { color: var(--mat-sys-on-surface); font-weight: 500; }
+  `,
 })
 export class ViajeFormDialog {
   private readonly fb = inject(FormBuilder).nonNullable;
   private readonly servicio = inject(ViajesService);
   private readonly vehiculosService = inject(VehiculosService);
+  private readonly telegramService = inject(TelegramService);
   private readonly dialogRef = inject(MatDialogRef<ViajeFormDialog>);
   private readonly snackbar = inject(MatSnackBar);
 
@@ -169,6 +205,23 @@ export class ViajeFormDialog {
     ],
     observaciones: [this.data?.item?.observaciones ?? ''],
   });
+
+  /** Nombres de conductor de los viajes y de los vinculados a Telegram, para autocompletar (U0). */
+  readonly conductores = signal<SugerenciaConductorTransporte[]>([]);
+  private readonly conductorEscrito = toSignal(this.form.controls.conductor_nombre.valueChanges, {
+    initialValue: this.form.controls.conductor_nombre.value,
+  });
+  /** Los que contienen lo escrito (sin mayúsculas ni espacios de sobra), máximo 20. */
+  readonly conductoresFiltrados = computed(() => {
+    const texto = claveDeNombre(this.conductorEscrito());
+    const todos = this.conductores();
+    return (texto ? todos.filter((s) => claveDeNombre(s.nombre).includes(texto)) : todos).slice(0, 20);
+  });
+  /**
+   * «Ojo: ningún conductor vinculado a Telegram se llama así…»: con las mismas reglas de nombres
+   * del bot (nombres-conductor.ts). No impide guardar.
+   */
+  readonly avisoTelegram = computed(() => avisoConductorSinTelegram(this.conductorEscrito(), this.conductores()));
 
   /** Ya llegó la lista de vehículos (o falló): hasta entonces no se sabe si hay que preguntar. */
   private readonly vehiculosCargados = signal(false);
@@ -211,6 +264,13 @@ export class ViajeFormDialog {
       },
       // Sin la lista el campo se muestra igual (vacío), como antes: no se esconde lo que falta.
       () => this.vehiculosCargados.set(true),
+    );
+
+    // Sin sugerencias se escribe a mano, como antes: no vale la pena un error (un servidor de antes
+    // no tiene la ruta, y sin la lista tampoco se avisa nada del Telegram).
+    firstValueFrom(this.telegramService.sugerenciasConductores()).then(
+      (r) => this.conductores.set(r.conductores ?? []),
+      () => undefined,
     );
 
     protegerCambios(this.dialogRef, () => this.form);

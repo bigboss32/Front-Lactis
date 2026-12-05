@@ -1,0 +1,333 @@
+<div class="page pagina-transporte">
+  <app-page-header titulo="Telegram" subtitulo="Los conductores le mandan los gastos del viaje al bot y Lactis los anota en los viáticos">
+    @if (estado()) {
+      <!-- Lo de esta página cambia desde Telegram (un conductor usa su enlace): se puede volver a consultar. -->
+      <button mat-button type="button" class="actualizar" [disabled]="cargando()" (click)="cargar()">
+        <mat-icon>refresh</mat-icon> Actualizar
+      </button>
+      <!-- El único botón relleno de la pantalla. En el celular es el flotante, así que aquí solo sale en el PC. -->
+      <button
+        mat-flat-button
+        type="button"
+        class="solo-escritorio"
+        *hasPermission="'transporte:editar'"
+        [disabled]="!puedeCrearEnlaces()"
+        (click)="vincularConductor()"
+      >
+        <mat-icon>person_add</mat-icon> Vincular conductor
+      </button>
+    }
+  </app-page-header>
+
+  @if (cargando()) {
+    <mat-progress-bar mode="indeterminate" />
+  }
+
+  @if (errorCarga(); as error) {
+    <div class="error-state" role="alert">
+      <mat-icon aria-hidden="true">cloud_off</mat-icon>
+      <p>{{ error }}</p>
+      <button mat-stroked-button type="button" (click)="cargar()">
+        <mat-icon>refresh</mat-icon> Reintentar
+      </button>
+    </div>
+  }
+
+  @if (estado(); as e) {
+    <!-- ------------------------------------------------------------- avisos de configuración -->
+    @if (!e.bot_configurado) {
+      <div class="aviso-estado grave" role="status">
+        <mat-icon aria-hidden="true">settings</mat-icon>
+        <p>El bot de Telegram todavía no está listo. Lo tiene que activar el administrador de Lactis.</p>
+      </div>
+    } @else if (!e.habilitado) {
+      <div class="aviso-estado grave" role="status">
+        <mat-icon aria-hidden="true">block</mat-icon>
+        <p>El bot no está activado para esta empresa. Lo tiene que activar el administrador de Lactis.</p>
+      </div>
+    } @else {
+      @if (!e.ia_configurada) {
+        <div class="aviso-estado" role="status">
+          <mat-icon aria-hidden="true">info</mat-icon>
+          <p>El bot ya vincula conductores, pero todavía no lee los gastos.</p>
+        </div>
+      } @else if (!e.voz_configurada) {
+        <div class="aviso-estado" role="status">
+          <mat-icon aria-hidden="true">info</mat-icon>
+          <p>El bot todavía no entiende las notas de voz. Los gastos escritos y las fotos sí los lee.</p>
+        </div>
+      }
+    }
+
+    <!-- -------------------------------------------- el bot (solo el administrador general) -->
+    @if (e.es_superadmin) {
+      <mat-card class="tarjeta" aria-labelledby="titulo-bot">
+        <h2 id="titulo-bot">Bot de Telegram (todo Lactis)</h2>
+        <!-- El detalle técnico de lo que falta va solo aquí: el dueño no puede hacer nada con él. -->
+        @if (!e.bot_configurado) {
+          <p>Faltan las llaves del bot en Render.</p>
+        } @else if (!e.habilitado) {
+          <p>Esta empresa no está en la lista de empresas habilitadas en Render.</p>
+        }
+        @if (!e.ia_configurada) {
+          <p>Falta la llave de la IA en Render.</p>
+        } @else if (!e.voz_configurada) {
+          <p>Falta la llave del servicio de voz en Render.</p>
+        }
+        @if (webhook(); as w) {
+          <p><strong>{{ textoConexion(w) }}</strong>@if (w.bot_usuario) { · {{ '@' + w.bot_usuario }} }</p>
+          @if (w.url_registrada) {
+            <p>Recibe en: <span class="url">{{ w.url_registrada }}</span></p>
+          }
+          <p>Mensajes esperando en Telegram: {{ w.pendientes }}</p>
+          <p>Errores en las últimas 24 horas: {{ w.errores_24h }}</p>
+          <p>Lecturas de la IA hoy, sumando todas las empresas: {{ w.lecturas_hoy }}</p>
+          @if (w.ultimo_error_telegram) {
+            <p>Último error de Telegram: {{ w.ultimo_error_telegram }}</p>
+          }
+          @if (w.ultimos_errores.length > 0) {
+            <p class="nota">Últimos errores al atender mensajes:</p>
+            <ul>
+              @for (er of w.ultimos_errores; track $index) {
+                <li>{{ enHoraDeColombia(er.fecha) }} · {{ er.motivo }}</li>
+              }
+            </ul>
+          }
+        } @else if (errorWebhook(); as ew) {
+          <p>{{ ew }}</p>
+        } @else {
+          <p class="nota">Consultando el estado del bot…</p>
+        }
+        <div class="acciones-tarjeta">
+          <button mat-stroked-button type="button" [disabled]="!e.bot_configurado || ocupadoWebhook()" (click)="conectarBot()">
+            <mat-icon>link</mat-icon> Conectar el bot
+          </button>
+          <button mat-stroked-button type="button" [disabled]="!e.bot_configurado || ocupadoWebhook()" (click)="desconectarBot()">
+            <mat-icon>link_off</mat-icon> Desconectar
+          </button>
+          <button mat-button type="button" [disabled]="ocupadoWebhook()" (click)="cargarWebhook()">
+            <mat-icon>refresh</mat-icon> Actualizar
+          </button>
+        </div>
+      </mat-card>
+    }
+
+    <!-- --------------------------------------------------------------------- sus avisos -->
+    <mat-card class="tarjeta" aria-labelledby="titulo-mis-avisos">
+      <h2 id="titulo-mis-avisos">Sus avisos</h2>
+      <!-- El pendiente (por confirmar) y el activo (el que hoy recibe) pueden convivir: se muestran los dos. -->
+      @if (miActivo(); as activo) {
+        <p>Le llegan los avisos a {{ quienEs(activo) }}.</p>
+        <p class="nota">Cuando necesite que usted haga algo (un gasto que el bot no anotó, una pregunta sin responder, un viaje que el conductor dice que terminó), le llega siempre, con sonido.</p>
+        <mat-radio-group class="opciones-avisos" aria-label="Avisos de los gastos anotados" [formControl]="avisos" (change)="cambiarAvisos($event)">
+          @for (o of opcionesAvisos; track o.valor) {
+            <mat-radio-button [value]="o.valor">
+              {{ o.etiqueta }}
+              <span class="detalle">{{ o.detalle }}</span>
+            </mat-radio-button>
+          }
+        </mat-radio-group>
+        <div class="acciones-tarjeta">
+          <button mat-stroked-button type="button" [disabled]="ocupadoMio()" (click)="dejarDeRecibir()">
+            <mat-icon>notifications_off</mat-icon> Dejar de recibir
+          </button>
+        </div>
+      }
+      @if (miPendiente(); as pendiente) {
+        @if (!vencido(pendiente)) {
+          <div [class.pendiente-aparte]="!!miActivo()">
+            <p>¿Es usted {{ quienEs(pendiente) }}?</p>
+            <p class="nota">
+              Alguien abrió su enlace en Telegram. Si fue usted, confírmelo
+              @if (pendiente.confirmar_antes_de) {
+                antes de las {{ horaDeColombia(pendiente.confirmar_antes_de) }}
+              }
+              y desde entonces los avisos le llegan ahí@if (miActivo(); as activo) {, y ya no a {{ quienEs(activo) }}}.
+            </p>
+            <div class="acciones-tarjeta">
+              <button mat-stroked-button type="button" [disabled]="ocupadoMio()" (click)="confirmarMio()">
+                <mat-icon>check</mat-icon> Confirmar
+              </button>
+              <button mat-button type="button" [disabled]="ocupadoMio()" (click)="noSoyYo()">No soy yo</button>
+            </div>
+          </div>
+        } @else if (!miActivo()) {
+          <p>Pasaron los 30 minutos para confirmar el Telegram {{ quienEs(pendiente) }}. Vuelva a vincularlo.</p>
+          <div class="acciones-tarjeta">
+            <button mat-stroked-button type="button" [disabled]="!puedeCrearEnlaces() || ocupadoMio()" (click)="vincularMio()">
+              <mat-icon>send</mat-icon> Vincular mi Telegram
+            </button>
+          </div>
+        }
+      } @else if (!miActivo()) {
+        <p>Reciba en Telegram cada gasto que anoten los conductores.</p>
+        <div class="acciones-tarjeta">
+          <button mat-stroked-button type="button" [disabled]="!puedeCrearEnlaces()" (click)="vincularMio()">
+            <mat-icon>send</mat-icon> Vincular mi Telegram
+          </button>
+        </div>
+      }
+    </mat-card>
+
+    <!-- -------------------------------------------------------------- conductores vinculados -->
+    <section aria-labelledby="titulo-vinculados">
+      <div class="seccion-header">
+        <h2 id="titulo-vinculados">Conductores vinculados</h2>
+      </div>
+      <mat-card class="table-card fichas lista">
+        @if (e.vinculos.length === 0) {
+          <p class="lista-vacia">
+            Todavía no hay conductores vinculados.
+            @if (puedeVincularConductor()) {
+              Toque «Vincular conductor» y mándele el enlace por WhatsApp.
+            }
+          </p>
+        }
+        <div class="zona-tabla">
+          <table mat-table [dataSource]="e.vinculos">
+            <ng-container matColumnDef="conductor">
+              <th mat-header-cell *matHeaderCellDef>Conductor</th>
+              <td mat-cell *matCellDef="let v" class="f-titulo" data-label="Conductor">{{ v.conductor_nombre || '—' }}</td>
+            </ng-container>
+
+            <ng-container matColumnDef="telegram">
+              <th mat-header-cell *matHeaderCellDef>Telegram</th>
+              <td mat-cell *matCellDef="let v" class="f-sub" data-label="Telegram">{{ telegramDe(v.telegram_usuario, v.telegram_nombre) }}</td>
+            </ng-container>
+
+            <ng-container matColumnDef="viaje">
+              <th mat-header-cell *matHeaderCellDef>Viaje en curso</th>
+              <td mat-cell *matCellDef="let v" class="f-completa" data-label="Viaje en curso">
+                @if (textoViajeEnCurso(v.viaje_en_curso, v.viajes_en_curso); as tv) {
+                  <a class="viaje" [routerLink]="['/transporte/viajes', v.viaje_en_curso.id]">{{ tv }}</a>
+                } @else {
+                  <span class="sin-viaje"><mat-icon aria-hidden="true">warning</mat-icon> Ninguno (revise el nombre del conductor en el viaje)</span>
+                }
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="vinculado">
+              <th mat-header-cell *matHeaderCellDef class="c-fecha">Vinculado el</th>
+              <td mat-cell *matCellDef="let v" class="c-fecha f-tercio" data-label="Vinculado el">{{ fechaEnHoraDeColombia(v.vinculado_en) ?? '—' }}</td>
+            </ng-container>
+
+            <ng-container matColumnDef="ultimo">
+              <th mat-header-cell *matHeaderCellDef class="c-hora">Último mensaje</th>
+              <td mat-cell *matCellDef="let v" class="c-hora f-tercio" data-label="Último mensaje">
+                {{ v.ultimo_mensaje_en ? enHoraDeColombia(v.ultimo_mensaje_en) : 'Ninguno todavía' }}
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="acciones">
+              <th mat-header-cell *matHeaderCellDef class="col-acciones"><span class="solo-lectores">Acciones</span></th>
+              <td mat-cell *matCellDef="let v" class="col-acciones f-pie-acciones">
+                <button
+                  mat-icon-button
+                  type="button"
+                  *hasPermission="'transporte:eliminar'"
+                  matTooltip="Desvincular"
+                  [attr.aria-label]="'Desvincular a ' + (v.conductor_nombre || 'este conductor')"
+                  (click)="desvincular(v)"
+                >
+                  <mat-icon>link_off</mat-icon>
+                </button>
+              </td>
+            </ng-container>
+
+            <tr mat-header-row *matHeaderRowDef="columnasVinculos" [hidden]="e.vinculos.length === 0"></tr>
+            <tr mat-row *matRowDef="let v; columns: columnasVinculos"></tr>
+          </table>
+        </div>
+      </mat-card>
+    </section>
+
+    <!-- ------------------------------------------------------------------ enlaces sin usar -->
+    @if (e.codigos_pendientes.length > 0) {
+      <section aria-labelledby="titulo-enlaces">
+        <div class="seccion-header">
+          <h2 id="titulo-enlaces">Enlaces sin usar</h2>
+        </div>
+        <mat-card class="table-card fichas lista">
+          <div class="zona-tabla">
+            <table mat-table [dataSource]="e.codigos_pendientes">
+              <ng-container matColumnDef="conductor">
+                <th mat-header-cell *matHeaderCellDef>Para</th>
+                <td mat-cell *matCellDef="let c" class="f-titulo" data-label="Para">{{ c.conductor_nombre || '—' }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="vence">
+                <th mat-header-cell *matHeaderCellDef>Vence</th>
+                <td mat-cell *matCellDef="let c" class="f-sub" data-label="Vence">Sirve hasta el {{ venceEnPalabras(c.vence_en) }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="acciones">
+                <th mat-header-cell *matHeaderCellDef class="col-acciones"><span class="solo-lectores">Acciones</span></th>
+                <td mat-cell *matCellDef="let c" class="col-acciones f-pie-acciones">
+                  <button
+                    mat-icon-button
+                    type="button"
+                    *hasPermission="'transporte:editar'"
+                    matTooltip="Crear otro enlace"
+                    [disabled]="!puedeCrearEnlaces()"
+                    [attr.aria-label]="'Crear otro enlace para ' + (c.conductor_nombre || 'el conductor')"
+                    (click)="vincularConductor(c.conductor_nombre)"
+                  >
+                    <mat-icon>autorenew</mat-icon>
+                  </button>
+                  <button
+                    mat-icon-button
+                    type="button"
+                    *hasPermission="'transporte:eliminar'"
+                    matTooltip="Anular"
+                    [attr.aria-label]="'Anular el enlace de ' + (c.conductor_nombre || 'el conductor')"
+                    (click)="anular(c)"
+                  >
+                    <mat-icon>block</mat-icon>
+                  </button>
+                </td>
+              </ng-container>
+
+              <tr mat-header-row *matHeaderRowDef="columnasCodigos"></tr>
+              <tr mat-row *matRowDef="let c; columns: columnasCodigos"></tr>
+            </table>
+          </div>
+        </mat-card>
+        <p class="nota-lista">
+          Un enlace solo se puede copiar cuando se crea.
+          @if (puedeVincularConductor()) {
+            Si se perdió, cree otro con el mismo nombre: el anterior deja de servir.
+          }
+        </p>
+      </section>
+    }
+
+    <!-- Lo que vale para cualquier conductor, plegado. -->
+    <details class="explicacion explicacion-telegram">
+      <summary>¿Cómo funciona?</summary>
+      <p>El conductor le escribe al bot el gasto («almuerzo 15 mil»), le manda la foto del recibo o una nota de voz.</p>
+      <p>Lactis lo anota solo en el viaje en curso a su nombre. Por eso el nombre con que se vinculó tiene que coincidir con el «Conductor» del viaje; si en «Viaje en curso» sale «Ninguno», revise ese nombre.</p>
+      <p>Al conductor le llega la confirmación con un botón «Deshacer» para quitarlo si quedó mal. Si usted escogió un aviso por cada gasto, también le llega a usted.</p>
+      <p>Si algo no está claro (falta el valor, hay varios valores, no se sabe de qué viaje es), el bot le pregunta antes de anotar.</p>
+      <p>Las entregas de viáticos, las devoluciones y lo que quedó fiado o lo pagó otra persona no las anota el bot: les avisa a quienes reciben los avisos para que las registren en Lactis.</p>
+      <p>Todo lo que el conductor pague en el viaje se anota en los viáticos de ese viaje. Si gastó más de lo que le entregaron, la diferencia queda como plata que {{ empresa() }} le debe.</p>
+      <p>
+        Para entender los mensajes, Lactis envía el texto, las fotos de los recibos y las notas de voz que mandan los conductores a
+        servicios de inteligencia artificial: Anthropic (Claude), que lee el gasto, y OpenAI (o Deepgram, según cómo esté configurado
+        el servidor), que pasa las notas de voz a texto y solo recibe el audio. Lactis no les envía el nombre del conductor, el de su
+        empresa, los saldos ni los viajes.
+      </p>
+    </details>
+
+    <!-- Botón flotante del celular: el mismo botón relleno del PC. -->
+    <button
+      mat-flat-button
+      type="button"
+      class="accion-principal solo-celular"
+      *hasPermission="'transporte:editar'"
+      [disabled]="!puedeCrearEnlaces()"
+      (click)="vincularConductor()"
+    >
+      <mat-icon>person_add</mat-icon> Vincular conductor
+    </button>
+  }
+</div>

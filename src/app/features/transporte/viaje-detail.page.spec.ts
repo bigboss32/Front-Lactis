@@ -1210,6 +1210,46 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
       expect(normal(viat.querySelector('span')?.textContent)).toBe('Pagado con viáticos (3 gastos)');
       expect(enlaceDe(viat, 'Ver')?.getAttribute('href')).toBe('/transporte/viajes/v-1/viaticos');
       expect(texto()).not.toContain('No cuadra');
+      // Ninguno vino del bot: no se habla de Telegram.
+      expect(viat.querySelector('.marca-telegram-pie')).toBeNull();
+    });
+
+    it('el renglón «Pagado con viáticos» dice cuántos llegaron por Telegram (el bot solo anota con viáticos)', async () => {
+      const deTelegram = (g: VehiculoGasto): VehiculoGasto => ({
+        ...g,
+        origen: 'telegram',
+        reportado_por: 'Yojan Pérez',
+        mensaje_original: 'almuerzo 25 mil',
+      });
+      await armar(conViaticos({ gastos: [...viajeCinco().gastos, deTelegram(VIATICOS_GASTOS[0]), ...VIATICOS_GASTOS.slice(1)] }));
+      const viat = raiz().querySelector('.gastos tr.pie-viaticos td')!;
+      expect(normal(viat.querySelector('span')?.textContent)).toBe('Pagado con viáticos (3 gastos)');
+      const marca = viat.querySelector('.marca-telegram-pie');
+      expect(normal(marca?.textContent)).toBe('· send 1 por Telegram');
+      expect(marca?.querySelector('mat-icon')?.getAttribute('aria-hidden')).toBe('true');
+      // La suma no cambia por la marca.
+      expect(pieVisible()[1][1]).toBe('+ $ 120.000');
+
+      TestBed.resetTestingModule();
+      await armar(conViaticos({ gastos: [...viajeCinco().gastos, ...VIATICOS_GASTOS.map(deTelegram)] }));
+      expect(normal(raiz().querySelector('.gastos tr.pie-viaticos .marca-telegram-pie')?.textContent)).toBe(
+        '· send todos por Telegram',
+      );
+    });
+
+    it('un gasto normal de la tabla que vino por Telegram lleva la marca junto a la fecha', async () => {
+      await armar(
+        viajeCinco({
+          gastos: [
+            gasto({ id: 'g-1', valor: '120000', origen: 'telegram', reportado_por: 'Yojan Pérez', mensaje_original: 'peaje 120 mil' }),
+            gasto({ id: 'g-2', categoria: 'combustible', valor: '850000', pagado_por: 'caja', pagado_por_nombre: null }),
+          ],
+        }),
+      );
+      const marcas = raiz().querySelectorAll('.gastos tbody app-marca-telegram .marca');
+      expect(marcas.length).toBe(1);
+      expect(marcas[0].getAttribute('aria-label')).toBe('Anotado por Telegram por Yojan Pérez');
+      expect(botonCon('Ver mensaje')).not.toBeNull();
     });
 
     it('el contador de «Gastos» del celular cuenta las filas de la tabla', async () => {
