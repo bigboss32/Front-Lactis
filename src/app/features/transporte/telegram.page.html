@@ -310,12 +310,7 @@
       <p>Si algo no está claro (falta el valor, hay varios valores, no se sabe de qué viaje es), el bot le pregunta antes de anotar.</p>
       <p>Las entregas de viáticos, las devoluciones y lo que quedó fiado o lo pagó otra persona no las anota el bot: les avisa a quienes reciben los avisos para que las registren en Lactis.</p>
       <p>Todo lo que el conductor pague en el viaje se anota en los viáticos de ese viaje. Si gastó más de lo que le entregaron, la diferencia queda como plata que {{ empresa() }} le debe.</p>
-      <p>
-        Para entender los mensajes, Lactis envía el texto, las fotos de los recibos y las notas de voz que mandan los conductores a
-        servicios de inteligencia artificial: Anthropic (Claude), que lee el gasto, y OpenAI (o Deepgram, según cómo esté configurado
-        el servidor), que pasa las notas de voz a texto y solo recibe el audio. Lactis no les envía el nombre del conductor, el de su
-        empresa, los saldos ni los viajes.
-      </p>
+      <p class="privacidad-ia">{{ textoPrivacidad() }}</p>
     </details>
 
     <!-- Botón flotante del celular: el mismo botón relleno del PC. -->

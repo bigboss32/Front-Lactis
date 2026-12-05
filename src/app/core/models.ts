@@ -2164,6 +2164,10 @@ export interface TelegramEstado {
   bot_configurado: boolean;
   ia_configurada: boolean;
   voz_configurada: boolean;
+  /** A quién se le mandan los mensajes: «Google (Gemini)», «Anthropic (Claude)»… (opcional: back viejo). */
+  ia_servicio?: string | null;
+  /** Quién pasa las notas de voz a texto: «OpenAI», «Deepgram», «Google (Gemini)». */
+  voz_servicio?: string | null;
   /** Si el bot está abierto para la empresa activa. */
   habilitado: boolean;
   /** Sin la @. */

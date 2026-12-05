@@ -478,8 +478,30 @@ describe('TelegramPage', () => {
       'Todo lo que el conductor pague en el viaje se anota en los viáticos de ese viaje. Si gastó más de lo que le ' +
         'entregaron, la diferencia queda como plata que Lácteos El Prado le debe.',
     );
-    expect(explicacion).toContain('Anthropic (Claude)');
-    expect(explicacion).toContain('no les envía el nombre del conductor');
+    // Sin servicios informados (back viejo o sin llaves): no nombra a nadie
+    expect(explicacion).toContain('al servicio de inteligencia artificial que esté configurado en el servidor');
+    expect(explicacion).not.toContain('Anthropic');
+    expect(explicacion).not.toContain('OpenAI');
+  });
+
+  it('el párrafo de privacidad nombra solo los servicios que el servidor usa', async () => {
+    const privacidad = (): string => plano(raiz().querySelector('p.privacidad-ia')?.textContent);
+
+    await armar(estadoTelegram({ ia_servicio: 'Google (Gemini)', voz_servicio: 'Google (Gemini)' }));
+    expect(privacidad()).toContain('a Google (Gemini), un servicio de inteligencia artificial que lee el gasto y pasa las notas de voz a texto.');
+    expect(privacidad()).toContain('no le envía el nombre del conductor');
+    expect(privacidad()).not.toContain('Anthropic');
+    expect(privacidad()).not.toContain('OpenAI');
+
+    fixture.componentInstance.estado.set(estadoTelegram({ ia_servicio: 'Anthropic (Claude)', voz_servicio: 'OpenAI' }));
+    fixture.detectChanges();
+    expect(privacidad()).toContain('Anthropic (Claude), que lee el gasto, y OpenAI, que pasa las notas de voz a texto');
+    expect(privacidad()).toContain('no les envía el nombre del conductor');
+
+    fixture.componentInstance.estado.set(estadoTelegram({ ia_servicio: 'Google (Gemini)', voz_servicio: null }));
+    fixture.detectChanges();
+    expect(privacidad()).toContain('a Google (Gemini), un servicio de inteligencia artificial que lee el gasto.');
+    expect(privacidad()).not.toContain('notas de voz a texto');
   });
 
   it('nada de «turbo» en la página', async () => {

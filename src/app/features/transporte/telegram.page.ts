@@ -246,6 +246,30 @@ export class TelegramPage implements OnInit {
   });
 
   /**
+   * A quién se le mandan los mensajes, con los servicios que el servidor dice que usa: así el
+   * párrafo no nombra un servicio que no está configurado.
+   */
+  readonly textoPrivacidad = computed(() => {
+    const e = this.estado();
+    const ia = e?.ia_servicio ?? null;
+    const voz = e?.voz_servicio ?? null;
+    const cierre = 'Lactis no le envía el nombre del conductor, el de su empresa, los saldos ni los viajes.';
+    const inicio =
+      'Para entender los mensajes, Lactis envía el texto, las fotos de los recibos y las notas de voz que mandan los conductores';
+    if (ia && (!voz || voz === ia)) {
+      const que = voz ? 'que lee el gasto y pasa las notas de voz a texto' : 'que lee el gasto';
+      return `${inicio} a ${ia}, un servicio de inteligencia artificial ${que}. ${cierre}`;
+    }
+    if (ia && voz) {
+      return (
+        `${inicio} a servicios de inteligencia artificial: ${ia}, que lee el gasto, y ${voz}, que pasa las notas de voz ` +
+        `a texto y solo recibe el audio. ${cierre.replace('le envía', 'les envía')}`
+      );
+    }
+    return `${inicio} al servicio de inteligencia artificial que esté configurado en el servidor. ${cierre}`;
+  });
+
+  /**
    * Cambia cuando vence el plazo para confirmar el Telegram propio, para que la tarjeta deje de
    * ofrecer «Confirmar» (que el servidor ya rechazaría) aunque nadie toque nada.
    */
