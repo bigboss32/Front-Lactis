@@ -176,7 +176,9 @@ export function qrComoImagen(svg: string | null | undefined): string | null {
           Escriba el nombre como va en el «Conductor» de sus viajes: el bot le anota los gastos en el
           viaje en curso que lleve ese nombre.
         </p>
-        <form id="form-telegram-codigo" (ngSubmit)="crearConductor()">
+        <!-- (submit) y no (ngSubmit): sin [formGroup] ni FormsModule no hay directiva que emita
+             ngSubmit, y el envío nativo recargaba la página sin crear el enlace. -->
+        <form id="form-telegram-codigo" (submit)="$event.preventDefault(); crearConductor()">
           <mat-form-field class="campo-nombre">
             <mat-label>¿Quién es?</mat-label>
             <input

@@ -187,6 +187,19 @@ describe('TelegramCodigoDialog', () => {
     expect(texto()).not.toContain('todavía no hay viajes');
   });
 
+  it('«Crear enlace» (el envío del formulario) crea el enlace y no deja que el navegador recargue la página', async () => {
+    await armar({ modo: 'conductor', nombre: 'Pedro Pérez' });
+    const form = raiz().querySelector<HTMLFormElement>('form#form-telegram-codigo')!;
+    const boton = raiz().querySelector<HTMLButtonElement>('button[type="submit"][form="form-telegram-codigo"]');
+    expect(boton).withContext('el botón envía ese formulario').not.toBeNull();
+    const envio = new Event('submit', { cancelable: true });
+    form.dispatchEvent(envio);
+    await estabilizar();
+    expect(envio.defaultPrevented).withContext('sin esto el navegador recarga la página').toBeTrue();
+    expect(crearCodigoConductor).toHaveBeenCalledWith('Pedro Pérez');
+    expect(texto()).toContain(codigoCreado().enlace);
+  });
+
   it('paso 2: el enlace, el QR como <img>, WhatsApp como botón principal y la advertencia; sin «Abrir en Telegram»', async () => {
     await armar({ modo: 'conductor', nombre: 'Pedro Pérez' });
     fixture.componentInstance.crearConductor();
