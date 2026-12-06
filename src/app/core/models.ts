@@ -2262,6 +2262,8 @@ export interface TelegramGastoGemini {
   tokens_salida: number;
   lecturas_usd: number | null;
   segundos_voz: number;
+  /** false: algunos días no tienen precio y voz_usd es un piso (servidores viejos no lo mandan). */
+  voz_completa?: boolean;
   voz_usd: number | null;
   usd: number | null;
   cop: number | null;

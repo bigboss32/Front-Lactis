@@ -86,7 +86,8 @@ export function filasGastoIa(g: TelegramGastoIa): FilaGasto[] {
     }
     return partes.join(' · ');
   };
-  const voz = (p: TelegramGastoIaPeriodo): string => textoCosto(p.gemini.voz_usd, copDe(p.gemini.voz_usd, g));
+  const voz = (p: TelegramGastoIaPeriodo): string =>
+    textoCosto(p.gemini.voz_usd, copDe(p.gemini.voz_usd, g), p.gemini.voz_completa ?? true);
   const habla = (p: TelegramGastoIaPeriodo): string => textoCosto(p.elevenlabs.usd, p.elevenlabs.cop);
   const total = (p: TelegramGastoIaPeriodo): string => textoCosto(p.total_usd, p.total_cop, p.completo);
   return [

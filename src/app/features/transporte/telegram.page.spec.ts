@@ -643,13 +643,20 @@ describe('TelegramPage', () => {
       expect(fixture.componentInstance.invitados()[0].avisos_modo).toBe('resumen');
     });
 
-    it('si no se pudo guardar la preferencia, recarga para mostrar lo que de verdad quedó', async () => {
+    it('si no se pudo guardar la preferencia, el selector vuelve a lo que había y recarga', async () => {
       await armar(conInvitados({ invitados: [invitado()] }));
       servicio['cambiarAvisosInvitado'].and.returnValue(throwError(() => new Error('x')));
       const cargas = servicio['estado'].calls.count();
-      fixture.debugElement.query(By.directive(MatSelect)).triggerEventHandler('selectionChange', { value: 'ninguno' });
+      const el = fixture.debugElement.query(By.directive(MatSelect));
+      const selector = el.componentInstance as MatSelect;
+      // Lo que hace el usuario: el selector ya muestra «Ninguno» antes de guardar
+      selector.value = 'ninguno';
+      el.triggerEventHandler('selectionChange', { value: 'ninguno', source: selector });
       await estabilizar();
       expect(servicio['estado'].calls.count()).toBe(cargas + 1);
+      // La recarga trae el mismo valor: sin deshacerlo, seguiría diciendo «Ninguno»
+      expect(selector.value).toBe('cada_gasto');
+      expect(plano(seccion()!.querySelector('mat-select')?.textContent)).not.toContain('Ninguno');
     });
 
     it('sin transporte:editar ve la preferencia como texto y no puede invitar', async () => {
@@ -764,6 +771,18 @@ describe('TelegramPage', () => {
       expect(textoTarjeta()).toContain('Ese cupo es de toda la cuenta de Lactis, no solo de esta empresa.');
       // No agrega un segundo botón relleno
       expect(rellenosPc().length).toBe(1);
+    });
+
+    it('la voz con días sin precio dice «Al menos»', async () => {
+      gastoIaPorDefecto = gastoIa({
+        mes: periodoIa({
+          desde: '2026-12-01',
+          gemini: { ...periodoIa().gemini, segundos_voz: 90, voz_usd: 0.00192, voz_completa: false, usd: 0.00192, cop: 7.68, completo: false },
+          total_usd: 0.00192, total_cop: 7.68, completo: false,
+        }),
+      });
+      await armar(estadoTelegram());
+      expect(fila('Notas de voz a texto')).toContain('Al menos US$0,0019');
     });
 
     it('lo que no se puede calcular lo dice con su motivo y no lo muestra en cero', async () => {

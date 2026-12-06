@@ -191,7 +191,7 @@
                   <mat-select
                     [value]="i.avisos_modo"
                     [disabled]="guardandoInvitado() !== null"
-                    (selectionChange)="cambiarAvisosInvitado(i, $event.value)"
+                    (selectionChange)="cambiarAvisosInvitado(i, $event.value, $event.source)"
                   >
                     @for (o of opcionesAvisos; track o.valor) {
                       <mat-option [value]="o.valor">{{ o.etiqueta }}</mat-option>

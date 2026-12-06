@@ -8,7 +8,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatRadioChange, MatRadioModule } from '@angular/material/radio';
-import { MatSelectModule } from '@angular/material/select';
+import { MatSelect, MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -524,8 +524,17 @@ export class TelegramPage implements OnInit {
   }
 
   // ------------------------------------------------------------- invitados
-  async cambiarAvisosInvitado(i: TelegramInvitado, modo: TelegramAvisosModo): Promise<void> {
-    if (modo === i.avisos_modo || this.guardandoInvitado()) return;
+  async cambiarAvisosInvitado(i: TelegramInvitado, modo: TelegramAvisosModo, selector?: MatSelect): Promise<void> {
+    if (modo === i.avisos_modo) return;
+    // El selector ya muestra lo que tocó. Si no se guarda, vuelve a lo que había: recargar
+    // no basta, porque trae el mismo valor y Angular no le vuelve a escribir.
+    const deshacer = (): void => {
+      if (selector) selector.value = i.avisos_modo;
+    };
+    if (this.guardandoInvitado()) {
+      deshacer();
+      return;
+    }
     this.guardandoInvitado.set(i.id);
     try {
       const actualizado = await firstValueFrom(this.servicio.cambiarAvisosInvitado(i.id, modo));
@@ -539,7 +548,8 @@ export class TelegramPage implements OnInit {
       this.snackbar.open(`Preferencia de ${i.invitado_nombre} guardada`, 'OK', { duration: 3000 });
     } catch (err) {
       avisarErrorAlGuardar(this.snackbar, err, 'No fue posible guardar la preferencia');
-      // El selector ya muestra lo que tocó: se recarga para que diga lo que de verdad quedó.
+      deshacer();
+      // Y se recarga por si otro la cambió mientras tanto.
       void this.cargar();
     } finally {
       this.guardandoInvitado.set(null);
