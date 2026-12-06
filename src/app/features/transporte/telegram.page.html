@@ -167,6 +167,87 @@
           </button>
         </div>
       }
+
+      <!-- ---------------------------------------------------- otras personas (invitados) -->
+      @if (e.max_invitados) {
+        <div class="invitados" role="group" aria-labelledby="titulo-invitados">
+          <h3 id="titulo-invitados">Otras personas que reciben los avisos</h3>
+          <p class="nota">
+            Personas sin usuario de Lactis (el contador, un socio, la familia) que reciben en su Telegram los gastos
+            que anotan los conductores. Les llegan sin botones: no pueden anotar, deshacer ni ver nada más en Lactis, y
+            lo que pide que alguien haga algo no les llega.
+          </p>
+          @for (i of invitados(); track i.id) {
+            <div class="invitado">
+              <div class="quien">
+                <span class="nombre">{{ i.invitado_nombre }}</span>
+                <span class="detalle">
+                  {{ telegramDe(i.telegram_usuario, i.telegram_nombre) }} · desde el {{ fechaEnHoraDeColombia(i.vinculado_en) ?? '—' }}
+                </span>
+              </div>
+              @if (puedeEditarInvitados()) {
+                <mat-form-field class="modo-invitado" subscriptSizing="dynamic">
+                  <mat-label>Avisos</mat-label>
+                  <mat-select
+                    [value]="i.avisos_modo"
+                    [disabled]="guardandoInvitado() !== null"
+                    (selectionChange)="cambiarAvisosInvitado(i, $event.value)"
+                  >
+                    @for (o of opcionesAvisos; track o.valor) {
+                      <mat-option [value]="o.valor">{{ o.etiqueta }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+              } @else {
+                <span class="detalle">{{ etiquetaAvisos(i.avisos_modo) }}</span>
+              }
+              <button
+                mat-icon-button
+                type="button"
+                *hasPermission="'transporte:eliminar'"
+                matTooltip="Quitarle los avisos"
+                [attr.aria-label]="'Quitarle los avisos a ' + i.invitado_nombre"
+                (click)="quitarInvitado(i)"
+              >
+                <mat-icon>person_remove</mat-icon>
+              </button>
+            </div>
+          }
+          @for (c of invitaciones(); track c.id) {
+            <div class="invitado">
+              <div class="quien">
+                <span class="nombre">{{ c.invitado_nombre || '—' }}</span>
+                <span class="detalle">Todavía no abre el enlace · sirve hasta el {{ venceEnPalabras(c.vence_en) }}</span>
+              </div>
+              <button
+                mat-icon-button
+                type="button"
+                *hasPermission="'transporte:eliminar'"
+                matTooltip="Anular enlace"
+                [attr.aria-label]="'Anular el enlace de ' + (c.invitado_nombre || 'esa persona')"
+                (click)="anular(c)"
+              >
+                <mat-icon>link_off</mat-icon>
+              </button>
+            </div>
+          }
+          @if (invitados().length === 0 && invitaciones().length === 0) {
+            <p class="nota">Nadie más recibe los avisos todavía.</p>
+          }
+          @if (puedeInvitar()) {
+            <div class="acciones-tarjeta">
+              <button mat-stroked-button type="button" (click)="invitarAlguien()">
+                <mat-icon>person_add</mat-icon> Invitar a alguien
+              </button>
+            </div>
+          } @else if (puedeEditarInvitados() && cupoInvitadosLleno()) {
+            <p class="nota">
+              Ya hay {{ e.max_invitados }} personas invitadas (contando los enlaces sin usar). Quite a alguien o anule un
+              enlace para invitar a otra.
+            </p>
+          }
+        </div>
+      }
     </mat-card>
 
     <!-- -------------------------------------------------------------- conductores vinculados -->
@@ -300,6 +381,9 @@
         </p>
       </section>
     }
+
+    <!-- Cuánto se gasta en IA (estimado). Carga aparte: si falla, lo demás sigue. -->
+    <app-telegram-gasto-ia />
 
     <!-- Lo que vale para cualquier conductor, plegado. -->
     <details class="explicacion explicacion-telegram">

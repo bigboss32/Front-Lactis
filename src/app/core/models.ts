@@ -2134,12 +2134,26 @@ export interface TelegramMiVinculo {
   confirmar_antes_de: string | null;
 }
 
-/** Un enlace de conductor que todavía no se usa («Enlaces sin usar»). No trae el código: solo se ve al crearlo. */
+/**
+ * Un enlace que todavía no se usa: de conductor («Enlaces sin usar») o de invitado a los avisos. No
+ * trae el código: solo se ve al crearlo.
+ */
 export interface TelegramCodigo {
   id: string;
-  tipo: 'conductor' | string;
+  tipo: 'conductor' | 'invitado' | string;
   conductor_nombre: string | null;
+  invitado_nombre?: string | null;
   vence_en: string;
+}
+
+/** Alguien sin usuario de Lactis que recibe en su Telegram los avisos de los gastos anotados. */
+export interface TelegramInvitado {
+  id: string;
+  invitado_nombre: string;
+  telegram_usuario: string | null;
+  telegram_nombre: string | null;
+  vinculado_en: string;
+  avisos_modo: TelegramAvisosModo;
 }
 
 /** El enlace recién creado. Es la ÚNICA vez que se ve: en la base solo queda el hash. */
@@ -2151,6 +2165,7 @@ export interface TelegramCodigoCreado {
   enlace: string;
   vence_en: string;
   conductor_nombre: string | null;
+  invitado_nombre?: string | null;
   /** Si hay viajes con ese nombre de conductor (si no, se le avisa que lo escriba igual en el viaje). */
   tiene_viajes: boolean;
   /** Si ese conductor ya tiene un Telegram vinculado: cuando abra este enlace, el otro se cae. */
@@ -2184,6 +2199,11 @@ export interface TelegramEstado {
   mi_vinculo_activo?: TelegramMiVinculo | null;
   vinculos: TelegramVinculo[];
   codigos_pendientes: TelegramCodigo[];
+  /** Los invitados a los avisos y sus enlaces sin usar (opcionales: un servidor de antes no los manda). */
+  invitados?: TelegramInvitado[];
+  invitaciones_pendientes?: TelegramCodigo[];
+  /** Cuántos invitados caben (contando los enlaces sin usar). */
+  max_invitados?: number;
   es_superadmin: boolean;
 }
 
@@ -2220,4 +2240,72 @@ export interface TelegramWebhookEstado {
   ultimos_errores: TelegramErrorReciente[];
   /** Lecturas de la IA de hoy (hora de Colombia), sumando todas las empresas. */
   lecturas_hoy: number;
+}
+
+// «Gasto en IA»: GET /transporte/telegram/gasto-ia. Los costos son ESTIMADOS con los precios
+// configurados en el servidor (la factura real está en Google y en ElevenLabs), en dólares y en
+// pesos. Regla de todos los costos: null = hubo uso y NO se puede calcular (nunca se muestra 0);
+// 0 = no hubo uso; `completo: false` = el número es un piso («al menos»).
+
+/** Google (Gemini): lecturas de gastos y notas de voz pasadas a texto. */
+export interface TelegramGastoGemini {
+  /** Llamadas a la IA cobradas (reintentos y fallas incluidos). */
+  lecturas: number;
+  lecturas_con_tokens: number;
+  /** Cobradas que no dejaron sus tokens: no entran en el estimado. */
+  lecturas_sin_tokens: number;
+  /** Con tokens de un modelo sin precio configurado (otro Gemini, o Claude). */
+  lecturas_sin_precio: number;
+  /** Entrada a precio completo (sin la leída de la caché). */
+  tokens_entrada: number;
+  tokens_cache: number;
+  tokens_salida: number;
+  lecturas_usd: number | null;
+  segundos_voz: number;
+  voz_usd: number | null;
+  usd: number | null;
+  cop: number | null;
+  completo: boolean;
+}
+
+/** ElevenLabs: respuestas en voz. El costo es la parte del plan mensual que representan esos créditos. */
+export interface TelegramGastoElevenLabs {
+  caracteres: number;
+  creditos: number;
+  usd: number | null;
+  cop: number | null;
+}
+
+export interface TelegramGastoIaPeriodo {
+  /** ISO 'YYYY-MM-DD' (hora de Colombia). */
+  desde: string;
+  hasta: string;
+  gemini: TelegramGastoGemini;
+  elevenlabs: TelegramGastoElevenLabs;
+  total_usd: number | null;
+  total_cop: number | null;
+  completo: boolean;
+}
+
+export interface TelegramGastoIa {
+  hoy: TelegramGastoIaPeriodo;
+  /** Del día 1 del mes a hoy. */
+  mes: TelegramGastoIaPeriodo;
+  /** Los últimos días, hoy primero. */
+  dias: TelegramGastoIaPeriodo[];
+  ia_servicio: string | null;
+  voz_servicio: string | null;
+  modelos_gemini: string[];
+  modelo_voz: string | null;
+  /** Por qué no se pudo estimar (texto listo para la pantalla), o null. */
+  motivo_sin_precio_voz: string | null;
+  motivo_sin_precio_lecturas: string | null;
+  habla_modelo: string;
+  habla_creditos_por_caracter: number;
+  /** Caracteres de respuestas en voz por día para la empresa. */
+  habla_tope_dia: number;
+  habla_plan_usd_mes: number;
+  /** Créditos del plan de ElevenLabs al mes: de toda la cuenta de Lactis, no de una empresa. */
+  habla_creditos_mes: number;
+  tasa_cop_por_usd: number;
 }

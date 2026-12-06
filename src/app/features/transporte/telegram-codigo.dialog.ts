@@ -24,8 +24,10 @@ import { TelegramService } from './telegram.service';
  * - conductor: el enlace para que un conductor vincule su Telegram y le mande los gastos al bot.
  * - mio: el enlace propio del usuario que mira, para recibir los avisos (vence a los 30 minutos y
  *   después hay que confirmar en Lactis que ese Telegram es suyo).
+ * - invitado: el enlace para que alguien SIN usuario de Lactis (el contador, un socio) reciba en su
+ *   Telegram los avisos de los gastos anotados, sin botones.
  */
-export type ModoCodigoTelegram = 'conductor' | 'mio';
+export type ModoCodigoTelegram = 'conductor' | 'mio' | 'invitado';
 
 export interface TelegramCodigoData {
   modo: ModoCodigoTelegram;
@@ -77,6 +79,17 @@ export function textoWhatsApp(nombre: string, enlace: string, venceEn: string): 
     `2) Después abra este enlace: ${enlace} ` +
     '3) Toque INICIAR. ' +
     // La hora ya termina en punto («p. m.»): no se le pone otro.
+    `El enlace es solo para usted y sirve hasta el ${venceEnPalabras(venceEn)}`
+  );
+}
+
+/** El mensaje que el dueño le manda por WhatsApp a quien invita a recibir los avisos. */
+export function textoWhatsAppInvitado(nombre: string, enlace: string, venceEn: string): string {
+  return (
+    `Hola ${nombre}. Para recibir por Telegram los gastos de viaje que anotan los conductores: ` +
+    '1) Si no tiene Telegram, instálelo desde la Play Store y cree su cuenta. ' +
+    `2) Después abra este enlace: ${enlace} ` +
+    '3) Toque INICIAR. ' +
     `El enlace es solo para usted y sirve hasta el ${venceEnPalabras(venceEn)}`
   );
 }
@@ -141,7 +154,7 @@ export function qrComoImagen(svg: string | null | undefined): string | null {
         }
 
         <div class="acciones-enlace">
-          @if (esConductor) {
+          @if (paraOtro) {
             <button mat-flat-button type="button" (click)="enviarPorWhatsApp()">
               <mat-icon>chat</mat-icon> Enviar por WhatsApp
             </button>
@@ -168,8 +181,24 @@ export function qrComoImagen(svg: string | null | undefined): string | null {
       } @else if (errorMio(); as error) {
         <!-- ------------------------------------------- el enlace propio no se pudo crear -->
         <p class="aviso" role="alert">{{ error }}</p>
-      } @else if (!esConductor) {
+      } @else if (esMio) {
         <p class="creando" aria-live="polite"><mat-spinner diameter="22" /> Creando su enlace…</p>
+      } @else if (esInvitado) {
+        <!-- ---------------------------------------------- paso 1: ¿a quién se invita? -->
+        <p class="texto-fijo">
+          Le llegan a su Telegram los gastos que anotan los conductores, sin botones: no necesita
+          usuario de Lactis y no puede anotar, deshacer ni ver nada más.
+        </p>
+        <form id="form-telegram-codigo" (submit)="$event.preventDefault(); crear()">
+          <mat-form-field class="campo-nombre">
+            <mat-label>¿Cómo se llama?</mat-label>
+            <input matInput [formControl]="nombre" maxlength="150" autocomplete="off" required cdkFocusInitial />
+            <mat-hint>Así lo verá en la lista, por ejemplo «Ana (contadora)».</mat-hint>
+            @if (nombre.invalid && nombre.touched) {
+              <mat-error>Escriba el nombre de la persona</mat-error>
+            }
+          </mat-form-field>
+        </form>
       } @else {
         <!-- ------------------------------------------------------ paso 1: ¿quién es? -->
         <p class="texto-fijo">
@@ -178,7 +207,7 @@ export function qrComoImagen(svg: string | null | undefined): string | null {
         </p>
         <!-- (submit) y no (ngSubmit): sin [formGroup] ni FormsModule no hay directiva que emita
              ngSubmit, y el envío nativo recargaba la página sin crear el enlace. -->
-        <form id="form-telegram-codigo" (submit)="$event.preventDefault(); crearConductor()">
+        <form id="form-telegram-codigo" (submit)="$event.preventDefault(); crear()">
           <mat-form-field class="campo-nombre">
             <mat-label>¿Quién es?</mat-label>
             <input
@@ -220,7 +249,7 @@ export function qrComoImagen(svg: string | null | undefined): string | null {
       } @else if (errorMio()) {
         <button mat-button mat-dialog-close type="button">Cerrar</button>
         <button mat-flat-button type="button" (click)="crearMio()">Reintentar</button>
-      } @else if (esConductor) {
+      } @else if (paraOtro) {
         <button mat-button mat-dialog-close type="button" [disabled]="creando()">Cancelar</button>
         <button mat-flat-button type="submit" form="form-telegram-codigo" [disabled]="creando()">
           @if (creando()) {
@@ -273,11 +302,17 @@ export class TelegramCodigoDialog {
 
   readonly data = inject<TelegramCodigoData>(MAT_DIALOG_DATA);
   readonly esConductor = this.data.modo === 'conductor';
+  readonly esInvitado = this.data.modo === 'invitado';
+  readonly esMio = this.data.modo === 'mio';
+  /** El enlace es para OTRA persona: se le manda (WhatsApp) y el QR va dirigido a ella. */
+  readonly paraOtro = this.esConductor || this.esInvitado;
 
   readonly AVISO_SIN_VIAJES = 'Ojo: todavía no hay viajes con este conductor. Escriba su nombre igual en el viaje.';
   readonly advertencia = this.esConductor
     ? 'Este enlace no se vuelve a mostrar. Si se pierde, toque Vincular conductor otra vez con el mismo nombre y el anterior deja de servir.'
-    : 'Este enlace no se vuelve a mostrar. Si se pierde, toque Vincular mi Telegram otra vez y el anterior deja de servir.';
+    : this.esInvitado
+      ? 'Este enlace no se vuelve a mostrar. Si se pierde, toque Invitar a alguien otra vez con el mismo nombre y el anterior deja de servir.'
+      : 'Este enlace no se vuelve a mostrar. Si se pierde, toque Vincular mi Telegram otra vez y el anterior deja de servir.';
   /** `navigator.share` solo existe en el celular (y en algunos navegadores de PC). */
   readonly puedeCompartir = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -296,12 +331,16 @@ export class TelegramCodigoDialog {
 
   readonly titulo = computed(() => {
     const c = this.creado();
+    if (this.esInvitado) return c?.invitado_nombre ? `Enlace para ${c.invitado_nombre}` : 'Invitar a recibir los avisos';
     if (!this.esConductor) return 'Vincular mi Telegram';
     return c?.conductor_nombre ? `Enlace para ${c.conductor_nombre}` : 'Vincular conductor';
   });
   readonly instrucciones = computed(() => {
     const c = this.creado();
     if (!c) return '';
+    if (this.esInvitado) {
+      return `Mándele este enlace a ${c.invitado_nombre ?? 'esa persona'}. Lo abre en su celular, toca INICIAR y desde ahí le llegan los avisos.`;
+    }
     return this.esConductor
       ? `Mándele este enlace a ${c.conductor_nombre ?? 'el conductor'}. Él lo abre en su celular y toca INICIAR.`
       : 'Abra este enlace en el celular donde tiene Telegram y toque INICIAR. Después vuelva aquí y confirme que ese Telegram es suyo.';
@@ -312,11 +351,15 @@ export class TelegramCodigoDialog {
    * la pantalla delante, este vincularía SU Telegram como si fuera el del conductor y el enlace
    * quedaría gastado.
    */
-  readonly pieQr = computed(() =>
-    this.esConductor
-      ? `Que ${this.creado()?.conductor_nombre ?? 'el conductor'} lo escanee con la cámara de su celular, donde tiene Telegram.`
-      : 'Escanéelo con la cámara del celular donde tiene Telegram.',
-  );
+  readonly pieQr = computed(() => {
+    const c = this.creado();
+    if (this.esInvitado) {
+      return `Que ${c?.invitado_nombre ?? 'esa persona'} lo escanee con la cámara de su celular, donde tiene Telegram.`;
+    }
+    return this.esConductor
+      ? `Que ${c?.conductor_nombre ?? 'el conductor'} lo escanee con la cámara de su celular, donde tiene Telegram.`
+      : 'Escanéelo con la cámara del celular donde tiene Telegram.';
+  });
   readonly vence = computed(() => {
     const c = this.creado();
     return c ? venceEnPalabras(c.vence_en) : '';
@@ -355,7 +398,7 @@ export class TelegramCodigoDialog {
   constructor() {
     if (this.esConductor) {
       void this.cargarSugerencias();
-    } else {
+    } else if (this.esMio) {
       void this.crearMio();
     }
   }
@@ -371,6 +414,24 @@ export class TelegramCodigoDialog {
       this.sugerenciasCargadas.set(true);
     } catch {
       // Sin sugerencias igual se puede escribir el nombre a mano: no vale la pena un error.
+    }
+  }
+
+  /** «Crear enlace» del paso 1 (conductor o invitado). */
+  crear(): Promise<void> {
+    return this.esInvitado ? this.crearInvitado() : this.crearConductor();
+  }
+
+  async crearInvitado(): Promise<void> {
+    this.nombre.markAsTouched();
+    if (this.nombre.invalid || this.creando()) return;
+    this.creando.set(true);
+    try {
+      this.mostrar(await firstValueFrom(this.servicio.crearCodigoInvitado(this.nombre.value.trim())));
+    } catch (err) {
+      avisarErrorAlGuardar(this.snackbar, err, 'No fue posible crear el enlace');
+    } finally {
+      this.creando.set(false);
     }
   }
 
@@ -411,7 +472,10 @@ export class TelegramCodigoDialog {
 
   private mensaje(): string {
     const c = this.creado();
-    return c ? textoWhatsApp(c.conductor_nombre ?? '', c.enlace, c.vence_en) : '';
+    if (!c) return '';
+    return this.esInvitado
+      ? textoWhatsAppInvitado(c.invitado_nombre ?? '', c.enlace, c.vence_en)
+      : textoWhatsApp(c.conductor_nombre ?? '', c.enlace, c.vence_en);
   }
 
   /** Abre el WhatsApp del dueño con el texto listo; él escoge el contacto. Lactis no manda nada. */

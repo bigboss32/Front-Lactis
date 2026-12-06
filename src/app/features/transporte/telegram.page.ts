@@ -6,7 +6,9 @@ import { MatCardModule } from '@angular/material/card';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatRadioChange, MatRadioModule } from '@angular/material/radio';
+import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -19,6 +21,7 @@ import {
   TelegramAvisosModo,
   TelegramCodigo,
   TelegramEstado,
+  TelegramInvitado,
   TelegramMiVinculo,
   TelegramViajeEnCurso,
   TelegramVinculo,
@@ -30,6 +33,7 @@ import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { PageHeader } from '../../shared/page-header';
 import { ESTILOS_TABLAS } from './estilos-transporte';
 import { TelegramCodigoDialog, TelegramCodigoData, horaDeColombia, venceEnPalabras } from './telegram-codigo.dialog';
+import { TelegramGastoIaCard } from './telegram-gasto-ia.card';
 import { TelegramService } from './telegram.service';
 
 // ------------------------------------------------------------------------ textos puros
@@ -100,8 +104,9 @@ export const OPCIONES_AVISOS: ReadonlyArray<{ valor: TelegramAvisosModo; etiquet
   imports: [
     RouterLink, ReactiveFormsModule,
     MatCardModule, MatTableModule, MatButtonModule, MatIconModule, MatProgressBarModule, MatTooltipModule,
-    MatRadioModule,
+    MatRadioModule, MatFormFieldModule, MatSelectModule,
     PageHeader, HasPermissionDirective,
+    TelegramGastoIaCard,
   ],
   templateUrl: './telegram.page.html',
   styles: [ESTILOS_TABLAS, `
@@ -118,6 +123,22 @@ export const OPCIONES_AVISOS: ReadonlyArray<{ valor: TelegramAvisosModo; etiquet
       white-space: nowrap;
     }
     tr[hidden] { display: none; }
+
+    /* — invitados a los avisos — */
+    .invitados { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--mat-sys-outline-variant); }
+    .invitados h3 { margin: 0 0 4px; font-size: 1rem; font-weight: 500; }
+    .invitado {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 12px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--mat-sys-outline-variant);
+    }
+    .invitado .quien { flex: 1 1 220px; display: flex; flex-direction: column; min-width: 0; }
+    .invitado .nombre { font-weight: 500; overflow-wrap: anywhere; }
+    .invitado .detalle { font-size: 0.85rem; color: var(--mat-sys-on-surface-variant); }
+    .invitado .modo-invitado { width: 190px; }
 
     /* — avisos — */
     .aviso-estado {
@@ -203,6 +224,8 @@ export class TelegramPage implements OnInit {
   readonly ocupadoWebhook = signal(false);
   /** Una acción de «Sus avisos» en vuelo (confirmar, no soy yo, dejar de recibir). */
   readonly ocupadoMio = signal(false);
+  /** El invitado cuya preferencia se está guardando (para no aceptar otro cambio a la vez). */
+  readonly guardandoInvitado = signal<string | null>(null);
   readonly avisos = new FormControl<TelegramAvisosModo>('cada_gasto', { nonNullable: true });
 
   readonly columnasVinculos = ['conductor', 'telegram', 'viaje', 'vinculado', 'ultimo', 'acciones'];
@@ -237,6 +260,15 @@ export class TelegramPage implements OnInit {
   readonly miPendiente = computed<TelegramMiVinculo | null>(() => {
     const mi = this.estado()?.mi_vinculo;
     return mi?.estado === 'pendiente' ? mi : null;
+  });
+
+  /** Los invitados a los avisos (sin usuario de Lactis) y sus enlaces sin usar. */
+  readonly invitados = computed<TelegramInvitado[]>(() => this.estado()?.invitados ?? []);
+  readonly invitaciones = computed<TelegramCodigo[]>(() => this.estado()?.invitaciones_pendientes ?? []);
+  /** ¿Ya no caben más? (el servidor diría 422). */
+  readonly cupoInvitadosLleno = computed(() => {
+    const max = this.estado()?.max_invitados ?? 0;
+    return max > 0 && this.invitados().length + this.invitaciones().length >= max;
   });
 
   /** El nombre corto de la empresa activa, para «… plata que {empresa} le debe». */
@@ -306,6 +338,19 @@ export class TelegramPage implements OnInit {
   }
 
   /** ¿Se ofrece «Vincular conductor»? Pide transporte:editar y el bot listo para la empresa. */
+  /** Invitar y cambiar los avisos de un invitado piden transporte:editar (y un servidor que lo sepa hacer). */
+  puedeEditarInvitados(): boolean {
+    return this.auth.hasPermission('transporte', 'editar') && !!this.estado()?.max_invitados;
+  }
+
+  puedeInvitar(): boolean {
+    return this.puedeEditarInvitados() && this.puedeCrearEnlaces() && !this.cupoInvitadosLleno();
+  }
+
+  etiquetaAvisos(modo: TelegramAvisosModo): string {
+    return OPCIONES_AVISOS.find((o) => o.valor === modo)?.etiqueta ?? modo;
+  }
+
   puedeVincularConductor(): boolean {
     return this.auth.hasPermission('transporte', 'editar') && this.puedeCrearEnlaces();
   }
@@ -370,6 +415,11 @@ export class TelegramPage implements OnInit {
 
   vincularMio(): void {
     this.abrirCodigo({ modo: 'mio' });
+  }
+
+  invitarAlguien(): void {
+    if (!this.puedeInvitar()) return;
+    this.abrirCodigo({ modo: 'invitado' });
   }
 
   private abrirCodigo(data: TelegramCodigoData): void {
@@ -473,6 +523,53 @@ export class TelegramPage implements OnInit {
     }
   }
 
+  // ------------------------------------------------------------- invitados
+  async cambiarAvisosInvitado(i: TelegramInvitado, modo: TelegramAvisosModo): Promise<void> {
+    if (modo === i.avisos_modo || this.guardandoInvitado()) return;
+    this.guardandoInvitado.set(i.id);
+    try {
+      const actualizado = await firstValueFrom(this.servicio.cambiarAvisosInvitado(i.id, modo));
+      const e = this.estado();
+      if (e) {
+        this.estado.set({
+          ...e,
+          invitados: (e.invitados ?? []).map((x) => (x.id === actualizado.id ? actualizado : x)),
+        });
+      }
+      this.snackbar.open(`Preferencia de ${i.invitado_nombre} guardada`, 'OK', { duration: 3000 });
+    } catch (err) {
+      avisarErrorAlGuardar(this.snackbar, err, 'No fue posible guardar la preferencia');
+      // El selector ya muestra lo que tocó: se recarga para que diga lo que de verdad quedó.
+      void this.cargar();
+    } finally {
+      this.guardandoInvitado.set(null);
+    }
+  }
+
+  quitarInvitado(i: TelegramInvitado): void {
+    this.dialog
+      .open(ConfirmDialog, {
+        data: {
+          titulo: `Quitarle los avisos a ${i.invitado_nombre}`,
+          mensaje: `A ${i.invitado_nombre} ya no le llegan los avisos de los gastos. El bot le avisa en Telegram que ya no los recibe.`,
+          accion: 'Quitar',
+          peligro: true,
+        },
+      })
+      .afterClosed()
+      .subscribe(async (confirmado) => {
+        if (!confirmado) return;
+        try {
+          await firstValueFrom(this.servicio.desvincular(i.id));
+          this.snackbar.open(`${i.invitado_nombre} ya no recibe los avisos`, 'OK', { duration: 3000 });
+        } catch (err) {
+          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible quitarle los avisos');
+        } finally {
+          void this.cargar();
+        }
+      });
+  }
+
   // ------------------------------------------------------------ conductores
   desvincular(v: TelegramVinculo): void {
     const n = v.conductor_nombre ?? 'este conductor';
@@ -500,14 +597,20 @@ export class TelegramPage implements OnInit {
   }
 
   anular(c: TelegramCodigo): void {
-    const n = c.conductor_nombre ?? 'el conductor';
+    const invitado = c.tipo === 'invitado';
+    const n = (invitado ? c.invitado_nombre : c.conductor_nombre) ?? (invitado ? 'esa persona' : 'el conductor');
+    const otro = invitado
+      ? this.puedeEditarInvitados() && this.puedeCrearEnlaces()
+        ? ' Si lo necesita, cree otro con «Invitar a alguien».'
+        : ''
+      : this.puedeVincularConductor()
+        ? ' Si lo necesita, cree otro con «Vincular conductor».'
+        : '';
     this.dialog
       .open(ConfirmDialog, {
         data: {
           titulo: 'Anular enlace',
-          mensaje:
-            `El enlace que creó para ${n} deja de servir.` +
-            (this.puedeVincularConductor() ? ' Si lo necesita, cree otro con «Vincular conductor».' : ''),
+          mensaje: `El enlace que creó para ${n} deja de servir.` + otro,
           accion: 'Anular',
           peligro: true,
         },

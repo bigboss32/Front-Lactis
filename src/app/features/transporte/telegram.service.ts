@@ -8,6 +8,8 @@ import {
   TelegramAvisosModo,
   TelegramCodigoCreado,
   TelegramEstado,
+  TelegramGastoIa,
+  TelegramInvitado,
   TelegramMiVinculo,
   TelegramWebhookEstado,
 } from '../../core/models';
@@ -36,6 +38,18 @@ export class TelegramService {
   /** Crea el enlace de un conductor (anula los enlaces sin usar de ese mismo nombre). */
   crearCodigoConductor(conductorNombre: string): Observable<TelegramCodigoCreado> {
     return this.api.post<TelegramCodigoCreado>('/transporte/telegram/codigos', { conductor_nombre: conductorNombre });
+  }
+
+  /** Crea el enlace para que alguien sin usuario de Lactis reciba los avisos (pide editar). */
+  crearCodigoInvitado(nombre: string): Observable<TelegramCodigoCreado> {
+    return this.api.post<TelegramCodigoCreado>('/transporte/telegram/codigos/invitado', { nombre });
+  }
+
+  /** Cada cuánto le llegan los avisos a un invitado (pide editar). */
+  cambiarAvisosInvitado(id: string, avisosModo: TelegramAvisosModo): Observable<TelegramInvitado> {
+    return this.http.patch<TelegramInvitado>(`${API_BASE}/transporte/telegram/vinculos/${id}/avisos`, {
+      avisos_modo: avisosModo,
+    });
   }
 
   /** Crea el enlace propio, para recibir los avisos (vence a los 30 minutos). */
@@ -75,6 +89,11 @@ export class TelegramService {
   /** Desvincula a un conductor. Lo que ya anotó no se toca. */
   desvincular(id: string): Observable<void> {
     return this.api.delete(`/transporte/telegram/vinculos/${id}`);
+  }
+
+  /** «Gasto en IA»: uso y costo ESTIMADO de hoy, del mes y de los últimos días (pide consultar). */
+  gastoIa(): Observable<TelegramGastoIa> {
+    return this.api.get<TelegramGastoIa>('/transporte/telegram/gasto-ia');
   }
 
   /** Nombres de conductor para autocompletar: los de los viajes y los vinculados. */

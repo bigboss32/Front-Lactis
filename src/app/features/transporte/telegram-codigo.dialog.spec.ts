@@ -12,6 +12,7 @@ import {
   horaDeColombia,
   qrComoImagen,
   textoWhatsApp,
+  textoWhatsAppInvitado,
   venceEnPalabras,
 } from './telegram-codigo.dialog';
 import { codigoCreado } from './telegram.service.spec';
@@ -56,6 +57,7 @@ describe('TelegramCodigoDialog', () => {
   let ref: { close: jasmine.Spy; disableClose: boolean };
   let crearCodigoConductor: jasmine.Spy;
   let crearCodigoMio: jasmine.Spy;
+  let crearCodigoInvitado: jasmine.Spy;
   let copiar: jasmine.Spy;
   let snack: jasmine.Spy;
 
@@ -80,6 +82,9 @@ describe('TelegramCodigoDialog', () => {
     crearCodigoMio = jasmine
       .createSpy('crearCodigoMio')
       .and.callFake(opciones.mio ?? (() => of(codigoCreado({ tipo: 'usuario', conductor_nombre: null }))));
+    crearCodigoInvitado = jasmine
+      .createSpy('crearCodigoInvitado')
+      .and.callFake((nombre: string) => of(codigoCreado({ tipo: 'invitado', conductor_nombre: null, invitado_nombre: nombre })));
     copiar = jasmine.createSpy('copy').and.returnValue(true);
     snack = jasmine.createSpy('snack');
     await TestBed.configureTestingModule({
@@ -90,6 +95,7 @@ describe('TelegramCodigoDialog', () => {
           useValue: {
             crearCodigoConductor,
             crearCodigoMio,
+            crearCodigoInvitado,
             sugerenciasConductores: opciones.sugerencias ?? (() => of({ conductores: SUGERENCIAS })),
           },
         },
@@ -314,6 +320,46 @@ describe('TelegramCodigoDialog', () => {
     boton('Reintentar')!.click();
     await estabilizar();
     expect(fixture.componentInstance.creado()).not.toBeNull();
+  });
+
+  // -------------------------------------------------------------------- invitado
+  it('invitado: no crea nada al abrir, pide el nombre y no deja crear sin él', async () => {
+    await armar({ modo: 'invitado' });
+    expect(crearCodigoInvitado).not.toHaveBeenCalled();
+    expect(crearCodigoMio).not.toHaveBeenCalled();
+    expect(texto()).toContain('Invitar a recibir los avisos');
+    expect(texto()).toContain('¿Cómo se llama?');
+    expect(texto()).toContain('no necesita usuario de Lactis');
+    fixture.componentInstance.crear();
+    await estabilizar();
+    expect(crearCodigoInvitado).not.toHaveBeenCalled();
+    expect(texto()).toContain('Escriba el nombre de la persona');
+  });
+
+  it('invitado: crea el enlace con el nombre, dirige el QR a esa persona y manda su propio WhatsApp', async () => {
+    const abrir = spyOn(window, 'open');
+    await armar({ modo: 'invitado' });
+    await escribir('  Ana (contadora) ');
+    raiz().querySelector<HTMLFormElement>('form#form-telegram-codigo')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await estabilizar();
+    expect(crearCodigoInvitado).toHaveBeenCalledWith('Ana (contadora)');
+    expect(crearCodigoConductor).not.toHaveBeenCalled();
+    expect(texto()).toContain('Enlace para Ana (contadora)');
+    expect(texto()).toContain('Mándele este enlace a Ana (contadora).');
+    expect(texto()).toContain('toque Invitar a alguien otra vez con el mismo nombre');
+    expect(plano(raiz().querySelector('.qr figcaption')?.textContent)).toBe(
+      'Que Ana (contadora) lo escanee con la cámara de su celular, donde tiene Telegram.',
+    );
+    expect(texto()).not.toContain('sin viajes');
+    boton('Enviar por WhatsApp')!.click();
+    const c = codigoCreado();
+    expect(abrir).toHaveBeenCalledWith(
+      `https://wa.me/?text=${encodeURIComponent(textoWhatsAppInvitado('Ana (contadora)', c.enlace, c.vence_en))}`,
+      '_blank',
+      'noopener',
+    );
+    expect(textoWhatsAppInvitado('Ana', c.enlace, c.vence_en)).toContain('Para recibir por Telegram los gastos de viaje');
+    expect(textoWhatsAppInvitado('Ana', c.enlace, c.vence_en)).not.toContain('mandarme');
   });
 
   it('nada de «turbo» en el diálogo', async () => {

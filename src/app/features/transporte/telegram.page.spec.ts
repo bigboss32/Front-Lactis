@@ -1,4 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatSelect } from '@angular/material/select';
+import { By } from '@angular/platform-browser';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
@@ -6,9 +8,17 @@ import { provideRouter } from '@angular/router';
 import { Observable, of, throwError } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
-import { TelegramCodigo, TelegramEstado, TelegramVinculo } from '../../core/models';
+import {
+  TelegramCodigo,
+  TelegramEstado,
+  TelegramGastoIa,
+  TelegramGastoIaPeriodo,
+  TelegramInvitado,
+  TelegramVinculo,
+} from '../../core/models';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { TelegramCodigoDialog } from './telegram-codigo.dialog';
+import { textoCosto } from './telegram-gasto-ia.card';
 import { TelegramPage, nombreCortoEmpresa, quienEs, telegramDe, textoViajeEnCurso } from './telegram.page';
 import { estadoTelegram, miVinculo, webhookEstado } from './telegram.service.spec';
 import { TelegramService } from './telegram.service';
@@ -34,6 +44,16 @@ const vinculo = (cambios: Partial<TelegramVinculo> = {}): TelegramVinculo => ({
   ultimo_mensaje_en: '2026-12-03T21:15:00Z',
   viaje_en_curso: { id: 'viaje-12', numero: 12, destino: 'Bogotá', fecha_salida: '2026-12-02' },
   viajes_en_curso: 1,
+  ...cambios,
+});
+
+const invitado = (cambios: Partial<TelegramInvitado> = {}): TelegramInvitado => ({
+  id: 'i-1',
+  invitado_nombre: 'Ana (contadora)',
+  telegram_usuario: 'ana_c',
+  telegram_nombre: 'Ana',
+  vinculado_en: '2026-12-02T15:00:00Z',
+  avisos_modo: 'cada_gasto',
   ...cambios,
 });
 
@@ -69,6 +89,54 @@ describe('telegram.page: textos', () => {
   });
 });
 
+// «Gasto en IA»: un periodo sin uso y el GastoIa completo, con lo que se le cambie.
+const periodoIa = (cambios: Partial<TelegramGastoIaPeriodo> = {}): TelegramGastoIaPeriodo => ({
+  desde: '2026-12-05',
+  hasta: '2026-12-05',
+  gemini: {
+    lecturas: 0, lecturas_con_tokens: 0, lecturas_sin_tokens: 0, lecturas_sin_precio: 0,
+    tokens_entrada: 0, tokens_cache: 0, tokens_salida: 0, lecturas_usd: 0,
+    segundos_voz: 0, voz_usd: 0, usd: 0, cop: 0, completo: true,
+  },
+  elevenlabs: { caracteres: 0, creditos: 0, usd: 0, cop: 0 },
+  total_usd: 0,
+  total_cop: 0,
+  completo: true,
+  ...cambios,
+});
+
+const gastoIa = (cambios: Partial<TelegramGastoIa> = {}): TelegramGastoIa => ({
+  hoy: periodoIa(),
+  mes: periodoIa({ desde: '2026-12-01' }),
+  dias: [periodoIa()],
+  ia_servicio: 'Google (Gemini)',
+  voz_servicio: 'Google (Gemini)',
+  modelos_gemini: [],
+  modelo_voz: null,
+  motivo_sin_precio_voz: null,
+  motivo_sin_precio_lecturas: null,
+  habla_modelo: 'eleven_multilingual_v2',
+  habla_creditos_por_caracter: 1,
+  habla_tope_dia: 6000,
+  habla_plan_usd_mes: 22,
+  habla_creditos_mes: 121000,
+  tasa_cop_por_usd: 4000,
+  ...cambios,
+});
+
+let gastoIaPorDefecto: TelegramGastoIa = gastoIa();
+
+describe('telegram-gasto-ia: textos', () => {
+  it('lo que no se puede calcular lo dice y nunca sale como cero; un piso dice «al menos»', () => {
+    expect(textoCosto(null, null)).toBe('No se puede calcular');
+    expect(textoCosto(0.0071, 28.4)).toBe('US$0,0071 · $28');
+    expect(textoCosto(1.5, 6000, false)).toBe('Al menos US$1,5 · $6.000');
+    expect(textoCosto(0.00001, 0.04)).toBe('menos de US$0,0001 · menos de $1');
+    expect(textoCosto(0, 0)).toBe('US$0 · $0');
+    expect(textoCosto(0.5, null)).toBe('US$0,5 (sin tasa de cambio)');
+  });
+});
+
 describe('TelegramPage', () => {
   let fixture: ComponentFixture<TelegramPage>;
   let abrir: jasmine.Spy;
@@ -93,6 +161,11 @@ describe('TelegramPage', () => {
       webhook: jasmine.createSpy('webhook').and.returnValue(of(webhookEstado())),
       conectarBot: jasmine.createSpy('conectarBot').and.returnValue(of(webhookEstado())),
       desconectarBot: jasmine.createSpy('desconectarBot').and.returnValue(of(webhookEstado({ url_registrada: null }))),
+      gastoIa: jasmine.createSpy('gastoIa').and.callFake(() => of(gastoIaPorDefecto)),
+      crearCodigoInvitado: jasmine.createSpy('crearCodigoInvitado'),
+      cambiarAvisosInvitado: jasmine
+        .createSpy('cambiarAvisosInvitado')
+        .and.callFake((id: string, modo: string) => of(invitado({ id, avisos_modo: modo as 'resumen' }))),
     };
     await TestBed.configureTestingModule({
       imports: [TelegramPage, NoopAnimationsModule],
@@ -522,6 +595,114 @@ describe('TelegramPage', () => {
     expect(privacidad()).toContain('puede llevar lo anotado, el saldo y el viaje, pero no el nombre del conductor ni el de su empresa.');
   });
 
+  // ------------------------------------------------------- invitados a los avisos
+  describe('«Otras personas que reciben los avisos»', () => {
+    const seccion = (): HTMLElement | null => raiz().querySelector('.invitados');
+    const textoSeccion = (): string => plano(seccion()?.textContent);
+    const conInvitados = (cambios: Partial<TelegramEstado> = {}): TelegramEstado =>
+      estadoTelegram({ mi_vinculo: miVinculo(), max_invitados: 10, ...cambios });
+
+    it('sin max_invitados (servidor viejo) no se muestra', async () => {
+      await armar(estadoTelegram({ mi_vinculo: miVinculo() }));
+      expect(seccion()).toBeNull();
+      expect(boton('Invitar a alguien')).toBeUndefined();
+    });
+
+    it('vacía: dice que nadie más los recibe y ofrece «Invitar a alguien» con el diálogo en modo invitado', async () => {
+      await armar(conInvitados());
+      expect(textoSeccion()).toContain('Otras personas que reciben los avisos');
+      expect(textoSeccion()).toContain('Les llegan sin botones');
+      expect(textoSeccion()).toContain('Nadie más recibe los avisos todavía.');
+      boton('Invitar a alguien')!.click();
+      await estabilizar();
+      const [componente, config] = abrir.calls.mostRecent().args;
+      expect(componente).toBe(TelegramCodigoDialog);
+      expect(config.data).toEqual({ modo: 'invitado' });
+    });
+
+    it('lista a los invitados con su Telegram y los enlaces sin usar', async () => {
+      await armar(
+        conInvitados({
+          invitados: [invitado()],
+          invitaciones_pendientes: [codigo({ id: 'c-9', tipo: 'invitado', conductor_nombre: null, invitado_nombre: 'Luis (socio)' })],
+        }),
+      );
+      expect(textoSeccion()).toContain('Ana (contadora)');
+      expect(textoSeccion()).toContain('@ana_c · Ana');
+      expect(textoSeccion()).toContain('Luis (socio)');
+      expect(textoSeccion()).toContain('Todavía no abre el enlace');
+      expect(textoSeccion()).not.toContain('Nadie más recibe los avisos todavía.');
+      expect(seccion()!.querySelector('mat-select')).not.toBeNull();
+    });
+
+    it('cambiar sus avisos llama al servidor con el id del invitado y deja lo que guardó', async () => {
+      await armar(conInvitados({ invitados: [invitado()] }));
+      fixture.debugElement.query(By.directive(MatSelect)).triggerEventHandler('selectionChange', { value: 'resumen' });
+      await estabilizar();
+      expect(servicio['cambiarAvisosInvitado']).toHaveBeenCalledWith('i-1', 'resumen');
+      expect(fixture.componentInstance.invitados()[0].avisos_modo).toBe('resumen');
+    });
+
+    it('si no se pudo guardar la preferencia, recarga para mostrar lo que de verdad quedó', async () => {
+      await armar(conInvitados({ invitados: [invitado()] }));
+      servicio['cambiarAvisosInvitado'].and.returnValue(throwError(() => new Error('x')));
+      const cargas = servicio['estado'].calls.count();
+      fixture.debugElement.query(By.directive(MatSelect)).triggerEventHandler('selectionChange', { value: 'ninguno' });
+      await estabilizar();
+      expect(servicio['estado'].calls.count()).toBe(cargas + 1);
+    });
+
+    it('sin transporte:editar ve la preferencia como texto y no puede invitar', async () => {
+      await armar(conInvitados({ invitados: [invitado({ avisos_modo: 'resumen' })] }), ['consultar']);
+      expect(seccion()!.querySelector('mat-select')).toBeNull();
+      expect(boton('Invitar a alguien')).toBeUndefined();
+      expect(seccion()!.querySelector('button[aria-label="Quitarle los avisos a Ana (contadora)"]')).toBeNull();
+    });
+
+    it('quitar pide confirmación y desvincula al invitado', async () => {
+      await armar(conInvitados({ invitados: [invitado()] }));
+      resultadoDialogo = true;
+      seccion()!.querySelector<HTMLButtonElement>('button[aria-label="Quitarle los avisos a Ana (contadora)"]')!.click();
+      await estabilizar();
+      const [componente, config] = abrir.calls.mostRecent().args;
+      expect(componente).toBe(ConfirmDialog);
+      expect(config.data.mensaje).toContain('ya no le llegan los avisos');
+      expect(servicio['desvincular']).toHaveBeenCalledWith('i-1');
+    });
+
+    it('anular la invitación sin usar habla de «Invitar a alguien», no de conductores', async () => {
+      await armar(
+        conInvitados({
+          invitaciones_pendientes: [codigo({ id: 'c-9', tipo: 'invitado', conductor_nombre: null, invitado_nombre: 'Luis (socio)' })],
+        }),
+      );
+      resultadoDialogo = true;
+      seccion()!.querySelector<HTMLButtonElement>('button[aria-label="Anular el enlace de Luis (socio)"]')!.click();
+      await estabilizar();
+      const config = abrir.calls.mostRecent().args[1];
+      expect(config.data.mensaje).toContain('El enlace que creó para Luis (socio) deja de servir.');
+      expect(config.data.mensaje).toContain('«Invitar a alguien»');
+      expect(servicio['anularCodigo']).toHaveBeenCalledWith('c-9');
+    });
+
+    it('con el cupo lleno (contando enlaces sin usar) no ofrece invitar y dice por qué', async () => {
+      await armar(
+        conInvitados({
+          max_invitados: 2,
+          invitados: [invitado()],
+          invitaciones_pendientes: [codigo({ id: 'c-9', tipo: 'invitado', conductor_nombre: null, invitado_nombre: 'Luis' })],
+        }),
+      );
+      expect(boton('Invitar a alguien')).toBeUndefined();
+      expect(textoSeccion()).toContain('Ya hay 2 personas invitadas');
+    });
+
+    it('con el bot sin configurar no ofrece invitar (el enlace no serviría)', async () => {
+      await armar(conInvitados({ bot_configurado: false }));
+      expect(boton('Invitar a alguien')).toBeUndefined();
+    });
+  });
+
   it('nada de «turbo» en la página', async () => {
     await armar(
       estadoTelegram({
@@ -532,5 +713,96 @@ describe('TelegramPage', () => {
       }),
     );
     expect(texto().toLowerCase()).not.toContain('turbo');
+  });
+
+  // ------------------------------------------------------------ gasto en IA
+  describe('«Gasto en IA»', () => {
+    afterEach(() => (gastoIaPorDefecto = gastoIa()));
+    const tarjeta = (): HTMLElement | null => raiz().querySelector('app-telegram-gasto-ia');
+    const textoTarjeta = (): string => plano(tarjeta()?.textContent);
+    const fila = (servicio: string): string =>
+      plano(
+        Array.from(tarjeta()?.querySelectorAll('tbody tr') ?? []).find((tr) =>
+          plano(tr.querySelector('th')?.textContent).startsWith(servicio),
+        )?.textContent,
+      );
+
+    it('dice que es un estimado y da hoy y el mes por servicio', async () => {
+      gastoIaPorDefecto = gastoIa({
+        hoy: periodoIa({
+          gemini: {
+            ...periodoIa().gemini,
+            lecturas: 1, lecturas_con_tokens: 1, tokens_entrada: 8000, tokens_cache: 2000, tokens_salida: 1000,
+            lecturas_usd: 0.0071, segundos_voz: 60, voz_usd: 0.00192, usd: 0.00902, cop: 36.08,
+          },
+          elevenlabs: { caracteres: 500, creditos: 500, usd: 0.0909, cop: 363.6 },
+          total_usd: 0.09992, total_cop: 399.68,
+        }),
+        mes: periodoIa({
+          desde: '2026-12-01',
+          gemini: { ...periodoIa().gemini, lecturas: 40, lecturas_con_tokens: 40, lecturas_usd: 0.25, usd: 0.25, cop: 1000 },
+          elevenlabs: { caracteres: 12000, creditos: 12000, usd: 2.18, cop: 8720 },
+          total_usd: 2.43, total_cop: 9720,
+        }),
+        modelo_voz: 'gemini-3-flash-preview',
+      });
+      await armar(estadoTelegram());
+
+      expect(servicio['gastoIa']).toHaveBeenCalledTimes(1);
+      expect(textoTarjeta()).toContain('Gasto en IA');
+      expect(textoTarjeta()).toContain(
+        'Es un estimado con los precios que Lactis tiene configurados. Lo que se cobra de verdad está en la factura de Google y en la de ElevenLabs.',
+      );
+      expect(fila('Lecturas de gastos · Google (Gemini)')).toContain('US$0,0071 · $28');
+      expect(fila('Lecturas de gastos')).toContain('8.000 tokens de entrada, 2.000 de caché y 1.000 de salida');
+      expect(fila('Lecturas de gastos')).toContain('US$0,25 · $1.000');
+      expect(fila('Notas de voz a texto · Google (Gemini)')).toContain('1 min de audio');
+      expect(fila('Respuestas en voz · ElevenLabs')).toContain('500 caracteres de 6.000 que permite el tope diario');
+      expect(fila('Respuestas en voz')).toContain('12.000 créditos de 121.000 del plan del mes');
+      expect(fila('Total')).toContain('US$0,0999 · $400');
+      expect(fila('Total')).toContain('US$2,43 · $9.720');
+      expect(textoTarjeta()).toContain('Ese cupo es de toda la cuenta de Lactis, no solo de esta empresa.');
+      // No agrega un segundo botón relleno
+      expect(rellenosPc().length).toBe(1);
+    });
+
+    it('lo que no se puede calcular lo dice con su motivo y no lo muestra en cero', async () => {
+      const sinPrecio = periodoIa({
+        gemini: {
+          ...periodoIa().gemini,
+          lecturas: 2, lecturas_con_tokens: 2, lecturas_sin_precio: 2, lecturas_usd: null,
+          segundos_voz: 20, voz_usd: null, usd: null, cop: null, completo: false,
+        },
+        total_usd: null, total_cop: null, completo: false,
+      });
+      gastoIaPorDefecto = gastoIa({
+        hoy: sinPrecio,
+        mes: { ...sinPrecio, desde: '2026-12-01' },
+        dias: [sinPrecio],
+        motivo_sin_precio_lecturas: 'No hay precio configurado para gemini-9-ultra.',
+        motivo_sin_precio_voz: 'Las notas de voz las pasa a texto OpenAI, y Lactis no tiene su precio.',
+        voz_servicio: 'OpenAI',
+      });
+      await armar(estadoTelegram());
+
+      expect(fila('Lecturas de gastos')).toContain('No se puede calcular');
+      expect(fila('Lecturas de gastos')).not.toContain('US$0');
+      expect(fila('Notas de voz a texto · OpenAI')).toContain('No se puede calcular');
+      expect(fila('Total')).toContain('No se puede calcular');
+      expect(fila('Total')).not.toContain('US$0');
+      expect(textoTarjeta()).toContain('No hay precio configurado para gemini-9-ultra.');
+      expect(textoTarjeta()).toContain('Las notas de voz las pasa a texto OpenAI, y Lactis no tiene su precio.');
+    });
+
+    it('si el gasto no carga lo dice y el resto de la página sigue', async () => {
+      await armar(estadoTelegram({ vinculos: [vinculo()] }));
+      servicio['gastoIa'].and.returnValue(throwError(() => new Error('sin red')));
+      fixture.debugElement.query((d) => d.name === 'app-telegram-gasto-ia').componentInstance.cargar();
+      await estabilizar();
+      expect(textoTarjeta()).toContain('No se pudo cargar el gasto en IA.');
+      expect(textoTarjeta()).not.toContain('US$');
+      expect(texto()).toContain('Pedro Pérez');
+      expect(rellenosPc().length).toBe(1);
+    });
   });
 });
