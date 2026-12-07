@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -26,7 +26,6 @@ import {
 } from '../../core/models';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { EstadoChip } from '../../shared/estado-chip';
-import { PageHeader } from '../../shared/page-header';
 import { CantidadPipe, MoneyPipe, pesosExactos } from '../../shared/pipes';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
@@ -121,10 +120,10 @@ function hayTexto(valor: string | null | undefined): boolean {
 @Component({
   selector: 'app-viaje-detail',
   imports: [
-    DatePipe, RouterLink,
+    DatePipe, NgTemplateOutlet, RouterLink,
     MatCardModule, MatTableModule, MatButtonModule, MatIconModule, MatMenuModule,
     MatProgressBarModule, MatTooltipModule,
-    PageHeader, EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, ProductosFlete, MarcaTelegram,
+    EstadoChip, MoneyPipe, CantidadPipe, HasPermissionDirective, ProductosFlete, MarcaTelegram,
   ],
   templateUrl: './viaje-detail.page.html',
   styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, `
@@ -472,6 +471,173 @@ function hayTexto(valor: string | null | undefined): boolean {
       .plata-card { padding: 14px; }
       .plata-cuentas { gap: 18px; }
     }
+  `, `
+    /* ================================================================ rework (dic 2026)
+       En su propia entrada de estilos (va después y gana en los empates con las reglas de arriba).
+       Todo lo del viaje con el mismo lenguaje: tarjetas de 16 px de radio con borde fino, el título
+       DENTRO de cada tarjeta y las cifras con números tabulares. El color solo dice algo: utilidad en
+       verde (en rojo si es pérdida) y lo que falta por cobrar en ámbar, los mismos tonos de los chips. */
+    .volver-viajes { margin: -6px 0 6px -8px; color: var(--mat-sys-on-surface-variant); }
+    .titulo-carga { margin: 0 0 16px; font-size: 1.45rem; font-weight: 500; }
+
+    /* — tarjeta del viaje — */
+    :host .datos-viaje.hero-viaje {
+      margin: 0 0 16px;
+      padding: 18px 20px 0;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 16px;
+      background: var(--mat-sys-surface);
+      overflow: hidden;
+    }
+    .hero-cabeza {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px 16px;
+      margin-bottom: 16px;
+    }
+    /* La barrita del color del módulo, como en el encabezado de las demás pantallas. */
+    .hero-titulos { min-width: 0; padding-left: 12px; border-left: 4px solid var(--seccion-viva, transparent); }
+    .hero-eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--mat-sys-on-surface-variant); }
+    .hero-numero { font-weight: 500; }
+    .hero-ruta { margin: 4px 0 0; font-size: 1.6rem; font-weight: 500; line-height: 1.2; overflow-wrap: anywhere; }
+    .hero-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    @media (min-width: 701px) {
+      /* Los datos en un renglón, separados por una raya fina. */
+      :host .hero-viaje .info-grid { gap: 10px 0; }
+      :host .hero-viaje .info-grid > div { padding: 0 20px; border-left: 1px solid var(--mat-sys-outline-variant); }
+      :host .hero-viaje .info-grid > div:first-child { padding-left: 0; border-left: 0; }
+    }
+
+    /* — las cuatro cifras: una franja al pie de la tarjeta, sin cajas — */
+    :host .hero-viaje .kpi-grid.cifras-viaje {
+      gap: 0;
+      margin: 18px -20px 0;
+      border-top: 1px solid var(--mat-sys-outline-variant);
+    }
+    :host .hero-viaje .total-card {
+      height: auto;
+      padding: 14px 20px 16px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+    }
+    :host .hero-viaje .total-card .valor { font-size: 1.45rem; }
+    @media (min-width: 1100px) {
+      :host .hero-viaje .total-card + .total-card { border-left: 1px solid var(--mat-sys-outline-variant); }
+    }
+    @media (min-width: 701px) and (max-width: 1099px) {
+      :host .hero-viaje .total-card:nth-child(even) { border-left: 1px solid var(--mat-sys-outline-variant); }
+      :host .hero-viaje .total-card:nth-child(n + 3) { border-top: 1px solid var(--mat-sys-outline-variant); }
+    }
+    .valor.positiva { color: #2e7d32; }
+    .valor.pendiente { color: #b26a00; }
+    :host-context(html.dark) .valor.positiva { color: #81c784; }
+    :host-context(html.dark) .valor.pendiente { color: #ffb74d; }
+
+    /* — viáticos: la barra de lo gastado — */
+    :host .viaticos-entrada { border-radius: 16px; padding: 14px 20px; }
+    .ve-barra {
+      max-width: 460px;
+      height: 6px;
+      margin-top: 10px;
+      border-radius: 999px;
+      background: var(--mat-sys-surface-container-highest);
+      overflow: hidden;
+    }
+    .ve-barra span { display: block; height: 100%; border-radius: inherit; background: var(--mat-sys-primary); }
+
+    /* — fletes: una tarjeta con las pestañas Ida · Regreso (solo PC) — */
+    @media (min-width: 701px) {
+      :host .oculto-pc { display: none; }
+      .fletes-viaje {
+        margin: 0 0 16px;
+        border: 1px solid var(--mat-sys-outline-variant);
+        border-radius: 16px;
+        background: var(--mat-sys-surface);
+        overflow: hidden;
+      }
+      :host .fletes-viaje .seccion-sentido { margin: 0; }
+      :host .fletes-viaje .tarjeta-sentido.table-card { border: 0; border-radius: 0; box-shadow: none; }
+      /* Debajo de las pestañas, el tramo elegido es un renglón con su ruta y «Agregar»: el nombre ya
+         lo dice la pestaña. */
+      :host .fletes-viaje .cabeza-sentido { min-height: 0; padding: 10px 16px; background: var(--mat-sys-surface-container-low); }
+      :host .fletes-viaje .cabeza-sentido h3 { font-size: 0.9rem; font-weight: 500; color: var(--mat-sys-on-surface-variant); }
+      :host .fletes-viaje .cabeza-sentido .ruta { margin-left: 0; color: var(--mat-sys-on-surface); }
+    }
+    .pestanas-fletes {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 20px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--mat-sys-outline-variant);
+    }
+    .pestanas-fletes h2 { margin: 0; font-size: 1.1rem; font-weight: 500; }
+    .pestanas { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--mat-sys-surface-container); }
+    .pestana {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 36px;
+      padding: 4px 14px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      font: inherit;
+      font-size: 0.9rem;
+      color: var(--mat-sys-on-surface-variant);
+      cursor: pointer;
+    }
+    .pestana[aria-pressed='true'] { background: var(--mat-sys-surface); color: var(--mat-sys-on-surface); font-weight: 500; box-shadow: var(--mat-sys-level1); }
+    .pestana:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: 1px; }
+    .p-cuenta {
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      box-sizing: border-box;
+      border-radius: 9px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      line-height: 18px;
+      text-align: center;
+      background: color-mix(in srgb, currentColor 14%, transparent);
+    }
+    .p-total { font-variant-numeric: tabular-nums; }
+
+    /* — gastos: el título dentro de la tarjeta, como el de los fletes — */
+    :host .gastos .cabeza-tarjeta { margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--mat-sys-outline-variant); }
+    @media (min-width: 701px) {
+      :host .seccion-gastos .gastos.table-card { margin-bottom: 8px; border-radius: 16px; }
+    }
+
+    /* — plata del viaje: cada cuenta en su tarjeta, lado a lado — */
+    :host .plata-card { padding: 0; border: 0; background: transparent; }
+    :host .plata-cuentas { gap: 16px; }
+    :host .plata-cuentas .cuenta {
+      padding: 16px 20px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 16px;
+      background: var(--mat-sys-surface);
+    }
+    :host .plata-cuentas .cuenta h3 { margin-bottom: 10px; font-size: 1rem; font-weight: 500; }
+    :host .plata-notas { margin-top: 12px; }
+
+    /* — celular — */
+    @media (max-width: 700px) {
+      :host .datos-viaje.hero-viaje { padding: 14px 14px 0; }
+      .hero-cabeza { margin-bottom: 12px; }
+      .hero-ruta { font-size: 1.3rem; }
+      .hero-acciones { width: 100%; }
+      /* Las cifras de a dos, cada una en su casilla clara dentro de la tarjeta. */
+      :host .hero-viaje .kpi-grid.cifras-viaje { gap: 8px; margin: 14px 0 14px; padding-top: 14px; }
+      :host .hero-viaje .total-card { padding: 10px 12px; border-radius: 12px; background: var(--mat-sys-surface-container-low); }
+      :host .hero-viaje .total-card .valor { font-size: 1.15rem; }
+      :host .viaticos-entrada { padding: 12px 14px; }
+      :host .gastos .cabeza-tarjeta { padding: 0 2px 10px; border-bottom: 0; }
+      :host .plata-cuentas .cuenta { padding: 14px; }
+    }
   `],
 })
 export class ViajeDetailPage implements OnInit {
@@ -511,6 +677,15 @@ export class ViajeDetailPage implements OnInit {
   readonly ida = computed(() => grupoDeSentido(this.viaje()?.servicios ?? [], 'ida'));
   readonly regreso = computed(() => grupoDeSentido(this.viaje()?.servicios ?? [], 'regreso'));
   readonly grupos = computed(() => [this.ida(), this.regreso()]);
+  /** La pestaña que se tocó en el PC (null = la que toca por defecto). */
+  private readonly sentidoElegido = signal<Sentido | null>(null);
+  /** Qué sentido se ve en el PC: el elegido o, sin elegir, la ida (el regreso si la ida no tiene
+   *  fletes y el regreso sí). En el celular manda `vista`. */
+  readonly sentidoPc = computed<Sentido>(() => {
+    const elegido = this.sentidoElegido();
+    if (elegido) return elegido;
+    return this.ida().filas.length === 0 && this.regreso().filas.length > 0 ? 'regreso' : 'ida';
+  });
   /** ¿El reparto de la pantalla da exacto la cifra del servidor? Si no, se dice y no se muestra. */
   readonly cuadres = computed(() => {
     const v = this.viaje();
@@ -531,6 +706,12 @@ export class ViajeDetailPage implements OnInit {
   readonly viaticos = computed(() => {
     const v = this.viaje();
     return v ? viaticosDelViaje(v) : null;
+  });
+  /** Qué tanto de lo entregado ya se gastó (0–100), para la barra; null si no se ha entregado nada. */
+  readonly barraViaticos = computed(() => {
+    const vt = this.viaticos();
+    if (!vt || vt.entregadoCts <= 0) return null;
+    return Math.min(100, Math.round((vt.gastadoCts * 100) / vt.entregadoCts));
   });
   /** La fila-tarjeta de entrada a «Viáticos del viaje» (arriba, en todas las vistas). */
   readonly entrada = computed(() => {
@@ -801,6 +982,7 @@ export class ViajeDetailPage implements OnInit {
   ngOnInit(): void {
     const inicial = this.vistaInicial();
     if (inicial && VISTAS.includes(inicial)) this.vista.set(inicial as Vista);
+    if (inicial === 'ida' || inicial === 'regreso') this.sentidoElegido.set(inicial);
     this.cargar();
   }
 
@@ -922,6 +1104,11 @@ export class ViajeDetailPage implements OnInit {
 
   verVista(v: Vista): void {
     this.vista.set(v);
+  }
+
+  /** Las pestañas Ida · Regreso del PC. */
+  verSentidoPc(s: Sentido): void {
+    this.sentidoElegido.set(s);
   }
 
   /** El botón flotante del celular: agrega en lo que se está viendo. */
@@ -1054,6 +1241,7 @@ export class ViajeDetailPage implements OnInit {
         if (!r) return;
         const quedo = this.sentidoGuardado(r, sentido);
         this.vista.set(quedo);
+        this.sentidoElegido.set(quedo);
         this.snackbar.open(`Flete guardado en ${quedo === 'ida' ? 'la ida' : 'el regreso'}`, 'OK', {
           duration: 3000,
         });
@@ -1076,6 +1264,7 @@ export class ViajeDetailPage implements OnInit {
         const ahora = this.sentidoGuardado(r, antes);
         const v = this.vista();
         if (v === 'ida' || v === 'regreso') this.vista.set(ahora);
+        this.sentidoElegido.set(ahora);
         const mensaje =
           ahora === antes
             ? 'Flete actualizado'

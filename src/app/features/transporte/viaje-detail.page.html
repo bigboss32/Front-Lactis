@@ -1,11 +1,14 @@
 <div class="page pagina-transporte">
-  <app-page-header
-    [titulo]="viaje() ? 'Viaje Nº ' + viaje()!.numero : 'Viaje'"
-    [subtitulo]="viaje() ? viaje()!.origen + ' → ' + viaje()!.destino : ''"
-  >
-    <a mat-button class="accion-volver" routerLink="/transporte/viajes" aria-label="Volver a viajes">
-      <mat-icon>arrow_back</mat-icon> Volver a viajes
-    </a>
+  <!-- Arriba, pequeño: volver a la lista. El título del viaje va dentro de su tarjeta. -->
+  <a mat-button class="volver-viajes" routerLink="/transporte/viajes" aria-label="Volver a viajes">
+    <mat-icon>arrow_back</mat-icon> Viajes
+  </a>
+  @if (!viaje()) {
+    <h1 class="titulo-carga">Viaje</h1>
+  }
+
+  <!-- Las acciones del viaje: se pintan dentro de la tarjeta del viaje (más abajo). -->
+  <ng-template #accionesViaje>
     @if (viaje(); as v) {
       @if (v.estado === 'en_curso') {
         <button mat-stroked-button type="button" *hasPermission="'transporte:editar'" (click)="editar()">
@@ -40,7 +43,7 @@
         </button>
       }
     }
-  </app-page-header>
+  </ng-template>
 
   @if (cargando()) {
     <mat-progress-bar mode="indeterminate" />
@@ -73,14 +76,23 @@
     }
 
     <!-- ------------------------------------------------------- datos del viaje -->
-    <!-- Una franja sin caja: son los datos del viaje, no una cifra más. El pago del conductor no va
-         aquí: ya está en los gastos del viaje. -->
-    <section class="datos-viaje" aria-label="Datos del viaje">
-      <div class="info-grid">
-        <div>
-          <span class="etq">Estado</span>
-          <app-estado-chip [estado]="estadoEtiqueta()" />
+    <!-- Una sola tarjeta con todo lo del viaje: la ruta en grande (el número y el estado encima), las
+         acciones, los datos en un renglón y las cuatro cifras en una franja. El pago del conductor no
+         va aquí: ya está en los gastos del viaje. -->
+    <section class="datos-viaje hero-viaje" aria-label="Datos del viaje">
+      <div class="hero-cabeza">
+        <div class="hero-titulos">
+          <div class="hero-eyebrow">
+            <span class="hero-numero">Viaje Nº {{ v.numero }}</span>
+            <app-estado-chip [estado]="estadoEtiqueta()" />
+          </div>
+          <h1 class="hero-ruta"><span class="solo-lectores">Viaje Nº {{ v.numero }}: </span>{{ v.origen }} → {{ v.destino }}</h1>
         </div>
+        <div class="hero-acciones">
+          <ng-container [ngTemplateOutlet]="accionesViaje" />
+        </div>
+      </div>
+      <div class="info-grid">
         <div>
           <span class="etq">Vehículo</span>
           <span>{{ v.vehiculo_placa ?? '—' }}{{ v.vehiculo_nombre ? ' — ' + v.vehiculo_nombre : '' }}</span>
@@ -122,6 +134,39 @@
       @if (v.observaciones) {
         <p class="observaciones">{{ v.observaciones }}</p>
       }
+
+      <!-- Las cuatro cifras, en una franja dentro de la misma tarjeta. La cifra grande sola: su cuenta
+           se ve abajo (ida y regreso, el pie de gastos). Debajo solo sale un aviso si el reparto no da
+           la cifra del servidor, y lo que explica un $ 0 por cobrar. -->
+      <div class="kpi-grid cifras-viaje">
+        <mat-card class="total-card">
+          <p class="titulo">Fletes</p>
+          <p class="valor">{{ v.total_ingresos | money: true }}</p>
+          @if (!c.ingresos) {
+            <p class="sub aviso-cuadre" role="alert">No cuadra: los fletes de la lista suman {{ pesos(ida().valorCts + regreso().valorCts) | money: true }} y el total dice {{ v.total_ingresos | money: true }}. Recargue la página; si sigue igual, avise.</p>
+          }
+        </mat-card>
+        <mat-card class="total-card">
+          <p class="titulo">Gastos</p>
+          <p class="valor">{{ v.total_gastos_viaje | money: true }}</p>
+        </mat-card>
+        <mat-card class="total-card">
+          <p class="titulo">Utilidad</p>
+          <p class="valor" [class.negativa]="negativo(v.utilidad)" [class.positiva]="positivo(v.utilidad)">{{ v.utilidad | money: true }}</p>
+          @if (!c.utilidad) {
+            <p class="sub aviso-cuadre" role="alert">No cuadra: los fletes menos los gastos dan {{ pesos(utilidadCalculadaCts()) | money: true }} y la utilidad dice {{ v.utilidad | money: true }}. Recargue la página; si sigue igual, avise.</p>
+          }
+        </mat-card>
+        <mat-card class="total-card">
+          <p class="titulo">Por cobrar</p>
+          <p class="valor" [class.pendiente]="positivo(v.saldo_cartera)">{{ v.saldo_cartera | money: true }}</p>
+          @if (!c.porCobrar) {
+            <p class="sub aviso-cuadre" role="alert">No cuadra: los fletes de la lista suman {{ pesos(ida().porCobrarCts + regreso().porCobrarCts) | money: true }} por cobrar. Recargue la página; si sigue igual, avise.</p>
+          } @else if (nadaPorCobrar()) {
+            <p class="sub">{{ hayTerceros() ? 'Los clientes ya pagaron todo' : 'No hay fletes de clientes que cobrar' }}</p>
+          }
+        </mat-card>
+      </div>
     </section>
 
     <!-- -------------------------------------------- entrada a los viáticos -->
@@ -134,6 +179,11 @@
         <div class="ve-texto">
           <p class="ve-titulo">{{ e.titulo }}</p>
           <p class="ve-linea">{{ e.linea }}</p>
+          <!-- Cuánto de lo entregado ya se gastó, de un vistazo. Lo dice ya la línea de arriba: la barra
+               es solo para el ojo (lo puesto de más llena la barra; el texto dice cuánto). -->
+          @if (barraViaticos() !== null) {
+            <div class="ve-barra" aria-hidden="true"><span [style.width.%]="barraViaticos()"></span></div>
+          }
         </div>
         @if (e.accion === 'ver') {
           <a mat-stroked-button [routerLink]="['/transporte/viajes', v.id, 'viaticos']">
@@ -147,39 +197,6 @@
         }
       </section>
     }
-
-    <!-- ------------------------------------------------- totales del viaje -->
-    <!-- La cifra grande sola: su cuenta se ve abajo (ida y regreso, el pie de gastos). Debajo solo
-         sale un aviso si el reparto no da la cifra del servidor, y lo que explica un $ 0 por cobrar. -->
-    <div class="kpi-grid cifras-viaje">
-      <mat-card class="total-card">
-        <p class="titulo">Fletes</p>
-        <p class="valor">{{ v.total_ingresos | money: true }}</p>
-        @if (!c.ingresos) {
-          <p class="sub aviso-cuadre" role="alert">No cuadra: los fletes de la lista suman {{ pesos(ida().valorCts + regreso().valorCts) | money: true }} y el total dice {{ v.total_ingresos | money: true }}. Recargue la página; si sigue igual, avise.</p>
-        }
-      </mat-card>
-      <mat-card class="total-card">
-        <p class="titulo">Gastos</p>
-        <p class="valor">{{ v.total_gastos_viaje | money: true }}</p>
-      </mat-card>
-      <mat-card class="total-card">
-        <p class="titulo">Utilidad</p>
-        <p class="valor" [class.negativa]="negativo(v.utilidad)">{{ v.utilidad | money: true }}</p>
-        @if (!c.utilidad) {
-          <p class="sub aviso-cuadre" role="alert">No cuadra: los fletes menos los gastos dan {{ pesos(utilidadCalculadaCts()) | money: true }} y la utilidad dice {{ v.utilidad | money: true }}. Recargue la página; si sigue igual, avise.</p>
-        }
-      </mat-card>
-      <mat-card class="total-card">
-        <p class="titulo">Por cobrar</p>
-        <p class="valor">{{ v.saldo_cartera | money: true }}</p>
-        @if (!c.porCobrar) {
-          <p class="sub aviso-cuadre" role="alert">No cuadra: los fletes de la lista suman {{ pesos(ida().porCobrarCts + regreso().porCobrarCts) | money: true }} por cobrar. Recargue la página; si sigue igual, avise.</p>
-        } @else if (nadaPorCobrar()) {
-          <p class="sub">{{ hayTerceros() ? 'Los clientes ya pagaron todo' : 'No hay fletes de clientes que cobrar' }}</p>
-        }
-      </mat-card>
-    </div>
 
     <!-- ------------------------------------------------ selector (solo celular) -->
     <div class="selector-vista solo-celular" role="group" aria-label="Qué ver del viaje">
@@ -197,9 +214,21 @@
     </div>
 
     <!-- ------------------------------------------------------------- fletes -->
-    <div class="seccion-header solo-escritorio">
-      <h2>Fletes del viaje</h2>
-    </div>
+    <!-- En el PC, una sola tarjeta: arriba las pestañas Ida · Regreso (cuántos fletes y cuánto suman)
+         y debajo el sentido elegido. En el celular manda el selector de arriba (fuera-de-vista). -->
+    <div class="fletes-viaje">
+      <div class="pestanas-fletes solo-escritorio">
+        <h2>Fletes</h2>
+        <div class="pestanas" role="group" aria-label="Qué fletes ver">
+          @for (g of grupos(); track g.sentido) {
+            <button type="button" class="pestana" [attr.aria-pressed]="sentidoPc() === g.sentido" (click)="verSentidoPc(g.sentido)">
+              <span class="p-nombre">{{ tituloSentido(g.sentido) }}</span>
+              <span class="p-cuenta">{{ g.vigentes }}</span>
+              <span class="p-total">{{ pesos(g.valorCts) | money: true }}</span>
+            </button>
+          }
+        </div>
+      </div>
 
     <!-- Una tarjeta por sentido, las dos siempre en el DOM. El @for sigue a cada sentido por su
          nombre: cada MatTable se crea una vez y sus definiciones de pie quedan registradas.
@@ -209,6 +238,7 @@
         class="seccion-sentido"
         [attr.data-sentido]="g.sentido"
         [class.fuera-de-vista]="vista() !== g.sentido"
+        [class.oculto-pc]="sentidoPc() !== g.sentido"
         [attr.aria-label]="'Fletes de ' + nombreSentido(g.sentido)"
       >
         <mat-card class="table-card fichas fletes tarjeta-sentido" [class.sin-fletes]="g.filas.length === 0">
@@ -347,23 +377,24 @@
         </mat-card>
       </section>
     }
+    </div>
 
     <!-- -------------------------------------------------------------- gastos -->
     <section class="seccion-gastos" data-vista="gastos" [class.fuera-de-vista]="vista() !== 'gastos'">
-      <div class="seccion-header">
-        <h2>Gastos del viaje</h2>
-        <span class="spacer"></span>
-        @if (v.estado === 'en_curso' && gastosTabla().length > 0) {
-          <button mat-stroked-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarGasto()">
-            <mat-icon>add</mat-icon> Agregar gasto
-          </button>
-        }
-      </div>
       <!-- Ficha de gasto en el celular: categoría y valor arriba, el concepto debajo (si lo hay) y,
            si aplica, quién pagó, el odómetro y el adjunto. Una columna que no tiene nada que decir
            en ningún gasto no sale (columnasGastos), y «f-vacia» oculta en el celular la casilla
-           que solo diría «—». -->
+           que solo diría «—». El título va dentro de la tarjeta, como el de los fletes. -->
       <mat-card class="table-card fichas tabla-seccion gastos">
+        <header class="seccion-header cabeza-tarjeta">
+          <h2>Gastos del viaje</h2>
+          <span class="spacer"></span>
+          @if (v.estado === 'en_curso' && gastosTabla().length > 0) {
+            <button mat-stroked-button type="button" class="solo-escritorio" *hasPermission="'transporte:crear'" (click)="agregarGasto()">
+              <mat-icon>add</mat-icon> Agregar gasto
+            </button>
+          }
+        </header>
         @if (gastosTabla().length === 0) {
           <div class="vacio-seccion">
             <p>{{ gastosViaticos().length > 0 ? 'No hay otros gastos (combustible, peajes…) en este viaje.' : 'Sin gastos registrados en este viaje.' }}</p>

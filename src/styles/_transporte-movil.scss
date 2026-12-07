@@ -106,6 +106,14 @@ $celular: 700px;
     }
   }
 
+  // Las acciones de la tarjeta del viaje (detalle): se reparten el renglón, a 44 px de alto.
+  .pagina-transporte .hero-acciones > button,
+  .pagina-transporte .hero-acciones > a {
+    flex: 1 1 auto;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+
   // «Volver»: solo la flecha, a la izquierda del título (44 px de botón + 8 de hueco + el título).
   .pagina-transporte app-page-header .encabezado:has(.accion-volver) {
     // border-box: sin esto el relleno y la barrita de color se suman al ancho y el título salta de renglón.
@@ -115,7 +123,8 @@ $celular: 700px;
   // Botón de acción que en el celular se queda en el icono (volver, anular…). Debe llevar aria-label.
   // (la clase repetida sube la especificidad por encima de la regla de «botones secundarios» de arriba)
   .pagina-transporte app-page-header .encabezado .accion-icono.accion-icono,
-  .pagina-transporte app-page-header .encabezado .accion-volver.accion-volver {
+  .pagina-transporte app-page-header .encabezado .accion-volver.accion-volver,
+  .pagina-transporte .hero-acciones .accion-icono.accion-icono {
     flex: 0 0 44px;
     width: 44px;
     min-width: 44px;

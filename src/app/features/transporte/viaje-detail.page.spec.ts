@@ -576,6 +576,37 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
     expect(open.calls.mostRecent().args[1].data.sentidoInicial).toBe('regreso');
   });
 
+  it('en el PC, las pestañas Ida · Regreso muestran un sentido a la vez, con cuántos fletes y su total', async () => {
+    await armar(viajeCinco());
+    const pestanas = (): HTMLButtonElement[] => Array.from(raiz().querySelectorAll<HTMLButtonElement>('.pestana'));
+    const seccion = (s: string): HTMLElement => raiz().querySelector<HTMLElement>(`[data-sentido="${s}"]`)!;
+    expect(pestanas().map((p) => normal(p.querySelector('.p-nombre')?.textContent))).toEqual(['Ida', 'Regreso']);
+    const c = fixture.componentInstance;
+    expect(normal(pestanas()[0].querySelector('.p-cuenta')?.textContent)).toBe(String(c.ida().vigentes));
+    // El total de la pestaña es el mismo del pie de su tabla.
+    expect(normal(pestanas()[1].querySelector('.p-total')?.textContent)).toBe(
+      normal(seccion('regreso').querySelector('tfoot td.c-num')?.textContent),
+    );
+    expect(pestanas()[0].getAttribute('aria-pressed')).toBe('true');
+    expect(seccion('ida').classList).not.toContain('oculto-pc');
+    expect(seccion('regreso').classList).toContain('oculto-pc');
+
+    pestanas()[1].click();
+    await estabilizar();
+    expect(pestanas()[1].getAttribute('aria-pressed')).toBe('true');
+    expect(seccion('ida').classList).toContain('oculto-pc');
+    expect(seccion('regreso').classList).not.toContain('oculto-pc');
+    // La pestaña del PC no mueve la vista del celular.
+    expect(c.vista()).toBe('ida');
+  });
+
+  it('sin fletes de ida pero con regreso, el PC abre en el regreso', async () => {
+    const regreso = viajeCinco().servicios.filter((s) => s.sentido === 'regreso');
+    expect(regreso.length).toBeGreaterThan(0);
+    await armar(viajeCinco({ servicios: regreso }));
+    expect(fixture.componentInstance.sentidoPc()).toBe('regreso');
+  });
+
   it('si el flete quedó en otro sentido, avisa dónde quedó y muestra ese sentido', async () => {
     await armar(viajeCinco(), { cierre: servicio({ sentido: 'ida' }) });
     fixture.componentInstance.verVista('regreso');
@@ -1120,10 +1151,13 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
       const ver = enlaceDe(e, 'Ver viáticos del viaje')!;
       expect(ver.getAttribute('href')).toBe('/transporte/viajes/v-1/viaticos');
       expect(ver.hasAttribute('mat-stroked-button')).toBeTrue();
-      // A la vista en todas las secciones del celular: antes de las cifras y de cualquier sección.
+      // A la vista en todas las secciones del celular: justo debajo de la tarjeta del viaje (con sus
+      // cifras) y antes de cualquier sección.
       expect(e.closest('.fuera-de-vista, [data-vista], [data-sentido]')).toBeNull();
-      const cifras = raiz().querySelector('.kpi-grid')!;
-      expect(e.compareDocumentPosition(cifras) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const cifras = raiz().querySelector('.hero-viaje .kpi-grid')!;
+      expect(e.compareDocumentPosition(cifras) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+      const primeraSeccion = raiz().querySelector('[data-sentido]')!;
+      expect(e.compareDocumentPosition(primeraSeccion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // Sigue habiendo un solo botón relleno.
       expect(raiz().querySelectorAll('[mat-flat-button]:not(.solo-celular)').length).toBe(1);
     });
