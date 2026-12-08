@@ -1042,6 +1042,29 @@ describe('TransporteResumenPage', () => {
       expect(tarjeta('Utilidad del período')).toBe('$ 700.000');
     });
 
+    it('cada grupo va en su tarjeta con el título adentro, las cifras llevan el signo de la cuenta y la utilidad positiva va en verde', async () => {
+      await armar();
+      const tarjetas = Array.from(fixture.nativeElement.querySelectorAll('.tablero-card')) as HTMLElement[];
+      expect(tarjetas.length).toBe(2);
+      expect(limpio(tarjetas[0].querySelector('h2')!.textContent)).toBe('Fletes, gastos y utilidad del período');
+      expect(tarjetas[0].querySelector('details.explicacion-cifras')).not.toBeNull();
+      const signos = (Array.from(tarjetas[0].querySelectorAll('.kpi-grid > *')) as HTMLElement[]).map((el) =>
+        el.getAttribute('data-op'),
+      );
+      // Viajes y fletes no llevan signo; queso +, gastos −, utilidad =.
+      expect(signos).toEqual([null, null, '+', '−', '=']);
+      const utilidad = tarjetas[0].querySelector('.cifra-final .valor') as HTMLElement;
+      expect(limpio(utilidad.textContent)).toBe('$ 700.000');
+      expect(utilidad.classList).toContain('positiva');
+      expect(utilidad.classList).not.toContain('negativa');
+      // La caja: el encabezado con su enlace, dentro de la segunda tarjeta.
+      expect(tarjetas[1].querySelector('.seccion-header a[href="/transporte/caja"]')).not.toBeNull();
+      // Indicadores: el título dentro de su tarjeta.
+      expect(limpio(fixture.nativeElement.querySelector('.indicadores-card h2')?.textContent ?? null)).toBe(
+        'Indicadores del período',
+      );
+    });
+
     it('la explicación plegada usa las mismas palabras y dice qué viajes cuenta', async () => {
       await armar();
       const explicacion = limpio(

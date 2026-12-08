@@ -155,7 +155,10 @@ export interface FilaIndicador {
              los fletes de clientes y el queso de la quesera, los gastos con su desglose y al final los
              viajes (kpi-primero / kpi-al-final, ver los estilos de abajo). Las cifras van con sus centavos si los tienen (money: true): así las
              cuatro de plata cuadran entre sí y el desglose de los gastos suma exacto su total. -->
-        <h2 class="titulo-seccion">Fletes, gastos y utilidad del período</h2>
+        <section class="tablero-card">
+        <div class="tablero-cabeza">
+          <h2 class="titulo-seccion">Fletes, gastos y utilidad del período</h2>
+        </div>
         <div class="kpi-grid cifras">
           <mat-card class="total-card kpi-ancho kpi-al-final">
             <p class="titulo">Viajes del período</p>
@@ -170,7 +173,7 @@ export interface FilaIndicador {
             <p class="valor">{{ r.ingresos_terceros | money: true }}</p>
           </mat-card>
 
-          <mat-card class="total-card">
+          <mat-card class="total-card" data-op="+">
             <p class="titulo">Queso de la quesera</p>
             <p class="valor">{{ r.ingresos_internos | money: true }}</p>
             <p class="sub">No se cobra; cuenta en la utilidad</p>
@@ -181,7 +184,7 @@ export interface FilaIndicador {
                largos («Gastos del vehículo», «Pago a conductores») el rubro puede partirse, pero su
                cifra no, y el «·» va pegado a la cifra: nunca empieza un renglón ni se sale de la
                tarjeta. -->
-          <mat-card class="total-card kpi-ancho">
+          <mat-card class="total-card kpi-ancho" data-op="−">
             <p class="titulo">Gastos del período</p>
             <p class="valor">{{ gastos().total | money: true }}</p>
             @if (gastos().rubros.length > 0) {
@@ -193,9 +196,13 @@ export interface FilaIndicador {
             }
           </mat-card>
 
-          <mat-card class="total-card kpi-primero kpi-ancho">
+          <mat-card class="total-card kpi-primero kpi-ancho cifra-final" data-op="=">
             <p class="titulo">Utilidad del período</p>
-            <p class="valor" [class.negativa]="negativo(r.utilidad_neta)">
+            <p
+              class="valor"
+              [class.negativa]="negativo(r.utilidad_neta)"
+              [class.positiva]="!negativo(r.utilidad_neta) && !esCero(r.utilidad_neta)"
+            >
               {{ r.utilidad_neta | money: true }}
             </p>
           </mat-card>
@@ -220,11 +227,13 @@ export interface FilaIndicador {
             curso; no cuenta los anulados.
           </p>
         </details>
+        </section>
 
         <!-- ------------------------------------------------ la caja de la turbo -->
         <!-- Las cifras de «Si cobra y paga todo, quedaría», TODAS al final del rango: caja + por
              cobrar (+ viáticos sin gastar, si los hay) − lo que debe. El detalle (préstamos, pagos, la deuda con cada persona y las
              gráficas de cómo se movió la caja) vive en Caja y deudas: aquí se enlaza, no se copia. -->
+        <section class="tablero-card tablero-caja">
         <div class="seccion-header">
           <h2 class="titulo-seccion">
             La caja de la turbo
@@ -266,15 +275,15 @@ export interface FilaIndicador {
               <!-- Con la lista de viáticos de varios viajes (a lo ancho), en el celular cada cifra va
                    en su renglón: «Por cobrar» no queda sola en medio renglón. -->
               @if (porCobrarHoyAparte()) {
-                <mat-card class="total-card" [class.kpi-ancho]="viaticosEnLista()">
+                <mat-card class="total-card" data-op="+" [class.kpi-ancho]="viaticosEnLista()">
                   <p class="titulo">Por cobrar al {{ c.hasta | date: 'dd/MM/yyyy' }}</p>
-                  <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
+                  <p class="valor" [class.pendiente]="!esCero(c.estado.por_cobrar)">{{ c.estado.por_cobrar | money: true }}</p>
                 </mat-card>
               } @else {
-                <a class="kpi-enlace" [class.kpi-ancho]="viaticosEnLista()" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
+                <a class="kpi-enlace" data-op="+" [class.kpi-ancho]="viaticosEnLista()" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
                   <mat-card class="total-card">
                     <p class="titulo">Por cobrar</p>
-                    <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
+                    <p class="valor" [class.pendiente]="!esCero(c.estado.por_cobrar)">{{ c.estado.por_cobrar | money: true }}</p>
                     <p class="sub">Ver la cartera →</p>
                   </mat-card>
                 </a>
@@ -286,7 +295,7 @@ export interface FilaIndicador {
                    un enlace con su cifra, y la lista suma exacto la tarjeta. -->
               @if (viaticosSinGastar() !== 0) {
                 @if (porViajeEnUnEnlace(); as fila) {
-                  <a class="kpi-enlace tarjeta-viaticos" [routerLink]="fila.ruta" matTooltip="Abrir los viáticos del viaje">
+                  <a class="kpi-enlace tarjeta-viaticos" data-op="+" [routerLink]="fila.ruta" matTooltip="Abrir los viáticos del viaje">
                     <mat-card class="total-card">
                       <p class="titulo">Viáticos sin gastar</p>
                       <p class="valor">{{ viaticosSinGastar() | money: true }}</p>
@@ -295,7 +304,7 @@ export interface FilaIndicador {
                     </mat-card>
                   </a>
                 } @else {
-                  <mat-card class="total-card tarjeta-viaticos kpi-ancho">
+                  <mat-card class="total-card tarjeta-viaticos kpi-ancho" data-op="+">
                     <p class="titulo">Viáticos sin gastar</p>
                     <p class="valor">{{ viaticosSinGastar() | money: true }}</p>
                     <p class="sub">Según lo anotado, los tienen:</p>
@@ -316,14 +325,18 @@ export interface FilaIndicador {
 
               <!-- Con la tarjeta de los viáticos, en el celular «Debe la turbo» queda sola en su
                    renglón: ocupa el ancho en vez de dejar medio renglón vacío. -->
-              <mat-card class="total-card" [class.kpi-ancho]="viaticosSinGastar() !== 0">
+              <mat-card class="total-card" data-op="−" [class.kpi-ancho]="viaticosSinGastar() !== 0">
                 <p class="titulo">Debe la turbo</p>
                 <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
               </mat-card>
 
-              <mat-card class="total-card kpi-ancho">
+              <mat-card class="total-card kpi-ancho cifra-final" data-op="=">
                 <p class="titulo">Si cobra y paga todo, quedaría</p>
-                <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
+                <p
+                  class="valor"
+                  [class.negativa]="negativo(c.estado.posicion_neta)"
+                  [class.positiva]="!negativo(c.estado.posicion_neta) && !esCero(c.estado.posicion_neta)"
+                >
                   {{ c.estado.posicion_neta | money: true }}
                 </p>
                 <!-- La cuenta que hace el servidor, con los viáticos sin gastar si los hay; con dos
@@ -347,14 +360,18 @@ export interface FilaIndicador {
             }
           </div>
         }
+        </section>
 
         <!-- ------------------------------------------------------- indicadores -->
         <!-- Una sola tarjeta con la lista «indicador …… valor». En el escritorio, tres columnas de a
              dos (utilidad sobre los fletes y utilidad por viaje · lo «por km» · lo «por kilo»); en la
              tableta, dos por renglón; en el celular, uno. Cuando un valor es «—» se dice por qué, debajo. -->
         @if (indicadores()) {
-          <h2 class="titulo-seccion">Indicadores del período</h2>
           <mat-card class="indicadores-card">
+            <div class="tablero-cabeza">
+              <h2 class="titulo-seccion">Indicadores del período</h2>
+            </div>
+            <div class="cuerpo-indicadores">
             @if (indicadoresVacios()) {
               <p class="sin-indicadores">Sin viajes ni fletes en el período: no hay indicadores que calcular.</p>
             } @else {
@@ -403,6 +420,7 @@ export interface FilaIndicador {
                 </ul>
               </details>
             }
+            </div>
           </mat-card>
         }
 
@@ -883,6 +901,139 @@ export interface FilaIndicador {
     @media (prefers-reduced-motion: reduce) {
       .kpi-enlace:active .total-card { transform: none; }
     }
+  `, `
+    /* ================================================================ rework (dic 2026)
+       El mismo lenguaje de Caja y deudas y del detalle del viaje: cada grupo en una tarjeta de 16 px
+       de radio con el título adentro, las cifras en una franja con el signo de la cuenta entre una y
+       otra (en el PC ancho) y el color solo donde dice algo. Va en su propia entrada por el tope de
+       12 kB de cada una. */
+    .tablero-card,
+    :host .indicadores-card {
+      margin: 0 0 24px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 16px;
+      background: var(--mat-sys-surface);
+      overflow: hidden;
+    }
+    .tablero-card > .tablero-cabeza,
+    .tablero-card > .seccion-header,
+    :host .indicadores-card > .tablero-cabeza {
+      box-sizing: border-box;
+      min-height: 52px;
+      margin: 0;
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--mat-sys-outline-variant);
+    }
+    .tablero-cabeza { display: flex; align-items: center; }
+    .tablero-card .titulo-seccion,
+    :host .indicadores-card .titulo-seccion { margin: 0; font-size: 1.05rem; }
+    .tablero-card .enlace-seccion { margin-right: -8px; }
+    .tablero-card > .aviso-seccion { margin: 12px 20px; }
+
+    /* Las rayas entre cifras son una sombra de 1 px a la izquierda y arriba de cada una: salen bien
+       en un renglón o en varios, sin pintar las casillas vacías del último. La tarjeta recorta las de
+       los bordes. */
+    :host .tablero-card .kpi-grid.cifras { gap: 0; margin: 0; }
+    :host .tablero-card .kpi-grid.cifras > * {
+      position: relative;
+      box-shadow: -1px 0 0 var(--mat-sys-outline-variant), 0 -1px 0 var(--mat-sys-outline-variant);
+    }
+    :host .tablero-card .kpi-enlace { border-radius: 0; }
+    :host .tablero-card .total-card {
+      height: 100%;
+      padding: 16px 20px 18px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      transition: background-color 0.15s ease;
+    }
+    :host .tablero-card .kpi-enlace:hover .total-card,
+    :host .tablero-card .kpi-enlace:focus-visible .total-card { background: var(--mat-sys-surface-container-low); }
+    :host .tablero-card .kpi-enlace:focus-visible { outline-offset: -2px; }
+    :host .tablero-card .total-card.cifra-final { background: var(--mat-sys-surface-container-low); }
+    .valor.positiva { color: #2e7d32; }
+    .valor.pendiente { color: #b26a00; }
+    :host-context(html.dark) .valor.positiva { color: #81c784; }
+    :host-context(html.dark) .valor.pendiente { color: #ffb74d; }
+
+    /* La explicación plegada cierra la tarjeta, con una raya encima. */
+    :host .tablero-card > .explicacion-cifras {
+      margin: 0;
+      padding: 6px 20px 8px;
+      border-top: 1px solid var(--mat-sys-outline-variant);
+    }
+
+    @media (min-width: 1180px) {
+      /* El signo de la cuenta (+ − =) en una bolita sobre la raya, a la altura de la cifra. Es
+         adorno: el lector de pantalla no lo lee. */
+      :host .tablero-card .kpi-grid.cifras > [data-op]::before {
+        content: attr(data-op) / '';
+        position: absolute;
+        z-index: 1;
+        top: 52px;
+        left: 0;
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        box-sizing: border-box;
+        border: 1px solid var(--mat-sys-outline-variant);
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+        font-size: 0.95rem;
+        font-weight: 600;
+        line-height: 1;
+        color: var(--mat-sys-on-surface-variant);
+        background: var(--mat-sys-surface);
+      }
+    }
+
+    /* Entre la tableta y el PC angosto las cifras no caben en un renglón: la del resultado va sola y
+       a lo ancho, debajo de las demás, en vez de quedar en un renglón con un hueco al lado. */
+    @media (min-width: 701px) and (max-width: 1179.98px) {
+      :host .tablero-card .kpi-grid.cifras > .cifra-final { grid-column: 1 / -1; }
+    }
+
+    /* — indicadores, gráficas y clientes — */
+    :host .indicadores-card { padding: 0; }
+    .cuerpo-indicadores { padding: 8px 20px 10px; }
+    :host .chart-card { padding: 16px 20px 18px; border-radius: 16px; }
+    :host .chart-card h3 { font-size: 1rem; }
+    @media (min-width: 701px) {
+      :host .clientes-card { padding: 0; border-radius: 16px; overflow: hidden; }
+      :host .clientes-card h3 {
+        margin: 0;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--mat-sys-outline-variant);
+        font-size: 1rem;
+      }
+      :host .clientes-card th.mat-mdc-header-cell { background: var(--mat-sys-surface-container-low); }
+      :host .clientes-card .mat-column-cliente { padding-left: 20px; }
+      :host .clientes-card .mat-column-saldo { padding-right: 20px; }
+      :host .clientes-card tr.mat-mdc-footer-row td { background: var(--mat-sys-surface-container-low); }
+    }
+
+    /* — celular: las cifras en casillas claras dentro de la tarjeta, sin rayas ni signos — */
+    @media (max-width: 700px) {
+      .tablero-card,
+      :host .indicadores-card { margin-bottom: 16px; }
+      .tablero-card > .tablero-cabeza,
+      .tablero-card > .seccion-header,
+      :host .indicadores-card > .tablero-cabeza { min-height: 0; padding: 10px 14px; }
+      .tablero-card > .seccion-header .enlace-seccion { margin-right: -10px; }
+      :host .tablero-card .kpi-grid.cifras { gap: 8px; padding: 12px 14px 14px; }
+      :host .tablero-card .kpi-grid.cifras > * { box-shadow: none; }
+      :host .tablero-card .kpi-enlace { border-radius: 12px; }
+      :host .tablero-card .total-card { padding: 10px 12px; border-radius: 12px; background: var(--mat-sys-surface-container-low); }
+      :host .tablero-card .total-card.cifra-final { background: var(--mat-sys-surface-container); }
+      :host .tablero-card > .explicacion-cifras { padding: 4px 14px 6px; }
+      .tablero-card > .aviso-seccion { margin: 12px 14px; }
+      .cuerpo-indicadores { padding: 2px 14px 10px; }
+      :host .chart-card { padding: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      :host .tablero-card .total-card { transition: none; }
+    }
   `],
 })
 export class TransporteResumenPage implements OnInit {
@@ -1072,6 +1223,10 @@ export class TransporteResumenPage implements OnInit {
 
   negativo(valor: Monto): boolean {
     return centavos(aNumero(valor)) < 0;
+  }
+
+  esCero(valor: Monto): boolean {
+    return centavos(aNumero(valor)) === 0;
   }
 
   nombreCliente(cliente: ClienteAnalisis): string {
