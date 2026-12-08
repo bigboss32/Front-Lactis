@@ -310,6 +310,21 @@ describe('TransporteResumenPage', () => {
       (c) => limpio(c.querySelector('h3')?.textContent ?? null) === titulo,
     );
 
+  /** La tarjeta «¿En qué se fue la plata?». */
+  const seccionGastos = (): HTMLElement | null => fixture.nativeElement.querySelector('.tablero-gastos');
+
+  /**
+   * Cada renglón de la tabla de rubros: [nombre (y « · nota» si la tiene), valor, parte del total].
+   * El nombre y la nota se leen por separado: Angular quita el espacio entre elementos.
+   */
+  const rubros = (): string[][] =>
+    (Array.from(seccionGastos()?.querySelectorAll('.tabla-rubros tbody tr') ?? []) as HTMLElement[]).map((tr) => {
+      const [, valor, pct] = Array.from(tr.querySelectorAll('td')).map((td) => limpio(td.textContent));
+      const nombre = limpio(tr.querySelector('.nombre-rubro')?.textContent ?? null);
+      const nota = tr.querySelector('.nota-rubro');
+      return [nota ? `${nombre} · ${limpio(nota.textContent)}` : nombre, valor, pct];
+    });
+
   const filtroVehiculo = (): Element | null => fixture.nativeElement.querySelector('.page-toolbar mat-select');
 
   const botonReintentar = (): HTMLButtonElement | undefined =>
@@ -875,16 +890,143 @@ describe('TransporteResumenPage', () => {
     });
   });
 
-  describe('gráficas del período', () => {
-    it('con datos dibuja la serie por mes y la dona de los gastos del vehículo', async () => {
+  describe('¿en qué se fue la plata?', () => {
+    it('cada rubro en su renglón, del más grande al más chico, con su parte del total', async () => {
       await armar();
-      expect(grafica('Fletes, gastos y utilidad por mes')?.querySelector('app-chart')).not.toBeNull();
-      expect(grafica('Gastos del vehículo por categoría')?.querySelector('app-chart')).not.toBeNull();
+      // Combustible 200.000 + Peajes 100.000 + Pago 100.000 + Mantenimientos 50.000 + Documentos 50.000
+      // = 500.000; la multa en $ 0 no se nombra.
+      expect(rubros()).toEqual([
+        ['Combustible', '$ 200.000', '40 %'],
+        ['Peajes', '$ 100.000', '20 %'],
+        ['Pago a conductores', '$ 100.000', '20 %'],
+        ['Mantenimientos · Del vehículo, no de un viaje', '$ 50.000', '10 %'],
+        ['Documentos · SOAT, tecnomecánica y demás', '$ 50.000', '10 %'],
+      ]);
+      expect(texto()).not.toContain('Multa');
+    });
+
+    it('el pie es «Gastos del período» con la misma cifra de la tarjeta, y los renglones la suman exacto', async () => {
+      await armar();
+      const pie = Array.from(seccionGastos()!.querySelectorAll('tfoot td')).map((td) => limpio(td.textContent));
+      expect(pie.slice(0, 2)).toEqual(['Gastos del período', tarjeta('Gastos del período')!]);
+      expect(componente.rubrosCuadran()).toBeTrue();
+      expect(seccionGastos()!.querySelector('.no-cuadra-rubros')).toBeNull();
+    });
+
+    it('un mantenimiento de $ 1.000.000 se ve como el rubro más grande, con enlace a su pantalla', async () => {
+      await armar((v) => {
+        v.respuesta = of(
+          resumen({
+            gastos_por_categoria: { combustible: '335006', multa: '200000' },
+            total_gastos: '535006',
+            total_pago_conductores: '0',
+            total_mantenimientos: '1000000',
+            total_documentos: '0',
+          }),
+        );
+      });
+      expect(rubros()[0]).toEqual(['Mantenimientos · Del vehículo, no de un viaje', '$ 1.000.000', '65 %']);
+      const enlace = seccionGastos()!.querySelector('tbody tr a') as HTMLAnchorElement;
+      expect(limpio(enlace.textContent)).toBe('Mantenimientos');
+      expect(enlace.getAttribute('href')).toBe('/transporte/mantenimiento');
+      expect(tarjeta('Gastos del período')).toBe('$ 1.535.006');
+    });
+
+    it('la dona dibuja los mismos renglones, en el mismo orden y sin leyenda (la tabla la explica)', async () => {
+      await armar();
+      const datos = componente.gastosChart();
+      expect(datos.labels).toEqual(['Combustible', 'Peajes', 'Pago a conductores', 'Mantenimientos', 'Documentos']);
+      expect(datos.datasets[0].data).toEqual([200000, 100000, 100000, 50000, 50000]);
+      expect(componente.opcionesDona.plugins?.legend?.display).toBeFalse();
+    });
+
+    it('un rubro muy chico dice «menos de 1 %», no «0 %»', async () => {
+      await armar((v) => {
+        v.respuesta = of(
+          resumen({
+            gastos_por_categoria: { combustible: '999000', peajes: '1000' },
+            total_gastos: '1000000',
+            total_pago_conductores: '0',
+            total_mantenimientos: '0',
+            total_documentos: '0',
+          }),
+        );
+      });
+      expect(rubros()).toEqual([
+        ['Combustible', '$ 999.000', '100 %'],
+        ['Peajes', '$ 1.000', 'menos de 1 %'],
+      ]);
+    });
+
+    it('si las categorías no suman los gastos del vehículo, lo dice en vez de callarlo', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen({ total_gastos: '300001' }));
+      });
+      expect(seccionGastos()!.querySelector('.no-cuadra-rubros')).not.toBeNull();
+    });
+
+    it('sin gastos en el período lo dice, sin tabla ni dona vacías', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen(PERIODO_VACIO));
+      });
+      expect(limpio(seccionGastos()!.textContent)).toContain('Sin gastos en el período');
+      expect(seccionGastos()!.querySelector('table')).toBeNull();
+      expect(seccionGastos()!.querySelector('app-chart')).toBeNull();
+    });
+  });
+
+  describe('lo que no tiene nada que decir no se pinta', () => {
+    it('sin queso de la quesera no hay tarjeta en $ 0, y la cuenta sigue cuadrando', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen({ ingresos_internos: '0', total_ingresos: '1000000', utilidad_neta: '500000' }));
+      });
+      expect(tarjetaDe('Queso de la quesera')).toBeUndefined();
+      const signos = (
+        Array.from(fixture.nativeElement.querySelectorAll('.tablero-card:first-of-type .kpi-grid > *')) as HTMLElement[]
+      ).map((el) => el.getAttribute('data-op'));
+      expect(signos).toEqual([null, null, '−', '=']);
+      // 1.000.000 − 500.000 = 500.000.
+      expect(tarjeta('Fletes de clientes')).toBe('$ 1.000.000');
+      expect(tarjeta('Gastos del período')).toBe('$ 500.000');
+      expect(tarjeta('Utilidad del período')).toBe('$ 500.000');
+    });
+  });
+
+  describe('la utilidad de cada viaje y lo que no es de un viaje', () => {
+    const nota = (): string | null => {
+      const p = grafica('Utilidad de cada viaje')?.querySelector('.nota-fuera-de-viajes');
+      return p ? limpio(p.textContent) : null;
+    };
+
+    it('dice que los mantenimientos y documentos del período no salen en las barras pero sí restan', async () => {
+      await armar();
+      expect(nota()).toBe(
+        'info Los mantenimientos y documentos del período ($ 100.000) y los gastos generales del vehículo no son de ningún viaje: no salen en estas barras, pero sí restan en la utilidad del período.',
+      );
+    });
+
+    it('sin mantenimientos ni documentos no hay nota', async () => {
+      await armar((v) => {
+        v.respuesta = of(resumen({ total_mantenimientos: '0', total_documentos: '0' }));
+      });
+      expect(grafica('Utilidad de cada viaje')).toBeDefined();
+      expect(nota()).toBeNull();
+    });
+  });
+
+  describe('gráficas del período', () => {
+    it('con datos dibuja la serie por mes a lo ancho; la dona de los gastos vive con su tabla', async () => {
+      await armar();
+      const serie = grafica('Fletes, gastos y utilidad por mes')!;
+      expect(serie.querySelector('app-chart')).not.toBeNull();
+      expect(serie.classList).toContain('ancho');
+      // La dona vieja (solo gastos del vehículo) ya no está.
+      expect(grafica('Gastos del vehículo por categoría')).toBeUndefined();
       // El lienzo no se lee con lector de pantalla: cada gráfica dice qué dibuja.
-      for (const titulo of ['Fletes, gastos y utilidad por mes', 'Gastos del vehículo por categoría']) {
-        const envoltura = grafica(titulo)!.querySelector('app-chart')!.closest('[role="img"]');
-        expect(envoltura?.getAttribute('aria-label')).toBeTruthy();
-      }
+      expect(serie.querySelector('[role="img"]')?.getAttribute('aria-label')).toBeTruthy();
+      expect(seccionGastos()!.querySelector('.dona-gastos[role="img"]')?.getAttribute('aria-label')).toBe(
+        'Dona con los gastos del período repartidos por rubro',
+      );
     });
 
     it('con todo en $ 0 no dibuja ejes vacíos: dice que no hay datos, en una sola tarjeta', async () => {
@@ -1045,7 +1187,9 @@ describe('TransporteResumenPage', () => {
     it('cada grupo va en su tarjeta con el título adentro, las cifras llevan el signo de la cuenta y la utilidad positiva va en verde', async () => {
       await armar();
       const tarjetas = Array.from(fixture.nativeElement.querySelectorAll('.tablero-card')) as HTMLElement[];
-      expect(tarjetas.length).toBe(2);
+      // Las cifras del período, en qué se fue la plata y la caja.
+      expect(tarjetas.length).toBe(3);
+      expect(limpio(tarjetas[1].querySelector('h2')!.textContent)).toBe('¿En qué se fue la plata?');
       expect(limpio(tarjetas[0].querySelector('h2')!.textContent)).toBe('Fletes, gastos y utilidad del período');
       expect(tarjetas[0].querySelector('details.explicacion-cifras')).not.toBeNull();
       const signos = (Array.from(tarjetas[0].querySelectorAll('.kpi-grid > *')) as HTMLElement[]).map((el) =>
@@ -1057,8 +1201,8 @@ describe('TransporteResumenPage', () => {
       expect(limpio(utilidad.textContent)).toBe('$ 700.000');
       expect(utilidad.classList).toContain('positiva');
       expect(utilidad.classList).not.toContain('negativa');
-      // La caja: el encabezado con su enlace, dentro de la segunda tarjeta.
-      expect(tarjetas[1].querySelector('.seccion-header a[href="/transporte/caja"]')).not.toBeNull();
+      // La caja: el encabezado con su enlace, dentro de la tercera tarjeta.
+      expect(tarjetas[2].querySelector('.seccion-header a[href="/transporte/caja"]')).not.toBeNull();
       // Indicadores: el título dentro de su tarjeta.
       expect(limpio(fixture.nativeElement.querySelector('.indicadores-card h2')?.textContent ?? null)).toBe(
         'Indicadores del período',
@@ -1108,9 +1252,6 @@ describe('TransporteResumenPage', () => {
       const serie = grafica('Fletes, gastos y utilidad por mes')!;
       expect(serie.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
         'Barras de cada mes con los fletes, los gastos y la utilidad',
-      );
-      expect(limpio(grafica('Gastos del vehículo por categoría')!.querySelector('.chart-sub')?.textContent ?? null)).toBe(
-        'No incluye pago a conductores, mantenimientos ni documentos',
       );
       const clientes = grafica('Lo cobrado y lo por cobrar de cada cliente')!;
       expect(limpio(clientes.querySelector('.chart-sub')?.textContent ?? null)).toBe(

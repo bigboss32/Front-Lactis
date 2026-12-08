@@ -71,7 +71,19 @@ export interface RubroDeGasto {
   valor: number;
 }
 
-/** Un renglón de la lista de indicadores: «nombre …… valor» y, si no hay cifra, por qué. */
+/** Un renglón de «¿En qué se fue la plata?». */
+export interface RubroDelPeriodo extends RubroDeGasto {
+  /** Pantalla donde se ven sus gastos, o null si no hay una sola. */
+  ruta: string | null;
+  /** Una aclaración corta bajo el nombre, o null. */
+  nota: string | null;
+  /** «58 %», «menos de 1 %». */
+  porcentaje: string;
+  /** Largo de su barra (0–100), relativo al rubro más grande. */
+  ancho: number;
+}
+
+/** Un renglón de la lista de indicadores:«nombre …… valor» y, si no hay cifra, por qué. */
 export interface FilaIndicador {
   nombre: string;
   /** Ya formateado: «25,6 %», «$ 1.500», o «—» cuando no se puede calcular. */
@@ -173,11 +185,15 @@ export interface FilaIndicador {
             <p class="valor">{{ r.ingresos_terceros | money: true }}</p>
           </mat-card>
 
-          <mat-card class="total-card" data-op="+">
-            <p class="titulo">Queso de la quesera</p>
-            <p class="valor">{{ r.ingresos_internos | money: true }}</p>
-            <p class="sub">No se cobra; cuenta en la utilidad</p>
-          </mat-card>
+          <!-- Solo si hubo queso de la quesera: un «$ 0» aquí no dice nada y quita sitio a las
+               cifras que sí cuentan. La cuenta (fletes − gastos = utilidad) sigue cuadrando. -->
+          @if (!esCero(r.ingresos_internos)) {
+            <mat-card class="total-card" data-op="+">
+              <p class="titulo">Queso de la quesera</p>
+              <p class="valor">{{ r.ingresos_internos | money: true }}</p>
+              <p class="sub">No se cobra; cuenta en la utilidad</p>
+            </mat-card>
+          }
 
           <!-- Solo los rubros con plata: un «Documentos $ 0» no dice nada. El total sale de esos
                mismos rubros, así que lo que se lee abajo suma exacto la cifra grande. Con nombres
@@ -227,6 +243,71 @@ export interface FilaIndicador {
             curso; no cuenta los anulados.
           </p>
         </details>
+        </section>
+
+        <!-- ------------------------------------------------ en qué se fue la plata -->
+        <!-- Cada rubro de «Gastos del período» en su renglón, del más grande al más chico, con su
+             parte del total: las categorías de los gastos (de los viajes y generales, también los
+             pagados con viáticos), el pago a los conductores, los mantenimientos y los documentos.
+             Los renglones suman EXACTO la cifra de la tarjeta (el pie es esa misma cifra) y la dona
+             dibuja los mismos renglones. Un mantenimiento de $ 1.000.000 se ve aquí, no escondido en
+             una línea gris. -->
+        <section class="tablero-card tablero-gastos">
+          <div class="tablero-cabeza">
+            <h2 class="titulo-seccion">¿En qué se fue la plata?</h2>
+          </div>
+          @if (rubrosDelPeriodo().length === 0) {
+            <p class="sin-gastos">Sin gastos en el período</p>
+          } @else {
+            <div class="cuerpo-gastos">
+              <table class="tabla-rubros">
+                <thead>
+                  <tr>
+                    <th scope="col">Rubro</th>
+                    <th scope="col" class="num">Valor</th>
+                    <th scope="col" class="num">Del total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (fila of rubrosDelPeriodo(); track fila.etiqueta; let i = $index) {
+                    <tr>
+                      <td class="rubro">
+                        <span class="nombre-rubro">
+                          <span class="punto" [style.background]="colorDe(i)" aria-hidden="true"></span>
+                          @if (fila.ruta) {
+                            <a [routerLink]="fila.ruta">{{ fila.etiqueta }}</a>
+                          } @else {
+                            {{ fila.etiqueta }}
+                          }
+                        </span>
+                        @if (fila.nota) {
+                          <span class="nota-rubro">{{ fila.nota }}</span>
+                        }
+                        <span class="barra-rubro" aria-hidden="true">
+                          <span [style.width.%]="fila.ancho" [style.background]="colorDe(i)"></span>
+                        </span>
+                      </td>
+                      <td class="num cifra-rubro">{{ fila.valor | money: true }}</td>
+                      <td class="num pct">{{ fila.porcentaje }}</td>
+                    </tr>
+                  }
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td>Gastos del período</td>
+                    <td class="num">{{ gastos().total | money: true }}</td>
+                    <td class="num pct"></td>
+                  </tr>
+                </tfoot>
+              </table>
+              <div class="dona-gastos" role="img" aria-label="Dona con los gastos del período repartidos por rubro">
+                <app-chart type="doughnut" [data]="gastosChart()" [options]="opcionesDona" [style.--alto-grafica]="altoDona()" />
+              </div>
+            </div>
+            @if (!rubrosCuadran()) {
+              <p class="no-cuadra-kpi no-cuadra-rubros" role="alert">No cuadra: los rubros no suman los gastos del período. Avise para revisarlo.</p>
+            }
+          }
         </section>
 
         <!-- ------------------------------------------------ la caja de la turbo -->
@@ -426,10 +507,10 @@ export interface FilaIndicador {
 
         <!-- --------------------------------------------------- gráficas del período -->
         <!-- Una gráfica sin nada que dibujar dice que no hay datos en vez de pintar ejes vacíos de
-             $ 0 a $ 1. Sin fletes ni gastos tampoco hay gastos del vehículo: queda una sola
-             tarjeta a lo ancho en vez de dos que dicen lo mismo. -->
+             $ 0 a $ 1. La dona de los gastos vive en «¿En qué se fue la plata?», con todos los
+             rubros: la serie por mes va sola, a lo ancho. -->
         <div class="chart-grid">
-          <mat-card class="chart-card" [class.ancho]="!mostrarDona()">
+          <mat-card class="chart-card ancho">
             <h3>Fletes, gastos y utilidad por mes</h3>
             @if (serieConDatos()) {
               <div role="img" aria-label="Barras de cada mes con los fletes, los gastos y la utilidad">
@@ -439,20 +520,6 @@ export interface FilaIndicador {
               <p class="sin-datos">Sin fletes ni gastos en el período</p>
             }
           </mat-card>
-
-          @if (mostrarDona()) {
-            <mat-card class="chart-card">
-              <h3>Gastos del vehículo por categoría</h3>
-              <p class="chart-sub">No incluye pago a conductores, mantenimientos ni documentos</p>
-              @if (categoriasConGasto().length > 0) {
-                <div role="img" aria-label="Dona con los gastos del vehículo repartidos por categoría">
-                  <app-chart type="doughnut" [data]="gastosChart()" [options]="opcionesDona" [style.--alto-grafica]="altoDona()" />
-                </div>
-              } @else {
-                <p class="sin-datos">Sin gastos del vehículo en el período</p>
-              }
-            </mat-card>
-          }
         </div>
 
         <!-- ------------------------------------------- por viaje, ruta y cliente -->
@@ -469,6 +536,18 @@ export interface FilaIndicador {
                     {{ utilidadViajes().omitidos }} anteriores están en la lista de viajes.
                   }
                 </p>
+                <!-- Cada barra es el viaje con SUS gastos. Lo que no es de un viaje no sale aquí, y
+                     sin decirlo los viajes se leían ganando más de lo que dejó el período. -->
+                @if (fueraDeLosViajes() !== 0) {
+                  <p class="nota-fuera-de-viajes">
+                    <mat-icon aria-hidden="true">info</mat-icon>
+                    <span>
+                      Los mantenimientos y documentos del período ({{ fueraDeLosViajes() | money: true }}) y los
+                      gastos generales del vehículo no son de ningún viaje: no salen en estas barras, pero sí
+                      restan en la utilidad del período.
+                    </span>
+                  </p>
+                }
                 <div role="img" aria-label="Barras con la utilidad de cada viaje, en rojo los que perdieron">
                   <app-chart type="bar" [data]="utilidadViajes().datos" [options]="opcionesUtilidad" />
                 </div>
@@ -1034,6 +1113,94 @@ export interface FilaIndicador {
     @media (prefers-reduced-motion: reduce) {
       :host .tablero-card .total-card { transition: none; }
     }
+  `, `
+    /* ================================================ ¿En qué se fue la plata? (dic 2026)
+       La tabla de rubros a la izquierda y la dona a la derecha (en el PC); en la tableta y el
+       celular, la dona debajo. Cada rubro lleva su color (punto, barra y tajada). */
+    .cuerpo-gastos {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+      gap: 24px;
+      align-items: center;
+      padding: 8px 20px 16px;
+    }
+    .tabla-rubros {
+      width: 100%;
+      border-collapse: collapse;
+      font-variant-numeric: tabular-nums;
+    }
+    .tabla-rubros th {
+      padding: 8px 6px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      text-align: left;
+      color: var(--mat-sys-on-surface-variant);
+      border-bottom: 1px solid var(--mat-sys-outline-variant);
+    }
+    .tabla-rubros td {
+      padding: 10px 6px 8px;
+      vertical-align: top;
+      border-bottom: 1px solid var(--mat-sys-outline-variant);
+    }
+    .tabla-rubros .num { text-align: right; white-space: nowrap; }
+    .tabla-rubros .cifra-rubro { font-weight: 600; }
+    .tabla-rubros .pct { width: 1%; padding-left: 16px; color: var(--mat-sys-on-surface-variant); font-size: 0.85rem; }
+    .tabla-rubros tfoot td {
+      border-bottom: 0;
+      font-weight: 600;
+      background: var(--mat-sys-surface-container-low);
+    }
+    .nombre-rubro { display: inline-flex; align-items: center; gap: 8px; }
+    .nombre-rubro a { color: var(--mat-sys-primary); }
+    .punto { flex-shrink: 0; width: 10px; height: 10px; border-radius: 50%; }
+    .nota-rubro {
+      display: block;
+      margin: 2px 0 0 18px;
+      font-size: 0.75rem;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .barra-rubro {
+      display: block;
+      height: 4px;
+      margin: 6px 0 0 18px;
+      border-radius: 2px;
+      background: var(--mat-sys-surface-container-high);
+      overflow: hidden;
+    }
+    .barra-rubro > span { display: block; height: 100%; border-radius: 2px; }
+    .sin-gastos {
+      margin: 0;
+      padding: 28px 20px;
+      text-align: center;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .no-cuadra-rubros { margin: 0 20px 16px; }
+
+    /* La nota bajo «Utilidad de cada viaje»: lo que no es de un viaje no sale en las barras. */
+    .nota-fuera-de-viajes {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 0 0 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      background: var(--mat-sys-surface-container-low);
+      color: var(--mat-sys-on-surface-variant);
+
+      mat-icon { flex-shrink: 0; width: 18px; height: 18px; font-size: 18px; }
+    }
+
+    @media (max-width: 900px) {
+      .cuerpo-gastos { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      .dona-gastos { max-width: 280px; width: 100%; justify-self: center; }
+    }
+    @media (max-width: 700px) {
+      .cuerpo-gastos { padding: 4px 14px 14px; }
+      .tabla-rubros .pct { padding-left: 8px; }
+      .no-cuadra-rubros { margin: 0 14px 14px; }
+      .sin-gastos { padding: 20px 14px; }
+    }
   `],
 })
 export class TransporteResumenPage implements OnInit {
@@ -1483,27 +1650,77 @@ export class TransporteResumenPage implements OnInit {
     };
   });
 
-  /** Categorías con gasto en el período (la dona no pinta tajadas en cero). */
-  readonly categoriasConGasto = computed<[string, Monto][]>(() =>
-    Object.entries(this.resumen()?.gastos_por_categoria ?? {}).filter(
-      ([, valor]) => Number(valor) > 0,
-    ),
-  );
+  /**
+   * «¿En qué se fue la plata?»: cada rubro de «Gastos del período» con plata, del más grande al más
+   * chico. Las categorías salen de los gastos del vehículo (de los viajes y generales; su suma es
+   * «Gastos del vehículo»), y al lado van el pago a los conductores, los mantenimientos y los
+   * documentos. Sin rubros en $ 0: no cambian la suma.
+   */
+  readonly rubrosDelPeriodo = computed<RubroDelPeriodo[]>(() => {
+    const r = this.resumen();
+    if (!r) return [];
+    const categorias = Object.entries(r.gastos_por_categoria ?? {}).map(([categoria, valor]) => ({
+      etiqueta: ETIQUETAS_CATEGORIA_GASTO[categoria] ?? categoria,
+      valor: aNumero(valor),
+      ruta: null,
+      nota: null,
+    }));
+    const filas = [
+      ...categorias,
+      { etiqueta: 'Pago a conductores', valor: aNumero(r.total_pago_conductores), ruta: null, nota: null },
+      {
+        etiqueta: 'Mantenimientos',
+        valor: aNumero(r.total_mantenimientos),
+        ruta: '/transporte/mantenimiento',
+        nota: 'Del vehículo, no de un viaje',
+      },
+      {
+        etiqueta: 'Documentos',
+        valor: aNumero(r.total_documentos),
+        ruta: '/transporte/mantenimiento',
+        nota: 'SOAT, tecnomecánica y demás',
+      },
+    ].filter((fila) => centavos(fila.valor) !== 0);
+    filas.sort((a, b) => centavos(b.valor) - centavos(a.valor));
+    const total = this.gastos().total;
+    const mayor = filas.length > 0 ? Math.abs(filas[0].valor) : 0;
+    return filas.map((fila) => ({
+      ...fila,
+      porcentaje: textoParticipacion(fila.valor, total),
+      ancho: mayor > 0 ? Math.max(0, Math.min(100, (fila.valor / mayor) * 100)) : 0,
+    }));
+  });
 
   /**
-   * La dona va al lado de la serie mensual. Si el período no tiene ni fletes ni gastos, tampoco
-   * hay gastos del vehículo: se deja solo el «Sin fletes ni gastos» a lo ancho.
+   * ¿Los renglones suman exacto «Gastos del período»? Las categorías vienen aparte del total de los
+   * gastos del vehículo: si el servidor las mandara descuadradas, se dice en vez de callarlo.
    */
-  readonly mostrarDona = computed(() => this.serieConDatos() || this.categoriasConGasto().length > 0);
+  readonly rubrosCuadran = computed(
+    () =>
+      centavos(sumarMontos(this.rubrosDelPeriodo().map((fila) => fila.valor))) ===
+      centavos(this.gastos().total),
+  );
 
+  /** Mantenimientos + documentos del período: no son de un viaje, así que no salen en sus barras. */
+  readonly fueraDeLosViajes = computed(() => {
+    const r = this.resumen();
+    return r ? sumarMontos([r.total_mantenimientos, r.total_documentos]) : 0;
+  });
+
+  /** El color de un rubro: el mismo en su punto, su barra y su tajada de la dona. */
+  colorDe(indice: number): string {
+    return CHART_COLORS[indice % CHART_COLORS.length];
+  }
+
+  /** La dona dibuja los mismos renglones de la tabla, en el mismo orden y color. */
   readonly gastosChart = computed<ChartData<'doughnut'>>(() => {
-    const filas = this.categoriasConGasto();
+    const filas = this.rubrosDelPeriodo();
     return {
-      labels: filas.map(([categoria]) => ETIQUETAS_CATEGORIA_GASTO[categoria] ?? categoria),
+      labels: filas.map((fila) => fila.etiqueta),
       datasets: [
         {
-          data: filas.map(([, valor]) => Number(valor)),
-          backgroundColor: CHART_COLORS,
+          data: filas.map((fila) => fila.valor),
+          backgroundColor: filas.map((_, i) => this.colorDe(i)),
         },
       ],
     };
@@ -1539,9 +1756,10 @@ export class TransporteResumenPage implements OnInit {
     },
   };
 
+  // La tabla de al lado ya dice cada rubro con su color: la leyenda de la dona sobraría.
   readonly opcionesDona: ChartOptions = {
     plugins: {
-      legend: { position: 'bottom' },
+      legend: { display: false },
       tooltip: {
         callbacks: {
           label: (c) => `${c.label}: $ ${Number(c.parsed).toLocaleString('es-CO')}`,
@@ -1560,10 +1778,19 @@ export class TransporteResumenPage implements OnInit {
   // `.pagina-transporte app-chart .lienzo` dentro de la media query del celular.
   readonly altoRutas = computed(() => altoDeBarras(this.rutasChart().labels?.length ?? 0, false));
   readonly altoClientes = computed(() => altoDeBarras(this.clientesChart().labels?.length ?? 0, true));
-  // La dona deja sitio a la leyenda (de a dos o tres por renglón): con muchas categorías, más alto.
-  readonly altoDona = computed(
-    () => `${Math.min(420, Math.max(280, 220 + Math.ceil(this.categoriasConGasto().length / 2) * 26))}px`,
-  );
+  // La dona va sin leyenda (la tabla la explica): un alto fijo y moderado.
+  readonly altoDona = computed(() => '240px');
+}
+
+/**
+ * La parte de un rubro en el total, para leer de un vistazo: «58 %», «menos de 1 %» si es poquito
+ * (un «0 %» diría que no hay nada), «—» si no hay total que repartir.
+ */
+export function textoParticipacion(valor: number, total: number): string {
+  if (centavos(total) <= 0) return '—';
+  const pct = (valor / total) * 100;
+  if (pct > 0 && pct < 1) return 'menos de 1 %';
+  return `${Math.round(pct).toLocaleString('es-CO')} %`;
 }
 
 /** Las mismas opciones sin leyenda. */
