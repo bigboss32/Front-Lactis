@@ -60,48 +60,112 @@
     </div>
   }
 
-  <!-- En el celular solo se ve el buscador y el botón «Filtros» (con cuántos hay puestos); el resto
-       se despliega al tocarlo. En escritorio todo va a la vista (.filtros-extra no genera caja propia). -->
-  <div class="page-toolbar filtros-plegables" [class.filtros-abiertos]="filtrosAbiertos()">
-    <mat-form-field subscriptSizing="dynamic" class="campo-buscar">
-      <mat-label>Buscar</mat-label>
-      <input matInput [formControl]="buscar" placeholder="Origen, destino, conductor…" />
-      @if (buscar.value) {
-        <button matSuffix mat-icon-button aria-label="Limpiar" (click)="buscar.setValue('')">
-          <mat-icon>close</mat-icon>
-        </button>
-      } @else {
-        <mat-icon matSuffix>search</mat-icon>
-      }
-    </mat-form-field>
-    <button
-      mat-stroked-button
-      type="button"
-      class="btn-filtros"
-      [attr.aria-expanded]="filtrosAbiertos()"
-      aria-controls="filtros-viajes"
-      (click)="filtrosAbiertos.set(!filtrosAbiertos())"
-    >
-      <mat-icon>{{ filtrosAbiertos() ? 'expand_less' : 'tune' }}</mat-icon>
-      Filtros
-      @if (contarFiltros() > 0) {
-        <span class="contador-filtros" aria-label="{{ contarFiltros() }} filtros puestos">{{ contarFiltros() }}</span>
-      }
-    </button>
-    <div class="filtros-extra" id="filtros-viajes">
-      <!-- Sin el de vehículo, en el celular el estado va solo en su renglón y Desde/Hasta quedan juntas. -->
-      <mat-form-field subscriptSizing="dynamic" class="campo-estado" [class.ancho]="!mostrarFiltroVehiculo()">
-        <mat-label>Estado</mat-label>
-        <mat-select [formControl]="estado">
-          <mat-option [value]="null">Todos</mat-option>
-          <mat-option value="en_curso">En curso</mat-option>
-          <mat-option value="finalizado">Finalizado</mat-option>
-          <mat-option value="anulado">Anulado</mat-option>
-        </mat-select>
+  <!-- Los filtros a la vista, como botones: lo elegido se ve marcado (con ✓) y no hay que abrir una
+       lista para saber qué opciones hay. Las fechas: los rangos de siempre en un toque; «Otras fechas»
+       abre Desde/Hasta para cualquier otro. Debajo, en palabras, lo que se está viendo.
+       En el celular solo se ve el buscador y el botón «Filtros» (con cuántos hay puestos); el resto
+       se despliega al tocarlo. La línea de «Viendo…» sí queda a la vista: dice qué hay puesto. -->
+  <div class="page-toolbar filtros-plegables barra-viajes" [class.filtros-abiertos]="filtrosAbiertos()">
+    <div class="fila-buscar">
+      <mat-form-field subscriptSizing="dynamic" class="campo-buscar">
+        <mat-label>Buscar</mat-label>
+        <input matInput [formControl]="buscar" placeholder="Origen, destino, conductor…" />
+        @if (buscar.value) {
+          <button matSuffix mat-icon-button aria-label="Limpiar" (click)="buscar.setValue('')">
+            <mat-icon>close</mat-icon>
+          </button>
+        } @else {
+          <mat-icon matSuffix>search</mat-icon>
+        }
       </mat-form-field>
+      <button
+        mat-stroked-button
+        type="button"
+        class="btn-filtros"
+        [attr.aria-expanded]="filtrosAbiertos()"
+        aria-controls="filtros-viajes"
+        (click)="filtrosAbiertos.set(!filtrosAbiertos())"
+      >
+        <mat-icon>{{ filtrosAbiertos() ? 'expand_less' : 'tune' }}</mat-icon>
+        Filtros
+        @if (contarFiltros() > 0) {
+          <span class="contador-filtros" aria-label="{{ contarFiltros() }} filtros puestos">{{ contarFiltros() }}</span>
+        }
+      </button>
+    </div>
+
+    <div class="filtros-extra" id="filtros-viajes">
+      <div class="grupo-opciones ancho" role="group" aria-labelledby="rotulo-estado">
+        <span class="rotulo" id="rotulo-estado">Estado</span>
+        <div class="opciones">
+          @for (opcion of opcionesEstado; track opcion.etiqueta) {
+            <button
+              type="button"
+              class="opcion"
+              [class.activa]="estado.value === opcion.valor"
+              [attr.aria-pressed]="estado.value === opcion.valor"
+              (click)="elegirEstado(opcion.valor)"
+            >
+              @if (estado.value === opcion.valor) {
+                <mat-icon aria-hidden="true">check</mat-icon>
+              }
+              {{ opcion.etiqueta }}
+            </button>
+          }
+        </div>
+      </div>
+
+      <div class="grupo-opciones ancho" role="group" aria-labelledby="rotulo-salida">
+        <span class="rotulo" id="rotulo-salida">Salida</span>
+        <div class="opciones">
+          @for (opcion of opcionesPeriodo; track opcion.valor) {
+            <button
+              type="button"
+              class="opcion"
+              [class.activa]="periodoPuesto(opcion.valor)"
+              [attr.aria-pressed]="periodoPuesto(opcion.valor)"
+              (click)="elegirPeriodo(opcion.valor)"
+            >
+              @if (periodoPuesto(opcion.valor)) {
+                <mat-icon aria-hidden="true">check</mat-icon>
+              }
+              {{ opcion.etiqueta }}
+            </button>
+          }
+          <button
+            type="button"
+            class="opcion"
+            [class.activa]="periodoPuesto('otro')"
+            [attr.aria-expanded]="verFechas()"
+            aria-controls="fechas-a-mano"
+            (click)="abrirFechas()"
+          >
+            <mat-icon aria-hidden="true">{{ periodoPuesto('otro') ? 'check' : 'date_range' }}</mat-icon>
+            Otras fechas
+          </button>
+        </div>
+      </div>
+
+      @if (verFechas()) {
+        <div class="fechas-a-mano ancho" id="fechas-a-mano">
+          <mat-form-field subscriptSizing="dynamic" class="campo-fecha">
+            <mat-label>Desde</mat-label>
+            <input matInput [matDatepicker]="pDesde" (click)="pDesde.open()" [formControl]="desde" />
+            <mat-datepicker-toggle matSuffix [for]="pDesde" />
+            <mat-datepicker #pDesde />
+          </mat-form-field>
+          <mat-form-field subscriptSizing="dynamic" class="campo-fecha">
+            <mat-label>Hasta</mat-label>
+            <input matInput [matDatepicker]="pHasta" (click)="pHasta.open()" [formControl]="hasta" />
+            <mat-datepicker-toggle matSuffix [for]="pHasta" />
+            <mat-datepicker #pHasta />
+          </mat-form-field>
+        </div>
+      }
+
       <!-- Con un solo vehículo no hay qué elegir: el filtro sale con dos o más, o si quedó puesto. -->
       @if (mostrarFiltroVehiculo()) {
-        <mat-form-field subscriptSizing="dynamic" class="campo-vehiculo">
+        <mat-form-field subscriptSizing="dynamic" class="campo-vehiculo ancho">
           <mat-label>Vehículo</mat-label>
           <mat-select [formControl]="vehiculoId">
             <mat-option [value]="null">Todos</mat-option>
@@ -113,25 +177,17 @@
           </mat-select>
         </mat-form-field>
       }
-      <mat-form-field subscriptSizing="dynamic" class="campo-fecha">
-        <mat-label>Desde</mat-label>
-        <input matInput [matDatepicker]="pDesde" (click)="pDesde.open()" [formControl]="desde" />
-        <mat-datepicker-toggle matSuffix [for]="pDesde" />
-        <mat-datepicker #pDesde />
-      </mat-form-field>
-      <mat-form-field subscriptSizing="dynamic" class="campo-fecha">
-        <mat-label>Hasta</mat-label>
-        <input matInput [matDatepicker]="pHasta" (click)="pHasta.open()" [formControl]="hasta" />
-        <mat-datepicker-toggle matSuffix [for]="pHasta" />
-        <mat-datepicker #pHasta />
-      </mat-form-field>
-      <app-rango-fechas-rapido [desde]="desde" [hasta]="hasta" />
-      @if (contarFiltros() > 0 || buscar.value) {
-        <button mat-button type="button" class="btn-limpiar ancho" (click)="limpiarFiltros()">
+    </div>
+
+    @if (resumenFiltros(); as resumen) {
+      <div class="resumen-filtros ancho" role="status">
+        <mat-icon aria-hidden="true">filter_alt</mat-icon>
+        <span class="texto-resumen">Viendo viajes {{ resumen }}</span>
+        <button mat-button type="button" class="btn-limpiar" (click)="limpiarFiltros()">
           <mat-icon>filter_alt_off</mat-icon> Quitar filtros
         </button>
-      }
-    </div>
+      </div>
+    }
   </div>
 
   <mat-card class="table-card fichas alto-limitado">
@@ -156,7 +212,7 @@
                dentro del título y del renglón pequeño (.solo-celular), y sus casillas se ocultan. -->
           <ng-container matColumnDef="numero">
             <th mat-header-cell *matHeaderCellDef mat-sort-header>Nº</th>
-            <td mat-cell *matCellDef="let fila" class="f-oculta" [attr.data-label]="'Nº'">{{ fila.numero }}</td>
+            <td mat-cell *matCellDef="let fila" class="f-oculta" [attr.data-label]="'Nº'"><span class="num-viaje">{{ fila.numero }}</span></td>
           </ng-container>
 
           <ng-container matColumnDef="fecha_salida">
@@ -180,7 +236,7 @@
             <th mat-header-cell *matHeaderCellDef mat-sort-header>Ruta</th>
             <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Ruta'">
               <!-- El espacio tras el número va dentro del span: sin él un lector de pantalla leería «Nº 8Nápoles». -->
-              <span><span class="solo-celular num-ficha">Nº {{ fila.numero }} </span>{{ fila.origen }} → {{ fila.destino }}</span>
+              <span><span class="solo-celular num-ficha">Nº {{ fila.numero }} </span>{{ fila.origen }} <span class="flecha">→</span> {{ fila.destino }}</span>
             </td>
           </ng-container>
 
@@ -252,6 +308,7 @@
               *matCellDef="let fila"
               class="num f-tercio f-fuerte celda-utilidad"
               [class.negativa]="negativo(fila.utilidad)"
+              [class.positiva]="positivo(fila.utilidad)"
               [attr.data-label]="'Utilidad'"
             >
               {{ fila.utilidad | money }}

@@ -26,7 +26,7 @@ import { EstadoChip } from '../../shared/estado-chip';
 import { EstadoFiltrosService } from '../../shared/estado-filtros.service';
 import { PageHeader } from '../../shared/page-header';
 import { MoneyPipe, pesosExactos } from '../../shared/pipes';
-import { RangoFechasRapido } from '../../shared/rango-fechas-rapido';
+import { RangoRapido, rangoRapido } from '../../shared/rango-fechas-rapido';
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { comoFecha, dateToIso, hoyDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
@@ -47,7 +47,7 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
     MatInputModule, MatSelectModule, MatButtonModule, MatIconModule, MatMenuModule,
     MatProgressBarModule, MatTooltipModule, MatDatepickerModule,
     PageHeader, EstadoChip, MoneyPipe, HasPermissionDirective,
-    RangoFechasRapido, MatSortModule, RouterLink,
+    MatSortModule, RouterLink,
   ],
   templateUrl: './viaje-list.page.html',
   styles: [ESTILOS_CIFRAS, ESTILOS_TABLAS, ESTILOS_BARRA_FILTROS, `
@@ -116,22 +116,6 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       margin-bottom: 16px;
       font-size: 0.85rem;
       color: var(--mat-sys-on-surface-variant);
-    }
-
-    /* -------------------------------------------------------------------- filtros */
-    /* Desde una tablet parada (701 px) cada filtro a su medida: los cuatro campos caben en un renglón
-       y los rangos rápidos van debajo (con 260 px cada uno eran tres renglones). La hoja global los
-       apila por debajo de 900 px, pensando en barras con más filtros: aquí no hace falta. En el
-       celular los acomoda _transporte-movil.scss. */
-    @media (min-width: 701px) {
-      .page-toolbar .campo-buscar { flex: 0 1 250px; }
-      .page-toolbar .campo-estado { flex: 0 1 150px; }
-      .page-toolbar .campo-vehiculo { flex: 0 1 190px; }
-      .page-toolbar .campo-fecha { flex: 0 1 160px; }
-    }
-    @media (min-width: 701px) and (max-width: 900px) {
-      .page-toolbar { flex-direction: row; align-items: center; }
-      .page-toolbar .mat-mdc-form-field { width: auto; }
     }
 
     /* ---------------------------------------------------------------------- tabla */
@@ -233,6 +217,156 @@ import { ETIQUETAS_ESTADO_VIAJE, ViajesService } from './viajes.service';
       }
       .pagina-transporte .table-card.fichas td.mat-mdc-cell.col-acciones:empty { display: none; }
     }
+  `, `
+    /* ------------------------------------------------------- la tabla, más limpia */
+    /* Las rayas entre filas, suaves: con la raya clara de Material cada fila parecía una caja. */
+    .table-card { --mat-table-row-item-outline-color: var(--mat-sys-outline-variant); }
+
+    /* El resultado del viaje con color: verde si dejó plata, rojo si perdió (como en el Resumen).
+       «Por cobrar» en ámbar: es plata que falta, no un dato más. */
+    .celda-utilidad.positiva { color: #2e7d32; }
+    .nota-por-cobrar { color: #b26a00; }
+    :host-context(html.dark) .celda-utilidad.positiva { color: #81c784; }
+    :host-context(html.dark) .nota-por-cobrar { color: #ffb74d; }
+
+    @media (min-width: 701px) {
+      /* Encabezado como rótulo: pequeño, en mayúsculas y con fondo suave, para que no compita con
+         los datos. El fondo es opaco: el encabezado queda fijo y las filas pasan por debajo. */
+      .table-card th.mat-mdc-header-cell {
+        height: 44px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--mat-sys-on-surface-variant);
+        background: var(--mat-sys-surface-container-low);
+      }
+      /* Más aire arriba y abajo: las cifras con su nota debajo ya no se ven apretadas. */
+      .table-card td.mat-mdc-cell { padding-top: 10px; padding-bottom: 10px; }
+
+      /* La ruta es lo que se lee primero: más ancho y un punto más marcada. La fecha y la placa,
+         datos de apoyo, en gris. */
+      .table-card .mat-column-ruta { width: 26%; }
+      td[data-label='Ruta'] { font-weight: 500; }
+      .flecha { margin: 0 2px; color: var(--mat-sys-on-surface-variant); }
+      td[data-label='Salida'],
+      td[data-label='Vehículo'] { color: var(--mat-sys-on-surface-variant); }
+
+      /* El Nº en una pastilla: se ubica de un vistazo sin pesar como una cifra. */
+      .num-viaje {
+        display: inline-block;
+        min-width: 30px;
+        box-sizing: border-box;
+        padding: 2px 8px;
+        border-radius: 999px;
+        text-align: center;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--mat-sys-on-surface-variant);
+        background: var(--mat-sys-surface-container-high);
+      }
+
+      /* Las cifras un punto más marcadas que el texto; la utilidad, la que manda. */
+      .table-card td.num { font-weight: 500; }
+      .table-card td.celda-utilidad { font-weight: 600; }
+
+      /* El estado separado de la utilidad: pegados, «$ 3.586.994En curso» se leía de corrido. */
+      .table-card th.mat-column-estado,
+      .table-card td.mat-column-estado { padding-left: 24px; }
+    }
+
+    /* La papelera, todavía más discreta donde hay cursor: se aviva al pasar por la fila. */
+    @media (hover: hover) and (min-width: 701px) {
+      .table-card td.col-acciones button { opacity: 0.5; transition: opacity 0.15s ease; }
+      .table-card tr.mat-mdc-row:hover td.col-acciones button,
+      .table-card td.col-acciones button:focus-visible { opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .table-card td.col-acciones button { transition: none; }
+    }
+  `, `
+    /* ------------------------------------------------------ filtros como botones */
+    /* Cada opción es un botón a la vista; el elegido, relleno y con ✓. Mismo botón en el celular. */
+    .grupo-opciones { display: flex; align-items: center; gap: 12px; }
+    .rotulo {
+      flex: 0 0 56px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .opciones { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+    .opcion {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 32px;
+      padding: 0 14px;
+      box-sizing: border-box;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 16px;
+      background: transparent;
+      color: var(--mat-sys-on-surface);
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .opcion mat-icon { width: 18px; height: 18px; margin-left: -4px; font-size: 18px; }
+    .opcion:hover { background: color-mix(in srgb, var(--mat-sys-on-surface) 7%, transparent); }
+    .opcion:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: 2px; }
+    .opcion.activa {
+      border-color: transparent;
+      background: var(--mat-sys-secondary-container);
+      color: var(--mat-sys-on-secondary-container);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .opcion { transition: none; }
+    }
+
+    /* Lo que se está viendo, en palabras, con «Quitar filtros» a la mano. */
+    .resumen-filtros {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--mat-sys-outline-variant);
+      font-size: 0.85rem;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .resumen-filtros > mat-icon { flex: none; width: 18px; height: 18px; font-size: 18px; }
+    .texto-resumen { flex: 1 1 auto; min-width: 0; }
+    .resumen-filtros .btn-limpiar { flex: none; }
+
+    /* Escritorio y tablet: un renglón por filtro, los botones alineados tras su rótulo. */
+    @media (min-width: 701px) {
+      .page-toolbar.barra-viajes {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        padding: 12px 16px;
+      }
+      .barra-viajes .mat-mdc-form-field.mat-mdc-form-field { flex: none; width: auto; }
+      .fila-buscar { display: flex; align-items: center; gap: 12px; }
+      .barra-viajes .fila-buscar .mat-mdc-form-field.campo-buscar { flex: 0 1 420px; }
+      .fechas-a-mano { display: flex; gap: 12px; padding-left: 68px; }
+      .barra-viajes .fechas-a-mano .mat-mdc-form-field.campo-fecha { flex: 0 1 180px; }
+      /* Alineado con los botones, bajo su columna (no bajo los rótulos). */
+      .barra-viajes .mat-mdc-form-field.campo-vehiculo { align-self: flex-start; width: 280px; margin-left: 68px; }
+    }
+
+    /* Celular: los filtros plegados en la cuadrícula de _transporte-movil.scss. El buscador y el
+       botón «Filtros» siguen en un renglón; cada grupo de botones ocupa el ancho, con su rótulo
+       arriba; Desde/Hasta van de a dos. */
+    @media (max-width: 700px) {
+      .fila-buscar,
+      .fechas-a-mano { display: contents; }
+      .grupo-opciones { flex-direction: column; align-items: flex-start; gap: 6px; }
+      .rotulo { flex: none; }
+      .opcion { height: 36px; }
+      .resumen-filtros { flex-wrap: wrap; padding-top: 4px; border-top: 0; }
+    }
   `],
 })
 export class ViajeListPage implements OnInit {
@@ -325,6 +459,26 @@ export class ViajeListPage implements OnInit {
 
   /** En el celular los filtros (menos el buscador) van plegados hasta que se toca «Filtros». */
   readonly filtrosAbiertos = signal(false);
+
+  /** Los botones de estado, en el orden en que vive un viaje. «Todos» quita el filtro. */
+  readonly opcionesEstado: readonly { valor: string | null; etiqueta: string }[] = [
+    { valor: null, etiqueta: 'Todos' },
+    { valor: 'en_curso', etiqueta: 'En curso' },
+    { valor: 'finalizado', etiqueta: 'Finalizados' },
+    { valor: 'anulado', etiqueta: 'Anulados' },
+  ];
+
+  /** Los botones de fechas de salida: los rangos de siempre. Cualquier otro va por «Otras fechas». */
+  readonly opcionesPeriodo: readonly { valor: 'todo' | RangoRapido; etiqueta: string }[] = [
+    { valor: 'todo', etiqueta: 'Todas las fechas' },
+    { valor: 'hoy', etiqueta: 'Hoy' },
+    { valor: 'quincena', etiqueta: 'Esta quincena' },
+    { valor: 'mes', etiqueta: 'Este mes' },
+    { valor: 'mesPasado', etiqueta: 'Mes pasado' },
+  ];
+
+  /** Si se tocó «Otras fechas»: Desde/Hasta a la vista aunque todavía no haya fecha puesta. */
+  readonly fechasAbiertas = signal(false);
   /** Mientras se limpian los filtros no se recarga por cada uno: se recarga una sola vez al final. */
   private limpiando = false;
 
@@ -414,9 +568,104 @@ export class ViajeListPage implements OnInit {
 
   /** Cuántos de los filtros plegables (estado, vehículo, fechas) están puestos: va en el botón «Filtros». */
   contarFiltros(): number {
-    return [this.estado.value, this.vehiculoId.value, this.desde.value, this.hasta.value].filter(
-      (valor) => valor !== null && valor !== '',
-    ).length;
+    // Las fechas cuentan como UN filtro: «Este mes» es una sola cosa puesta, no dos.
+    const fechas = this.desde.value !== null || this.hasta.value !== null;
+    return [this.estado.value, this.vehiculoId.value].filter((valor) => valor !== null && valor !== '')
+      .length + (fechas ? 1 : 0);
+  }
+
+  /**
+   * Qué botones de fechas cuadran con las casillas Desde/Hasta (no con lo último que se tocó): así
+   * también se marcan bien unas fechas que quedaron de otra visita. Sin fechas, «Todas las fechas»;
+   * con unas que no son ningún rango de los botones, «otro» (las de «Otras fechas»). Puede cuadrar
+   * más de uno: en la primera quincena «Esta quincena» y «Este mes» son del 1 a hoy, y se marcan los dos.
+   */
+  periodosPuestos(): ('todo' | RangoRapido | 'otro')[] {
+    const desde = dateToIso(this.desde.value);
+    const hasta = dateToIso(this.hasta.value);
+    if (!desde && !hasta) return ['todo'];
+    const hoy = hoyDate();
+    const cuadran: RangoRapido[] = [];
+    for (const opcion of this.opcionesPeriodo) {
+      if (opcion.valor === 'todo') continue;
+      const rango = rangoRapido(opcion.valor, hoy);
+      if (dateToIso(rango.desde) === desde && dateToIso(rango.hasta) === hasta) cuadran.push(opcion.valor);
+    }
+    return cuadran.length > 0 ? cuadran : ['otro'];
+  }
+
+  /** ¿Va marcado este botón de fechas? */
+  periodoPuesto(valor: 'todo' | RangoRapido | 'otro'): boolean {
+    return this.periodosPuestos().includes(valor);
+  }
+
+  /** El período para decirlo en palabras: si cuadran varios, el más amplio («de este mes»). */
+  periodoActivo(): 'todo' | RangoRapido | 'otro' {
+    const puestos = this.periodosPuestos();
+    return puestos[puestos.length - 1];
+  }
+
+  /** Desde/Hasta se ven al tocar «Otras fechas», o si las fechas puestas no son un rango de los botones. */
+  verFechas(): boolean {
+    return this.fechasAbiertas() || this.periodoActivo() === 'otro';
+  }
+
+  abrirFechas(): void {
+    this.fechasAbiertas.set(true);
+  }
+
+  elegirEstado(valor: string | null): void {
+    if (this.estado.value !== valor) this.estado.setValue(valor);
+  }
+
+  /** Pone las dos fechas del botón y recarga UNA vez (no una por casilla). */
+  elegirPeriodo(periodo: 'todo' | RangoRapido): void {
+    this.fechasAbiertas.set(false);
+    const rango = periodo === 'todo' ? { desde: null, hasta: null } : rangoRapido(periodo, hoyDate());
+    if (dateToIso(rango.desde) === dateToIso(this.desde.value) && dateToIso(rango.hasta) === dateToIso(this.hasta.value)) {
+      return;
+    }
+    this.limpiando = true;
+    try {
+      this.desde.setValue(rango.desde);
+      this.hasta.setValue(rango.hasta);
+    } finally {
+      this.limpiando = false;
+    }
+    this.recargar();
+  }
+
+  /**
+   * Lo que se está viendo, en palabras: «en curso · de este mes · que digan "Cali"». null sin
+   * ningún filtro (no hay nada que decir ni que quitar).
+   */
+  resumenFiltros(): string | null {
+    const partes: string[] = [];
+    const estado = this.opcionesEstado.find((o) => o.valor === this.estado.value && o.valor !== null);
+    if (estado) partes.push(estado.etiqueta.toLowerCase());
+    const periodo = this.periodoActivo();
+    if (periodo === 'otro') {
+      const desde = this.desde.value ? comoFecha(dateToIso(this.desde.value) ?? '') : null;
+      const hasta = this.hasta.value ? comoFecha(dateToIso(this.hasta.value) ?? '') : null;
+      if (desde && hasta) partes.push(`que salieron del ${desde} al ${hasta}`);
+      else if (desde) partes.push(`que salieron desde el ${desde}`);
+      else if (hasta) partes.push(`que salieron hasta el ${hasta}`);
+    } else if (periodo !== 'todo') {
+      const frases: Record<RangoRapido, string> = {
+        hoy: 'que salieron hoy',
+        quincena: 'de esta quincena',
+        mes: 'de este mes',
+        mesPasado: 'del mes pasado',
+      };
+      partes.push(frases[periodo]);
+    }
+    if (this.vehiculoId.value) {
+      const vehiculo = this.vehiculos().find((v) => v.id === this.vehiculoId.value);
+      partes.push(`del vehículo ${vehiculo?.placa ?? 'elegido'}`);
+    }
+    const buscado = this.buscar.value.trim();
+    if (buscado) partes.push(`que digan «${buscado}»`);
+    return partes.length > 0 ? partes.join(' · ') : null;
   }
 
   /**
@@ -437,6 +686,7 @@ export class ViajeListPage implements OnInit {
       this.vehiculoId.setValue(null);
       this.desde.setValue(null);
       this.hasta.setValue(null);
+      this.fechasAbiertas.set(false);
     } finally {
       this.limpiando = false;
     }
@@ -483,6 +733,11 @@ export class ViajeListPage implements OnInit {
 
   negativo(valor: Monto): boolean {
     return Number(valor) < 0;
+  }
+
+  /** La utilidad que dejó plata va en verde; en cero no se pinta (no ganó ni perdió). */
+  positivo(valor: Monto): boolean {
+    return centavos(aNumero(valor)) > 0;
   }
 
   /**

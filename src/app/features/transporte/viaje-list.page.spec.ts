@@ -751,6 +751,28 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(celda(1, 'Utilidad').classList).not.toContain('negativa');
     });
 
+    it('la utilidad que dejó plata va en verde; en cero no se pinta', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(pagina([
+          viaje(1, { utilidad: '120000' }),
+          viaje(2, { utilidad: '0' }),
+          viaje(3, { utilidad: '-5000' }),
+        ]));
+      });
+      expect(celda(0, 'Utilidad').classList).toContain('positiva');
+      expect(celda(1, 'Utilidad').classList).not.toContain('positiva');
+      expect(celda(1, 'Utilidad').classList).not.toContain('negativa');
+      expect(celda(2, 'Utilidad').classList).not.toContain('positiva');
+    });
+
+    it('el Nº va en su pastilla y la ruta se lee igual que antes', async () => {
+      await armar((_, v) => {
+        v.respuesta = of(pagina([viaje(7, { origen: 'Nápoles', destino: 'Bogotá' })]));
+      });
+      expect(limpio(celda(0, 'Nº').querySelector('.num-viaje')?.textContent)).toBe('7');
+      expect(limpio(celda(0, 'Ruta').textContent)).toContain('Nápoles → Bogotá');
+    });
+
     it('sin conductor anotado en ningún viaje a la vista, la columna «Conductor» no sale (solo diría «—»)', async () => {
       await armar((_, v) => {
         v.respuesta = of(pagina([viaje(1, { conductor_nombre: null }), viaje(2, { conductor_nombre: null })]));
@@ -805,6 +827,106 @@ describe('ViajeListPage: la plata de la turbo', () => {
     });
   });
 
+  describe('los filtros como botones', () => {
+    /** Los botones de un grupo («Estado» o «Salida»): texto y si está marcado. */
+    const opciones = (rotulo: string): [string, boolean][] => {
+      const grupos = Array.from(fixture.nativeElement.querySelectorAll('.grupo-opciones')) as HTMLElement[];
+      const grupo = grupos.find((g) => limpio(g.querySelector('.rotulo')?.textContent) === rotulo)!;
+      return (Array.from(grupo.querySelectorAll('button.opcion')) as HTMLButtonElement[]).map((b) => [
+        limpio(b.textContent).replace(/^(check|date_range) /, ''),
+        b.classList.contains('activa'),
+      ]);
+    };
+    const tocar = async (rotulo: string, texto: string): Promise<void> => {
+      const grupos = Array.from(fixture.nativeElement.querySelectorAll('.grupo-opciones')) as HTMLElement[];
+      const grupo = grupos.find((g) => limpio(g.querySelector('.rotulo')?.textContent) === rotulo)!;
+      const boton = (Array.from(grupo.querySelectorAll('button.opcion')) as HTMLButtonElement[]).find((b) =>
+        limpio(b.textContent).endsWith(texto),
+      )!;
+      boton.click();
+      await estabilizar();
+    };
+    const resumen = (): string | null => {
+      const linea = fixture.nativeElement.querySelector('.texto-resumen') as HTMLElement | null;
+      return linea ? limpio(linea.textContent) : null;
+    };
+
+    it('sin filtros: «Todos» y «Todas las fechas» marcados, sin Desde/Hasta ni línea de resumen', async () => {
+      await armar();
+      expect(opciones('Estado')).toEqual([
+        ['Todos', true], ['En curso', false], ['Finalizados', false], ['Anulados', false],
+      ]);
+      expect(opciones('Salida')).toEqual([
+        ['Todas las fechas', true], ['Hoy', false], ['Esta quincena', false], ['Este mes', false],
+        ['Mes pasado', false], ['Otras fechas', false],
+      ]);
+      expect(fixture.nativeElement.querySelector('.fechas-a-mano')).toBeNull();
+      expect(resumen()).toBeNull();
+    });
+
+    it('tocar «En curso» filtra por ese estado, lo marca y lo dice en palabras', async () => {
+      await armar();
+      const antes = viajes.list.calls.count();
+      await tocar('Estado', 'En curso');
+      expect(viajes.list.calls.count()).toBe(antes + 1);
+      expect(viajes.list.calls.mostRecent().args[0].estado).toBe('en_curso');
+      expect(opciones('Estado')[1]).toEqual(['En curso', true]);
+      expect(opciones('Estado')[0]).toEqual(['Todos', false]);
+      expect(resumen()).toBe('Viendo viajes en curso');
+    });
+
+    it('«Este mes» pone del 1 a hoy y recarga UNA sola vez', async () => {
+      await armar();
+      const antes = viajes.list.calls.count();
+      await tocar('Salida', 'Este mes');
+      const hoy = hoyDate();
+      expect(viajes.list.calls.count()).toBe(antes + 1);
+      const args = viajes.list.calls.mostRecent().args[0];
+      expect(args.desde).toBe(dateToIso(new Date(hoy.getFullYear(), hoy.getMonth(), 1)));
+      expect(args.hasta).toBe(dateToIso(hoy));
+      expect(opciones('Salida')[3]).toEqual(['Este mes', true]);
+      // En la primera quincena «Esta quincena» es lo mismo (del 1 a hoy): se marca también.
+      expect(opciones('Salida')[2][1]).toBe(hoy.getDate() <= 15);
+      expect(resumen()).toBe('Viendo viajes de este mes');
+      // Las fechas cuentan como un solo filtro en el botón «Filtros» del celular.
+      expect(componente.contarFiltros()).toBe(1);
+    });
+
+    it('«Otras fechas» abre Desde/Hasta; unas fechas que no son un botón se marcan ahí y se dicen', async () => {
+      filtrosGuardados = { desde: new Date(2026, 2, 5), hasta: new Date(2026, 2, 20) };
+      await armar();
+      expect(opciones('Salida')[5]).toEqual(['Otras fechas', true]);
+      expect(opciones('Salida')[0]).toEqual(['Todas las fechas', false]);
+      expect(filtros()).toContain('Desde');
+      expect(resumen()).toBe('Viendo viajes que salieron del 05/03/2026 al 20/03/2026');
+    });
+
+    it('«Otras fechas» sin fechas puestas solo abre las casillas, no filtra', async () => {
+      await armar();
+      const antes = viajes.list.calls.count();
+      await tocar('Salida', 'Otras fechas');
+      expect(filtros()).toContain('Desde');
+      expect(filtros()).toContain('Hasta');
+      expect(viajes.list.calls.count()).toBe(antes);
+      // Volver a «Todas las fechas» las cierra.
+      await tocar('Salida', 'Todas las fechas');
+      expect(fixture.nativeElement.querySelector('.fechas-a-mano')).toBeNull();
+    });
+
+    it('«Quitar filtros» de la línea de resumen deja todo como al principio', async () => {
+      filtrosGuardados = { estado: 'finalizado', desde: new Date(2026, 2, 5), hasta: null };
+      await armar();
+      expect(resumen()).toBe('Viendo viajes finalizados · que salieron desde el 05/03/2026');
+      (fixture.nativeElement.querySelector('.resumen-filtros .btn-limpiar') as HTMLButtonElement).click();
+      await estabilizar();
+      expect(resumen()).toBeNull();
+      expect(opciones('Estado')[0]).toEqual(['Todos', true]);
+      expect(opciones('Salida')[0]).toEqual(['Todas las fechas', true]);
+      const args = viajes.list.calls.mostRecent().args[0];
+      expect([args.estado, args.desde, args.hasta]).toEqual([null, null, null]);
+    });
+  });
+
   describe('un solo vehículo', () => {
     it('con un solo vehículo y todos los viajes de él, no hay columna ni filtro «Vehículo»', async () => {
       vehiculosActivos = () => of(pagina([TURBO]));
@@ -812,8 +934,8 @@ describe('ViajeListPage: la plata de la turbo', () => {
       expect(encabezados()).not.toContain('Vehículo');
       expect(fixture.nativeElement.querySelector('td[data-label="Vehículo"]')).toBeNull();
       expect(filtros()).not.toContain('Vehículo');
-      // Los demás filtros siguen, y en la ficha del celular la placa tampoco se repite.
-      expect(filtros()).toEqual(['Buscar', 'Estado', 'Desde', 'Hasta']);
+      // El buscador sigue (estado y fechas son botones), y en la ficha del celular la placa tampoco se repite.
+      expect(filtros()).toEqual(['Buscar']);
       expect(limpio(celda(0, 'Salida').textContent)).toBe('10/03/2026 · Yojan Pérez');
     });
 

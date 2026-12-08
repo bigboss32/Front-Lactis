@@ -2,7 +2,28 @@ import { Component, input } from '@angular/core';
 import { FormControl } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 
-type Rango = 'hoy' | 'quincena' | 'mes' | 'mesPasado';
+export type RangoRapido = 'hoy' | 'quincena' | 'mes' | 'mesPasado';
+
+/**
+ * Las fechas de cada rango rápido, contadas desde `hoy`. «Esta quincena» y «Este mes» llegan hasta
+ * hoy; «Mes pasado», hasta su último día. Lo usan los chips de abajo y las pantallas que marcan
+ * cuál rango está puesto (la lista de viajes).
+ */
+export function rangoRapido(rango: RangoRapido, hoy: Date = new Date()): { desde: Date; hasta: Date } {
+  const y = hoy.getFullYear();
+  const m = hoy.getMonth();
+  switch (rango) {
+    case 'hoy':
+      return { desde: hoy, hasta: hoy };
+    case 'quincena':
+      return { desde: new Date(y, m, hoy.getDate() <= 15 ? 1 : 16), hasta: hoy };
+    case 'mes':
+      return { desde: new Date(y, m, 1), hasta: hoy };
+    case 'mesPasado':
+      // Del 1 al último día del mes pasado (el día 0 de este mes).
+      return { desde: new Date(y, m - 1, 1), hasta: new Date(y, m, 0) };
+  }
+}
 
 /**
  * Chips para fijar rápido el rango de fechas de un listado/reporte.
@@ -45,29 +66,8 @@ export class RangoFechasRapido {
   readonly desde = input.required<FormControl<Date | null>>();
   readonly hasta = input.required<FormControl<Date | null>>();
 
-  aplicar(rango: Rango): void {
-    const hoy = new Date();
-    const y = hoy.getFullYear();
-    const m = hoy.getMonth();
-    let desde: Date;
-    let hasta: Date = hoy;
-
-    switch (rango) {
-      case 'hoy':
-        desde = hoy;
-        break;
-      case 'quincena':
-        desde = new Date(y, m, hoy.getDate() <= 15 ? 1 : 16);
-        break;
-      case 'mes':
-        desde = new Date(y, m, 1);
-        break;
-      case 'mesPasado':
-        desde = new Date(y, m - 1, 1);
-        hasta = new Date(y, m, 0); // último día del mes pasado
-        break;
-    }
-
+  aplicar(rango: RangoRapido): void {
+    const { desde, hasta } = rangoRapido(rango);
     this.desde().setValue(desde);
     this.hasta().setValue(hasta);
   }
