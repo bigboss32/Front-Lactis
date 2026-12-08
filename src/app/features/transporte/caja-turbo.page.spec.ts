@@ -427,10 +427,30 @@ describe('CajaTurboPage', () => {
     ]);
   });
 
+  it('cada cifra lleva el signo de la cuenta y el color solo dice algo: lo por cobrar en ámbar, lo que quedaría en verde', async () => {
+    await armar();
+    const signos = (Array.from(fixture.nativeElement.querySelectorAll('.hero-caja .kpi-grid > *')) as HTMLElement[]).map(
+      (el) => el.getAttribute('data-op'),
+    );
+    expect(signos).toEqual([null, '+', '−', '=']);
+    expect(tarjeta('Por cobrar').querySelector('.valor')!.classList).toContain('pendiente');
+    // 850.000 + 200.000 − 340.000 = 710.000: positivo, en verde.
+    const quedaria = tarjeta('Si cobra y paga todo, quedaría');
+    expect(quedaria.classList).toContain('cifra-final');
+    expect(quedaria.querySelector('.valor')!.classList).toContain('positiva');
+    expect(quedaria.querySelector('.valor')!.classList).not.toContain('negativa');
+    // Ni la caja ni lo que debe llevan color mientras no sean una cifra mala.
+    expect(tarjeta('Caja de la turbo').querySelector('.valor')!.className).not.toMatch(/positiva|pendiente|negativa/);
+    expect(tarjeta('Debe la turbo').querySelector('.valor')!.className).not.toMatch(/positiva|pendiente|negativa/);
+  });
+
   it('la tabla «Lo que debe la turbo» va justo debajo de las cifras, antes de «Cómo se movió la caja»', async () => {
     await armar();
+    // Las cifras van en la tarjeta principal (.hero-caja), y la tabla justo después de ella.
     const kpis = fixture.nativeElement.querySelector('.kpi-grid') as HTMLElement;
-    expect((kpis.nextElementSibling as HTMLElement).classList).toContain('deudas-card');
+    const tarjeta = kpis.closest('.hero-caja') as HTMLElement;
+    expect(tarjeta).not.toBeNull();
+    expect((tarjeta.nextElementSibling as HTMLElement).classList).toContain('deudas-card');
     const deudas = fixture.nativeElement.querySelector('.deudas-card') as HTMLElement;
     expect((deudas.nextElementSibling as HTMLElement).classList).toContain('fila-flujo');
   });

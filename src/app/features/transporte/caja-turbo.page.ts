@@ -207,6 +207,9 @@ const COLUMNAS_MOVIMIENTOS = [
              mano) no dice «estaba»: las cifras cuentan lo anotado con fecha hasta ese día, que aún no
              llega. Sin desglose debajo de «Debe la turbo»: el detalle por persona es la tabla «Lo que
              debe la turbo», justo debajo. -->
+        <!-- La tarjeta principal: la fecha de corte arriba y las cifras en una franja, con el signo de
+             la cuenta entre una y otra (+ − =) en el PC. -->
+        <section class="hero-caja" aria-label="Cómo está la turbo">
         <p class="corte-kpi">
           @if (c.hasta.slice(0, 10) === hoyIso) {
             Cómo está la turbo hoy, {{ fechaCorta(c.hasta) }}
@@ -222,10 +225,10 @@ const COLUMNAS_MOVIMIENTOS = [
             <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
           </mat-card>
 
-          <a class="kpi-enlace" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
+          <a class="kpi-enlace" data-op="+" routerLink="/transporte/cartera" matTooltip="Abrir la cartera de fletes">
             <mat-card class="total-card">
               <p class="titulo">Por cobrar</p>
-              <p class="valor">{{ c.estado.por_cobrar | money: true }}</p>
+              <p class="valor" [class.pendiente]="!esCero(c.estado.por_cobrar)">{{ c.estado.por_cobrar | money: true }}</p>
               <p class="sub">Ver la cartera →</p>
             </mat-card>
           </a>
@@ -236,7 +239,7 @@ const COLUMNAS_MOVIMIENTOS = [
                varios, cada viaje es un enlace y su cifra, y la lista suma exacto la tarjeta. -->
           @if (viaticosSinGastar() !== 0) {
             @if (porViajeEnUnEnlace(); as fila) {
-              <a class="kpi-enlace tarjeta-viaticos" [routerLink]="fila.ruta" matTooltip="Abrir los viáticos del viaje">
+              <a class="kpi-enlace tarjeta-viaticos" data-op="+" [routerLink]="fila.ruta" matTooltip="Abrir los viáticos del viaje">
                 <mat-card class="total-card">
                   <p class="titulo">Viáticos sin gastar</p>
                   <p class="valor">{{ viaticosSinGastar() | money: true }}</p>
@@ -247,7 +250,7 @@ const COLUMNAS_MOVIMIENTOS = [
             } @else {
               <!-- La lista de varios viajes va a lo ancho en el celular: el nombre y su cifra en un
                    renglón, sin estirar la tarjeta de al lado. -->
-              <mat-card class="total-card tarjeta-viaticos kpi-ancho">
+              <mat-card class="total-card tarjeta-viaticos kpi-ancho" data-op="+">
                 <p class="titulo">Viáticos sin gastar</p>
                 <p class="valor">{{ viaticosSinGastar() | money: true }}</p>
                 <p class="sub">Según lo anotado, los tienen:</p>
@@ -266,16 +269,20 @@ const COLUMNAS_MOVIMIENTOS = [
             }
           }
 
-          <mat-card class="total-card">
+          <mat-card class="total-card" data-op="−">
             <p class="titulo">Debe la turbo</p>
             <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
           </mat-card>
 
           <!-- En el celular va a lo ancho cuando quedaría sola en su renglón (cinco cifras, con la de
                los viáticos de a dos). -->
-          <mat-card class="total-card" [class.kpi-ancho]="porViajeEnUnEnlace() !== null">
+          <mat-card class="total-card cifra-final" data-op="=" [class.kpi-ancho]="porViajeEnUnEnlace() !== null">
             <p class="titulo">Si cobra y paga todo, quedaría</p>
-            <p class="valor" [class.negativa]="negativo(c.estado.posicion_neta)">
+            <p
+              class="valor"
+              [class.negativa]="negativo(c.estado.posicion_neta)"
+              [class.positiva]="!negativo(c.estado.posicion_neta) && !esCero(c.estado.posicion_neta)"
+            >
               {{ c.estado.posicion_neta | money: true }}
             </p>
             <p class="sub">{{ subtituloPosicion() }}</p>
@@ -284,6 +291,7 @@ const COLUMNAS_MOVIMIENTOS = [
             }
           </mat-card>
         </div>
+        </section>
 
         <!-- Las clases f-*, deuda-* y pie-* acomodan cada fila como ficha en el celular (ver los
              estilos de abajo y _transporte-movil.scss): el nombre arriba; el saldo, grande, con el
@@ -965,6 +973,127 @@ const COLUMNAS_MOVIMIENTOS = [
       }
       :host .mov-card td.mat-mdc-cell.mov-concepto { grid-column: 1 / -1; order: 1; }
       :host .mov-card .sentido { margin-top: 1px; font-size: 0.78rem; font-weight: 500; }
+    }
+  `, `
+    /* ================================================================ rework (dic 2026)
+       El mismo lenguaje del detalle del viaje: tarjetas de 16 px de radio con borde fino, el título
+       dentro de la tarjeta y el color solo donde dice algo (lo por cobrar en ámbar, lo que quedaría en
+       verde o en rojo). En su propia entrada de estilos por el tope de 12 kB de cada una. */
+
+    /* — la tarjeta principal: la fecha arriba y las cifras en una franja — */
+    .hero-caja {
+      margin: 0 0 20px;
+      border: 1px solid var(--mat-sys-outline-variant);
+      border-radius: 16px;
+      background: var(--mat-sys-surface);
+      overflow: hidden;
+    }
+    .hero-caja .corte-kpi {
+      margin: 0;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--mat-sys-outline-variant);
+      font-size: 0.88rem;
+    }
+    /* Las rayas entre cifras son el fondo de la cuadrícula asomando por un hueco de 1 px: salen bien
+       con cuatro o cinco cifras, en un renglón o de a dos. */
+    :host .hero-caja .kpi-grid {
+      gap: 1px;
+      margin: 0;
+      background: var(--mat-sys-outline-variant);
+    }
+    :host .hero-caja .kpi-grid > * { position: relative; }
+    :host .hero-caja .kpi-enlace { border-radius: 0; background: var(--mat-sys-surface); }
+    :host .hero-caja .total-card {
+      height: 100%;
+      padding: 16px 20px 18px;
+      border: 0;
+      border-radius: 0;
+      background: var(--mat-sys-surface);
+      transition: background-color 0.15s ease;
+    }
+    :host .hero-caja .kpi-enlace:hover .total-card,
+    :host .hero-caja .kpi-enlace:focus-visible .total-card { background: var(--mat-sys-surface-container-low); }
+    :host .hero-caja .kpi-enlace:focus-visible { outline-offset: -2px; }
+    :host .hero-caja .total-card.cifra-final { background: var(--mat-sys-surface-container-low); }
+    .valor.positiva { color: #2e7d32; }
+    .valor.pendiente { color: #b26a00; }
+    :host-context(html.dark) .valor.positiva { color: #81c784; }
+    :host-context(html.dark) .valor.pendiente { color: #ffb74d; }
+
+    @media (min-width: 1100px) {
+      :host .hero-caja .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      :host .hero-caja .kpi-grid.con-viaticos { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+      /* Con la lista de varios viajes, su columna es más ancha: el nombre y la cifra en un renglón. */
+      :host .hero-caja .kpi-grid.con-viaticos:has(> .kpi-ancho) {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
+      }
+      /* El signo de la cuenta (+ − =) en una bolita sobre la raya, a la altura de la cifra. Es adorno:
+         el lector de pantalla no lo lee (la cuenta la dice la línea de «Si cobra y paga todo»). */
+      :host .hero-caja .kpi-grid > [data-op]::before {
+        content: attr(data-op) / '';
+        position: absolute;
+        z-index: 1;
+        top: 52px;
+        left: 0;
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        box-sizing: border-box;
+        border: 1px solid var(--mat-sys-outline-variant);
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+        font-size: 0.95rem;
+        font-weight: 600;
+        line-height: 1;
+        color: var(--mat-sys-on-surface-variant);
+        background: var(--mat-sys-surface);
+      }
+    }
+    @media (min-width: 701px) and (max-width: 1099px) {
+      :host .hero-caja .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      :host .hero-caja .kpi-grid > .kpi-ancho { grid-column: 1 / -1; }
+    }
+
+    /* — las tarjetas de abajo, con el título adentro — */
+    @media (min-width: 701px) {
+      :host .deudas-card { padding: 0; border-radius: 16px; overflow: hidden; }
+      :host .deudas-card .cabeza-tabla {
+        margin: 0;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--mat-sys-outline-variant);
+        font-size: 1rem;
+      }
+      :host .deudas-card th.mat-mdc-header-cell { background: var(--mat-sys-surface-container-low); }
+      :host .deudas-card .mat-column-quien { padding-left: 20px; }
+      :host .deudas-card .mat-column-acciones { padding-right: 20px; }
+      :host .deudas-card tr.mat-mdc-footer-row td { background: var(--mat-sys-surface-container-low); }
+      :host .deudas-card .nota-viaticos { margin: 12px 20px 0; }
+      :host .deudas-card details.explicacion { margin: 8px 20px 12px; }
+
+      :host .flujo-card, :host .chart-card { padding: 16px 20px 18px; border-radius: 16px; }
+      :host .flujo-card h3, :host .chart-card h3 { font-size: 1rem; }
+      /* La línea del período cierra el encabezado de la tarjeta con una raya, como en las demás. */
+      :host .flujo-card > .chart-sub {
+        margin: 4px -20px 6px;
+        padding: 0 20px 12px;
+        border-bottom: 1px solid var(--mat-sys-outline-variant);
+      }
+      :host .mov-card { border-radius: 16px; }
+    }
+
+    /* — celular: las cifras de a dos, cada una en su casilla clara dentro de la tarjeta — */
+    @media (max-width: 700px) {
+      .hero-caja { margin-bottom: 16px; }
+      .hero-caja .corte-kpi { padding: 12px 14px 0; border-bottom: 0; font-size: 0.82rem; }
+      :host .hero-caja .kpi-grid { gap: 8px; padding: 10px 14px 14px; background: transparent; }
+      :host .hero-caja .kpi-enlace { border-radius: 12px; background: transparent; }
+      :host .hero-caja .total-card { padding: 10px 12px; border-radius: 12px; background: var(--mat-sys-surface-container-low); }
+      :host .hero-caja .total-card.cifra-final { background: var(--mat-sys-surface-container); }
+      :host .flujo-card, :host .chart-card { border-radius: 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      :host .hero-caja .total-card { transition: none; }
     }
   `],
 })
