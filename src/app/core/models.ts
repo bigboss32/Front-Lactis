@@ -1550,12 +1550,39 @@ export interface Viaje extends TenantFields {
   viaticos_por_devolver?: Monto;
   /** Lo que el conductor puso de su bolsillo: la turbo se lo debe (si el saldo es < 0; si no, 0). */
   viaticos_puesto_de_mas?: Monto;
+  // El pago del conductor en dos partes (ver «Adelantos al conductor»):
+  //   pago_conductor = adelantado_conductor + pago_conductor_restante
+  // Lo adelantado salió de la caja el día de cada adelanto; el resto sale el día de salida.
+  // Opcionales: un servidor de antes de los adelantos no los manda (valen 0 y el resto es todo).
+  /** Lo que ya se le adelantó al conductor de su pago de este viaje. */
+  adelantado_conductor?: Monto;
+  /** Lo que falta del pago: sale de la caja el día de salida. */
+  pago_conductor_restante?: Monto;
+}
+
+/** Una parte del pago del conductor de un viaje que la caja le dio antes. */
+export interface AdelantoConductor extends TenantFields {
+  viaje_id: string;
+  fecha: string;
+  valor: Monto;
+  concepto: string | null;
+}
+
+/** Cuerpo de POST /transporte/viajes/{id}/adelantos-conductor. */
+export interface AdelantoConductorPayload {
+  /** ISO 'YYYY-MM-DD'; no puede ser futura. */
+  fecha: string;
+  /** Mayor que 0, dos decimales; no más de lo que falta del pago. */
+  valor: number;
+  concepto?: string | null;
 }
 
 /** Detalle del viaje (= reporte de rentabilidad): servicios y gastos. */
 export interface ViajeDetalle extends Viaje {
   servicios: ViajeServicio[];
   gastos: VehiculoGasto[];
+  /** Los adelantos vivos del pago del conductor, por fecha (no viene de un servidor viejo). */
+  adelantos_conductor?: AdelantoConductor[];
 }
 
 export interface VehiculoMantenimiento extends TenantFields {

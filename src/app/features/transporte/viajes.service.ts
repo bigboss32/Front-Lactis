@@ -3,6 +3,8 @@ import { Observable } from 'rxjs';
 
 import { CrudService, ListOpts } from '../../core/api.service';
 import {
+  AdelantoConductor,
+  AdelantoConductorPayload,
   CarteraFleteCliente,
   CarteraFleteDetalle,
   Pagador,
@@ -134,6 +136,19 @@ export class ViajesService extends CrudService<Viaje, ViajePayload> {
   /** Anula el viaje y sus servicios en cascada (exige cero abonos). */
   anular(id: string): Observable<ViajeDetalle> {
     return this.api.post<ViajeDetalle>(`${this.base}/${id}/anular`);
+  }
+
+  /**
+   * Le adelanta al conductor una parte de su pago del viaje: sale de la caja ese día y el resto
+   * sale el día de salida. El servidor no deja pasar lo que falta del pago ni una fecha futura.
+   */
+  adelantarAlConductor(viajeId: string, payload: AdelantoConductorPayload): Observable<AdelantoConductor> {
+    return this.api.post<AdelantoConductor>(`${this.base}/${viajeId}/adelantos-conductor`, payload);
+  }
+
+  /** Elimina un adelanto: esa parte vuelve a salir de la caja el día de salida. */
+  eliminarAdelanto(viajeId: string, adelantoId: string): Observable<void> {
+    return this.api.delete(`${this.base}/${viajeId}/adelantos-conductor/${adelantoId}`);
   }
 
   // --------------------------------------------------------------- servicios

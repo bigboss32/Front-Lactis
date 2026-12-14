@@ -198,6 +198,56 @@
       </section>
     }
 
+    <!-- -------------------------------------------- pago al conductor -->
+    <!-- El pago del conductor en dos partes: lo que se le ADELANTÓ (salió de la caja el día de cada
+         adelanto) y el resto (el día de salida). La utilidad no cambia. Las mismas preguntas del
+         servidor: el tope del adelanto es lo que falta del pago (adelantos-conductor.ts). -->
+    @if (mostrarPagoConductor()) {
+      @let p = pagoConductor()!;
+      <section class="viaticos-entrada pago-entrada" aria-label="Pago al conductor">
+        <div class="ve-texto">
+          <p class="ve-titulo">Pago a {{ conductor() }}{{ p.pagoCts > 0 ? ': ' : '' }}@if (p.pagoCts > 0) {<span>{{ v.pago_conductor | money: true }}</span>}</p>
+          <p class="ve-linea">{{ lineaPagoConductor() }}</p>
+          @if (adelantos().length > 0) {
+            <ul class="adelantos-lista" aria-label="Adelantos">
+              @for (a of adelantos(); track a.id) {
+                <li>
+                  <span class="ad-fecha">{{ a.fecha | date: 'dd/MM/yyyy' }}</span>
+                  <span class="ad-valor">{{ a.valor | money: true }}</span>
+                  @if (a.concepto) {
+                    <span class="ad-nota">{{ a.concepto }}</span>
+                  }
+                  <button
+                    mat-icon-button
+                    type="button"
+                    class="ad-borrar"
+                    *hasPermission="'transporte:eliminar'"
+                    matTooltip="Eliminar este adelanto"
+                    [attr.aria-label]="'Eliminar el adelanto del ' + (a.fecha | date: 'dd/MM/yyyy')"
+                    (click)="eliminarAdelanto(a)"
+                  >
+                    <mat-icon>delete</mat-icon>
+                  </button>
+                </li>
+              }
+            </ul>
+          }
+        </div>
+        @if (p.pagoCts > 0) {
+          <!-- Sin nada que adelantar (ya se le dio todo) el botón sale apagado con el motivo. -->
+          <span [matTooltip]="p.restanteCts <= 0 ? 'Ya se le adelantó todo el pago' : ''">
+            <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" [disabled]="p.restanteCts <= 0" (click)="adelantar()">
+              <mat-icon>payments</mat-icon> Registrar adelanto
+            </button>
+          </span>
+        } @else if (v.estado === 'en_curso') {
+          <button mat-stroked-button type="button" *hasPermission="'transporte:editar'" (click)="editar()">
+            <mat-icon>edit</mat-icon> Anotar el pago
+          </button>
+        }
+      </section>
+    }
+
     <!-- ------------------------------------------------ selector (solo celular) -->
     <div class="selector-vista solo-celular" role="group" aria-label="Qué ver del viaje">
       @for (op of opcionesVista(); track op.vista) {
@@ -589,6 +639,9 @@
             @if (positivo(v.puesto_por_proveedor)) {
               <p>Lo que quedó fiado ({{ v.puesto_por_proveedor | money: true }}) no salió de la caja: la turbo se lo quedó debiendo a quien se lo fió. Si ya se le pagó, se ve en «<a routerLink="/transporte/caja">Caja y deudas</a>».</p>
             }
+          }
+          @if ((pagoConductor()?.adelantadoCts ?? 0) > 0) {
+            <p>Del pago al conductor, lo adelantado ({{ v.adelantado_conductor | money: true }}) salió de la caja el día de cada adelanto; el resto se cuenta el día de salida. Es el mismo pago: la utilidad no cambia.</p>
           }
           @if ((viaticos()?.entregadoCts ?? 0) > 0) {
             <p class="explica-viaticos">Los viáticos salieron de la caja el día que se le entregaron al conductor, y {{ (viaticos()?.devueltoCts ?? 0) > 0 ? 'lo que devolvió volvió a entrar' : 'lo que devuelva vuelve a entrar' }}. Lo que se gasta con ellos ya no vuelve a salir de la caja: se ve en «<a [routerLink]="['/transporte/viajes', v.id, 'viaticos']">Viáticos del viaje</a>».</p>

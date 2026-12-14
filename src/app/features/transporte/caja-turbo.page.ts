@@ -443,6 +443,8 @@ const COLUMNAS_MOVIMIENTOS = [
                 Caja al final = caja al empezar + entradas − salidas.
                 Lo que puso el conductor o la quesera de su bolsillo, y lo que quedó fiado, no sale de la caja:
                 queda como deuda hasta que se paga.
+                El pago a un conductor sale el día que sale el viaje, salvo lo que se le adelantó: eso sale el
+                día del adelanto (se ve en cada viaje, en «Pago al conductor»).
                 @if (hayAjustes()) {
                   Los cuadres con el banco solo mueven la caja: no cuentan en la utilidad de
                   los viajes ni en lo que debe la turbo.

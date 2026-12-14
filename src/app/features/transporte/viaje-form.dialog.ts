@@ -17,6 +17,7 @@ import { MilesInputDirective } from '../../shared/miles-input.directive';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
+import { mensajePagoMenorQueAdelantado, pagoDelConductor } from './adelantos-conductor';
 import { claveDeNombre } from './caja-calculos';
 import { avisoConductorSinTelegram } from './nombres-conductor';
 import { TelegramService } from './telegram.service';
@@ -129,8 +130,13 @@ export interface ViajeFormData {
           <mat-label>Pago al conductor</mat-label>
           <input matInput type="text" inputmode="numeric" appMiles formControlName="pago_conductor" />
           <span matTextPrefix>$&nbsp;</span>
-          <!-- Evita anotar el pago otra vez como gasto del viaje. -->
-          <mat-hint>Sale de la caja y cuenta como gasto del viaje.</mat-hint>
+          @if (form.controls.pago_conductor.hasError('min') && adelantadoCts > 0) {
+            <!-- La misma regla del servidor: el pago no baja de lo que ya se le adelantó. -->
+            <mat-error>{{ errorPagoMenor }}</mat-error>
+          } @else {
+            <!-- Evita anotar el pago otra vez como gasto del viaje. -->
+            <mat-hint>{{ adelantadoCts > 0 ? 'Ya se le adelantó una parte: el pago no puede quedar en menos.' : 'Sale de la caja y cuenta como gasto del viaje.' }}</mat-hint>
+          }
         </mat-form-field>
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
@@ -174,6 +180,9 @@ export class ViajeFormDialog {
    * deja quitarle el conductor (a él se le entregaron), así que el campo no puede quedar vacío.
    */
   readonly conViaticos = tieneViaticosAnotados(this.data?.item);
+  /** Lo que ya se le adelantó al conductor (centavos): el pago no puede quedar por debajo. */
+  readonly adelantadoCts = this.data?.item ? pagoDelConductor(this.data.item).adelantadoCts : 0;
+  readonly errorPagoMenor = mensajePagoMenorQueAdelantado(this.data?.item?.conductor_nombre, this.adelantadoCts);
   readonly vehiculos = signal<Vehiculo[]>([]);
   readonly guardando = signal(false);
 
@@ -196,7 +205,7 @@ export class ViajeFormDialog {
     origen: [this.data?.item?.origen ?? '', [Validators.required, Validators.minLength(2)]],
     destino: [this.data?.item?.destino ?? '', [Validators.required, Validators.minLength(2)]],
     conductor_nombre: [this.data?.item?.conductor_nombre ?? '', this.conViaticos ? [conductorNoVacio] : []],
-    pago_conductor: [Number(this.data?.item?.pago_conductor ?? 0), [Validators.min(0)]],
+    pago_conductor: [Number(this.data?.item?.pago_conductor ?? 0), [Validators.min(this.adelantadoCts / 100)]],
     odometro_salida: [
       (this.data?.item?.odometro_salida !== null && this.data?.item?.odometro_salida !== undefined
         ? Number(this.data.item.odometro_salida)
