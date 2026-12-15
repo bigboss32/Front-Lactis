@@ -31,7 +31,6 @@ import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { comoFecha, dateToIso, hoyDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { ordenarFilas } from '../../shared/ordenar-tabla';
-import { motivoViajeConAdelantos } from './adelantos-conductor';
 import { ESTILOS_BARRA_FILTROS, ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { aNumero, centavos } from './caja-calculos';
 import { CajaTurboService } from './caja.service';
@@ -871,20 +870,6 @@ export class ViajeListPage implements OnInit {
    */
   eliminarViaje(viaje: Viaje, evento?: Event): void {
     evento?.stopPropagation(); // la fila entera abre el detalle
-    const porAdelantos = motivoViajeConAdelantos(viaje, 'eliminar');
-    if (porAdelantos) {
-      // La misma guardia de ViajeService.validar_eliminar: en vez de un «¿Eliminar?» que el servidor
-      // siempre rechaza, se dice por qué y se ofrece ir al viaje (allá se eliminan los adelantos).
-      this.dialog
-        .open(ConfirmDialog, {
-          data: { titulo: 'No se puede eliminar', mensaje: porAdelantos, accion: 'Ver el viaje', peligro: false },
-        })
-        .afterClosed()
-        .subscribe((ver) => {
-          if (ver) this.abrirDetalle(viaje);
-        });
-      return;
-    }
     if (this.tieneViaticos(viaje)) {
       this.noSePuedeEliminarPorViaticos(viaje);
       return;

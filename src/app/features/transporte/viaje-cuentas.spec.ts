@@ -7,6 +7,7 @@ import {
   gastosDeViaticos,
   gastosNormales,
   grupoDeSentido,
+  pagoConductorSeDebe,
   porCobrarDe,
   rutaDe,
   sentidoDe,
@@ -440,5 +441,14 @@ describe('viaje-cuentas: ida y regreso, al centavo', () => {
     const v = viaje();
     expect(rutaDe(v, 'ida')).toBe('Gucamayas → Bogota');
     expect(rutaDe(v, 'regreso')).toBe('Bogota → Gucamayas');
+  });
+
+  it('pagoConductorSeDebe: desde la fecha del vehículo (incluida) en adelante; sin fecha, nunca', () => {
+    expect(pagoConductorSeDebe('2026-12-01', '2026-12-01')).toBeTrue();
+    expect(pagoConductorSeDebe('2026-12-01', '2027-01-05')).toBeTrue();
+    expect(pagoConductorSeDebe('2026-12-01', '2026-11-30')).toBeFalse();
+    expect(pagoConductorSeDebe(null, '2026-12-05')).toBeFalse();
+    expect(pagoConductorSeDebe(undefined, '2026-12-05')).toBeFalse();
+    expect(pagoConductorSeDebe('2026-12-01', null)).toBeFalse();
   });
 });

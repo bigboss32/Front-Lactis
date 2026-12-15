@@ -1,3 +1,4 @@
+import { provideNativeDateAdapter } from '@angular/material/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -56,6 +57,7 @@ describe('VehiculoFormDialog', () => {
     await TestBed.configureTestingModule({
       imports: [VehiculoFormDialog, NoopAnimationsModule],
       providers: [
+        provideNativeDateAdapter(),
         { provide: MAT_DIALOG_DATA, useValue: data },
         {
           provide: MatDialogRef,
@@ -89,6 +91,57 @@ describe('VehiculoFormDialog', () => {
 
   const botonGuardar = (): HTMLButtonElement =>
     fixture.nativeElement.querySelector('button[type="submit"]') as HTMLButtonElement;
+
+  describe('el pago del conductor', () => {
+    const SE_DEBE: Vehiculo = { ...VEHICULO, pago_conductor_se_debe_desde: '2026-12-01' };
+
+    it('por omisión sale de la caja y no pide fecha; al crear no se manda', async () => {
+      await abrir(null);
+      expect(dialogo.form.controls.pago_conductor.value).toBe('al_salir');
+      expect(campo('se_debe_desde')).toBeNull();
+      dialogo.form.controls.placa.setValue('XYZ987');
+      await estabilizar();
+      await dialogo.guardar();
+      expect('pago_conductor_se_debe_desde' in vehiculos.create.calls.mostRecent().args[0]).toBeFalse();
+    });
+
+    it('«se le queda debiendo» pide la fecha: sin ella no deja guardar; con ella la manda', async () => {
+      await abrir({ item: VEHICULO });
+      dialogo.form.controls.pago_conductor.setValue('se_debe');
+      dialogo.form.controls.pago_conductor.markAsDirty();
+      await estabilizar();
+      expect(campo('se_debe_desde')).not.toBeNull();
+      expect(dialogo.form.invalid).toBeTrue();
+      expect(botonGuardar().disabled).toBeTrue();
+
+      dialogo.form.controls.se_debe_desde.setValue(new Date(2026, 11, 1));
+      await estabilizar();
+      expect(botonGuardar().disabled).toBeFalse();
+      await dialogo.guardar();
+      expect(vehiculos.update.calls.mostRecent().args[1].pago_conductor_se_debe_desde).toBe('2026-12-01');
+    });
+
+    it('al editar uno que ya se le debe, trae la fecha; si no se toca, no se manda', async () => {
+      await abrir({ item: SE_DEBE });
+      expect(dialogo.form.controls.pago_conductor.value).toBe('se_debe');
+      expect(campo('se_debe_desde')).not.toBeNull();
+      dialogo.form.controls.tarifa_kilo.setValue(1300);
+      dialogo.form.controls.tarifa_kilo.markAsDirty();
+      await dialogo.guardar();
+      expect('pago_conductor_se_debe_desde' in vehiculos.update.calls.mostRecent().args[1]).toBeFalse();
+    });
+
+    it('volver a «sale de la caja» manda null (deja de deberse)', async () => {
+      await abrir({ item: SE_DEBE });
+      dialogo.form.controls.pago_conductor.setValue('al_salir');
+      dialogo.form.controls.pago_conductor.markAsDirty();
+      await estabilizar();
+      expect(campo('se_debe_desde')).toBeNull();
+      expect(dialogo.form.valid).toBeTrue();
+      await dialogo.guardar();
+      expect(vehiculos.update.calls.mostRecent().args[1].pago_conductor_se_debe_desde).toBeNull();
+    });
+  });
 
   describe('el odómetro al editar', () => {
     it('editar solo la tarifa NO manda el odómetro: no se devuelve el que subió un viaje', async () => {
@@ -218,6 +271,7 @@ describe('VehiculoFormDialog', () => {
         'linea',
         'anio',
         'capacidad_kg',
+        'pago_conductor',
         'observaciones',
       ]);
     });
@@ -228,7 +282,7 @@ describe('VehiculoFormDialog', () => {
       expect(plegado).not.toBeNull();
       expect(plegado!.open).toBeFalse();
       expect((plegado!.querySelector('summary')?.textContent ?? '').trim()).toBe(
-        '¿Para qué sirven la tarifa y el odómetro?',
+        '¿Para qué sirven la tarifa, el odómetro y el pago del conductor?',
       );
       const texto = (plegado!.textContent ?? '').replace(/\s+/g, ' ');
       expect(texto).toContain('La tarifa por kilo se sugiere en los fletes');

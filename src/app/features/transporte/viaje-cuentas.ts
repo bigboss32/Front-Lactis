@@ -282,7 +282,7 @@ export interface CuadresViaje {
    */
   quienPuso: boolean | null;
   /**
-   * total_cobrado − pago − caja − viáticos entregados + viáticos devueltos = caja_del_viaje (null
+   * total_cobrado − pago de la caja − caja − viáticos entregados + viáticos devueltos = caja_del_viaje (null
    * sin campos de plata)
    */
   caja: boolean | null;
@@ -307,9 +307,12 @@ export function cuadresDelViaje(v: ViajeDetalle, ida: GrupoSentido, regreso: Gru
     cts(v.puesto_por_quesera) +
     cts(v.puesto_por_proveedor) +
     cts(v.viaticos_gastados);
+  // Lo que del pago salió de la caja: nada si se le quedó debiendo al conductor (un servidor viejo no
+  // lo manda: salía todo)
+  const pagoDeCaja = v.pago_conductor_de_caja === undefined ? pago : cts(v.pago_conductor_de_caja);
   const sumaCaja =
     cts(v.total_cobrado) -
-    pago -
+    pagoDeCaja -
     cts(v.gastos_pagados_caja) -
     cts(v.viaticos_entregados) +
     cts(v.viaticos_devueltos);
@@ -329,4 +332,16 @@ export function cuadresDelViaje(v: ViajeDetalle, ida: GrupoSentido, regreso: Gru
     sumaCajaCts: sumaCaja,
     sumaViaticosCts: sumaViaticos,
   };
+}
+
+/**
+ * ¿El pago de un viaje que sale ese día se le queda debiendo al conductor? Sí si el vehículo tiene la
+ * fecha «se le debe desde» y el viaje sale ese día o después (la misma regla que
+ * `Vehiculo.pago_conductor_se_debe` del servidor). Fechas ISO (aaaa-mm-dd): se comparan como texto.
+ */
+export function pagoConductorSeDebe(
+  seDebeDesde: string | null | undefined,
+  fechaSalida: string | null | undefined,
+): boolean {
+  return !!seDebeDesde && !!fechaSalida && fechaSalida >= seDebeDesde;
 }

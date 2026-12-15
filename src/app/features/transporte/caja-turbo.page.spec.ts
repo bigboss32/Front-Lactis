@@ -56,7 +56,10 @@ const YOJAN: DeudaTurbo = {
   pagado: '0',
   saldo: '120000',
 };
-/** A Pedro la turbo le pagó de más: el saldo es negativo y se ve así. */
+/**
+ * A Pedro la turbo le pagó de más: el saldo es negativo. No va en «Lo que debe la turbo» sino en
+ * «Lo que le deben a la turbo» (el servidor lo suma en `total_le_deben`, no en `total_deuda`).
+ */
 const PEDRO: DeudaTurbo = {
   contraparte: 'conductor',
   nombre: 'Pedro',
@@ -78,6 +81,9 @@ const SERIE: PuntoCajaTurbo[] = [
 ];
 
 function cajaCon(deudas: DeudaTurbo[], extra: Partial<CajaTurbo> = {}): CajaTurbo {
+  // Como el servidor: lo que le deben a la turbo (saldos negativos) va aparte y no le resta a lo que
+  // debe. La posición no cambia: + lo que le deben − (lo que debe + lo mismo).
+  const leDebenCts = deudas.reduce((suma, d) => suma + Math.min(0, Math.round(Number(d.saldo) * 100)), 0) * -1;
   return {
     desde: '2026-03-01',
     hasta: '2026-03-31',
@@ -102,7 +108,8 @@ function cajaCon(deudas: DeudaTurbo[], extra: Partial<CajaTurbo> = {}): CajaTurb
       vehiculo_id: null,
       caja: '850000',
       deudas,
-      total_deuda: '340000',
+      total_deuda: String(340000 + leDebenCts / 100),
+      total_le_deben: String(leDebenCts / 100),
       por_cobrar: '200000',
       posicion_neta: '710000',
     },
@@ -297,20 +304,20 @@ describe('CajaTurboPage', () => {
   /** Las celdas de una fila de la tabla de deudas, como se leen. */
   const filaDeDeuda = (i: number): string[] =>
     Array.from(
-      (fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-row')[i] as HTMLElement)
+      (fixture.nativeElement.querySelectorAll('.deudas-card:not(.le-deben-card) tr.mat-mdc-row')[i] as HTMLElement)
         .querySelectorAll('td'),
     ).map((td) => limpio((td as HTMLElement).textContent));
 
   const pieDeDeudas = (): string[] =>
     Array.from(
-      fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-footer-row td'),
+      fixture.nativeElement.querySelectorAll('.deudas-card:not(.le-deben-card) tr.mat-mdc-footer-row td'),
     ).map((td) => limpio((td as HTMLElement).textContent));
 
   /** Lo que suman, en centavos, los saldos de las filas que se ven (solo la cifra, sin su rótulo). */
   const centavosDeLosSaldos = (): number =>
     (
       Array.from(
-        fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-row td.deuda-saldo > span:first-child'),
+        fixture.nativeElement.querySelectorAll('.deudas-card:not(.le-deben-card) tr.mat-mdc-row td.deuda-saldo > span:first-child'),
       ) as HTMLElement[]
     ).reduce((suma, span) => suma + aCentavos(limpio(span.textContent)), 0);
 
@@ -364,7 +371,7 @@ describe('CajaTurboPage', () => {
 
   const botonesPagar = (): HTMLButtonElement[] =>
     (
-      Array.from(fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-row button')) as HTMLButtonElement[]
+      Array.from(fixture.nativeElement.querySelectorAll('.deudas-card:not(.le-deben-card) tr.mat-mdc-row button')) as HTMLButtonElement[]
     ).filter((b) => limpio(b.textContent) === 'Pagar');
 
   /** Un botón del encabezado por su texto (sin el nombre del icono que lo acompaña). */
@@ -402,7 +409,10 @@ describe('CajaTurboPage', () => {
     expect(t).toContain('Caja de la turbo');
     expect(t).toContain('$ 850.000');
     expect(t).toContain('Debe la turbo');
-    expect(t).toContain('$ 340.000');
+    expect(t).toContain('$ 370.000');
+    // Lo que Pedro le debe a la turbo va aparte, no le resta a lo que ella debe
+    expect(t).toContain('Le deben a la turbo');
+    expect(t).toContain('$ 30.000');
     expect(t).toContain('Por cobrar');
     expect(t).toContain('$ 200.000');
     expect(t).toContain('Si cobra y paga todo, quedaría');
@@ -418,7 +428,7 @@ describe('CajaTurboPage', () => {
   const lineaDeCorte = (): string => limpio(fixture.nativeElement.querySelector('.corte-kpi')?.textContent ?? null);
 
   it('las cuatro cifras van en el orden de la cuenta: caja + por cobrar − lo que debe = lo que quedaría', async () => {
-    await armar();
+    await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, YOJAN]))));
     expect(titulosDeLasCifras()).toEqual([
       'Caja de la turbo',
       'Por cobrar',
@@ -427,8 +437,28 @@ describe('CajaTurboPage', () => {
     ]);
   });
 
-  it('cada cifra lleva el signo de la cuenta y el color solo dice algo: lo por cobrar en ámbar, lo que quedaría en verde', async () => {
+  it('si le deben a la turbo, esa cifra se suma antes de lo que debe', async () => {
     await armar();
+    expect(titulosDeLasCifras()).toEqual([
+      'Caja de la turbo',
+      'Por cobrar',
+      'Le deben a la turbo',
+      'Debe la turbo',
+      'Si cobra y paga todo, quedaría',
+    ]);
+    expect(subDe('Si cobra y paga todo, quedaría')).toBe(
+      'Caja + por cobrar + lo que le deben − lo que debe',
+    );
+    // 850.000 + 200.000 + 30.000 − 370.000 = 710.000
+    expect(
+      aCentavos(valorDe('Caja de la turbo')) + aCentavos(valorDe('Por cobrar')) +
+        aCentavos(valorDe('Le deben a la turbo')) - aCentavos(valorDe('Debe la turbo')),
+    ).toBe(aCentavos(valorDe('Si cobra y paga todo, quedaría')));
+    expect(fixture.nativeElement.querySelector('.no-cuadra-kpi')).toBeNull();
+  });
+
+  it('cada cifra lleva el signo de la cuenta y el color solo dice algo: lo por cobrar en ámbar, lo que quedaría en verde', async () => {
+    await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, YOJAN]))));
     const signos = (Array.from(fixture.nativeElement.querySelectorAll('.hero-caja .kpi-grid > *')) as HTMLElement[]).map(
       (el) => el.getAttribute('data-op'),
     );
@@ -452,7 +482,10 @@ describe('CajaTurboPage', () => {
     expect(tarjeta).not.toBeNull();
     expect((tarjeta.nextElementSibling as HTMLElement).classList).toContain('deudas-card');
     const deudas = fixture.nativeElement.querySelector('.deudas-card') as HTMLElement;
-    expect((deudas.nextElementSibling as HTMLElement).classList).toContain('fila-flujo');
+    // Si alguien le debe a la turbo, su tabla va justo después, y luego el flujo
+    const leDeben = deudas.nextElementSibling as HTMLElement;
+    expect(leDeben.classList).toContain('le-deben-card');
+    expect((leDeben.nextElementSibling as HTMLElement).classList).toContain('fila-flujo');
   });
 
   it('con la fecha final antes de hoy, la línea de las cifras dice a qué fecha son y que no es hoy', async () => {
@@ -486,7 +519,7 @@ describe('CajaTurboPage', () => {
   });
 
   it('las cifras: la deuda sin renglón, lo por cobrar lleva a la cartera y «Si cobra y paga todo» con su cuenta', async () => {
-    await armar();
+    await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, YOJAN]))));
     expect(valorDe('Caja de la turbo')).toBe('$ 850.000');
     // La fecha de corte va en la línea de encima de las cifras, no en la tarjeta.
     expect(subDe('Caja de la turbo')).toBeNull();
@@ -711,7 +744,7 @@ describe('CajaTurboPage', () => {
 
     /** El enlace de la fila de viáticos en la tabla de deudas (null si no lo hay). */
     const enlaceDeViaticos = (): HTMLAnchorElement | null =>
-      fixture.nativeElement.querySelector('.deudas-card tr.mat-mdc-row a.ir-viaticos');
+      fixture.nativeElement.querySelector('.deudas-card:not(.le-deben-card) tr.mat-mdc-row a.ir-viaticos');
 
     it('«Cómo se movió la caja»: entregados salen, devueltos entran, y lo que se ve suma exacto cada total', async () => {
       await armar(conCaja(CON_VIATICOS));
@@ -901,7 +934,7 @@ describe('CajaTurboPage', () => {
       componente.pagarDeuda(VIATICOS_8);
       expect(dialogoAbierto).not.toHaveBeenCalled();
       // A la vista dice dónde se le paga (en el celular no hay tooltip).
-      expect(limpio(fixture.nativeElement.querySelector('.deudas-card .nota-viaticos')?.textContent ?? null)).toContain(
+      expect(limpio(fixture.nativeElement.querySelector('.deudas-card:not(.le-deben-card) .nota-viaticos')?.textContent ?? null)).toContain(
         'se le paga desde «Viáticos del viaje», no con «Pagar deuda»',
       );
     });
@@ -927,7 +960,7 @@ describe('CajaTurboPage', () => {
     it('sin fila de viáticos no hay enlace ni nota de viáticos en la tabla', async () => {
       await armar();
       expect(enlaceDeViaticos()).toBeNull();
-      expect(fixture.nativeElement.querySelector('.deudas-card .nota-viaticos')).toBeNull();
+      expect(fixture.nativeElement.querySelector('.deudas-card:not(.le-deben-card) .nota-viaticos')).toBeNull();
     });
   });
 
@@ -1010,7 +1043,7 @@ describe('CajaTurboPage', () => {
     expect(subDe('Debe la turbo')).toBeNull();
     expect(texto()).not.toContain('A la quesera $');
     expect(texto()).not.toContain('por lo fiado');
-    // 250.000 + 120.000 − 30.000 = 340.000
+    // 250.000 + 120.000 = 370.000 (lo que Pedro le debe a la turbo va en su propia tabla)
     expect(centavosDeLosSaldos()).toBe(aCentavos(valorDe('Debe la turbo')));
   });
 
@@ -1021,9 +1054,9 @@ describe('CajaTurboPage', () => {
     ]);
     expect(filaDeDeuda(1)[0]).toBe('Yojan Pérez');
     expect(pieDeDeudas().slice(0, 5)).toEqual([
-      'Total', '$ 300.000', '$ 130.000', '$ 90.000', '$ 340.000',
+      'Total', '$ 300.000', '$ 120.000', '$ 50.000', '$ 370.000',
     ]);
-    // Los saldos de las filas suman el pie: quesera 250.000 + Yojan 120.000 − Pedro 30.000.
+    // Los saldos de las filas suman el pie: quesera 250.000 + Yojan 120.000.
     expect(centavosDeLosSaldos()).toBe(aCentavos(pieDeDeudas()[4]));
   });
 
@@ -1033,11 +1066,11 @@ describe('CajaTurboPage', () => {
     };
     await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, CERO, YOJAN, PEDRO]))));
     const nombres = (
-      Array.from(fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-row')) as HTMLElement[]
+      Array.from(fixture.nativeElement.querySelectorAll('.deudas-card:not(.le-deben-card) tr.mat-mdc-row')) as HTMLElement[]
     ).map((tr) => limpio(tr.querySelector('td')!.textContent));
-    expect(nombres).toEqual(['La quesera', 'Yojan Pérez', 'Pedro']);
+    expect(nombres).toEqual(['La quesera', 'Yojan Pérez']);
     expect(pieDeDeudas().slice(0, 5)).toEqual([
-      'Total', '$ 300.000', '$ 130.000', '$ 90.000', '$ 340.000',
+      'Total', '$ 300.000', '$ 120.000', '$ 50.000', '$ 370.000',
     ]);
     expect(centavosDeLosSaldos()).toBe(aCentavos(pieDeDeudas()[4]));
   });
@@ -1059,7 +1092,7 @@ describe('CajaTurboPage', () => {
     await armar((s) => (s.respuestaCaja = of(cajaCon([QUESERA, AL_DIA]))));
     const ceros = (i: number): boolean[] =>
       Array.from(
-        (fixture.nativeElement.querySelectorAll('.deudas-card tr.mat-mdc-row')[i] as HTMLElement).querySelectorAll(
+        (fixture.nativeElement.querySelectorAll('.deudas-card:not(.le-deben-card) tr.mat-mdc-row')[i] as HTMLElement).querySelectorAll(
           'td.deuda-linea',
         ),
       ).map((td) => td.classList.contains('cero'));
@@ -1067,8 +1100,8 @@ describe('CajaTurboPage', () => {
     expect(ceros(0)).toEqual([false, true, false]); // la quesera no puso gastos
     expect(ceros(1)).toEqual([true, false, false]); // Don Luis no prestó
     // El saldo (aunque sea $ 0) y los totales del pie siempre se ven.
-    expect(fixture.nativeElement.querySelector('.deudas-card td.deuda-saldo.cero')).toBeNull();
-    expect(fixture.nativeElement.querySelector('.deudas-card td.mat-mdc-footer-cell.cero')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.deudas-card:not(.le-deben-card) td.deuda-saldo.cero')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.deudas-card:not(.le-deben-card) td.mat-mdc-footer-cell.cero')).toBeNull();
   });
 
   it('la fórmula del saldo va plegada bajo la tabla de deudas, no como subtítulo', async () => {
@@ -1083,13 +1116,51 @@ describe('CajaTurboPage', () => {
     );
   });
 
-  it('un saldo negativo se muestra tal cual, rotulado a favor de la turbo, y no ofrece «Pagar»', async () => {
+  it('el pago de sus viajes y lo que la turbo le prestó tienen su columna, y las filas suman el pie', async () => {
+    // Yojan: la turbo le debe 600.000 de sus viajes (y 76.000 de gastos, ya pagados) y le prestó 200.000.
+    const YOJAN_MES: DeudaTurbo = {
+      contraparte: 'conductor', nombre: 'Yojan Pérez', prestado: '0', gastos_pagados: '76000',
+      pago_viajes: '600000', pagado: '76000', le_presto: '200000', devolvio: '0', saldo: '400000',
+    };
+    const base = cajaCon([QUESERA, YOJAN_MES]);
+    base.estado = { ...base.estado, total_deuda: '650000', total_le_deben: '0', posicion_neta: '400000' };
+    await armar((s) => (s.respuestaCaja = of(base)));
+    const encabezados = (
+      Array.from(fixture.nativeElement.querySelectorAll('.deudas-card:not(.le-deben-card) th')) as HTMLElement[]
+    ).map((th) => limpio(th.textContent));
+    expect(encabezados.slice(0, 7)).toEqual([
+      'A quién', 'Prestó', 'Gastos que puso o fió', 'Pago de sus viajes', 'Ya se le pagó', 'Le prestó la turbo', 'Saldo',
+    ]);
+    // Un cero va como «$ 0», nunca «-$ 0».
+    expect(filaDeDeuda(0).slice(0, 7)).toEqual([
+      'La quesera', '$ 300.000', '$ 0', '$ 0', '$ 50.000', '$ 0', '$ 250.000',
+    ]);
+    expect(filaDeDeuda(1).slice(0, 7)).toEqual([
+      'Yojan Pérez', '$ 0', '$ 76.000', '$ 600.000', '$ 76.000', '-$ 200.000', '$ 400.000',
+    ]);
+    expect(pieDeDeudas().slice(0, 7)).toEqual([
+      'Total', '$ 300.000', '$ 76.000', '$ 600.000', '$ 126.000', '-$ 200.000', '$ 650.000',
+    ]);
+    expect(centavosDeLosSaldos()).toBe(aCentavos(valorDe('Debe la turbo')));
+    // Nadie le debe a la turbo: esa tabla no se pinta.
+    expect(fixture.nativeElement.querySelector('.le-deben-card')).toBeNull();
+  });
+
+  it('un saldo negativo va en «Lo que le deben a la turbo», suma exacto su cifra y no ofrece «Pagar»', async () => {
     await armar();
-    const pedro = filaDeDeuda(2);
-    expect(pedro[0]).toBe('Pedro');
-    // Con su signo: ni se esconde ni se pinta en cero.
-    expect(pedro[4]).toMatch(/-\s?\$\s?30\.000/);
-    expect(pedro[4]).toContain('Pagó de más · a favor de la turbo');
+    const filas = Array.from(
+      fixture.nativeElement.querySelectorAll('.le-deben-card tr.mat-mdc-row'),
+    ) as HTMLElement[];
+    expect(filas.length).toBe(1);
+    const pedro = Array.from(filas[0].querySelectorAll('td')).map((td) => limpio(td.textContent));
+    // Quién, le prestó, devolvió, lo que la turbo le debía (−30.000: se le pagaron 40.000 por 10.000 de gastos), debe
+    expect(pedro.slice(0, 5)).toEqual(['Pedro', '$ 0', '$ 0', '-$ 30.000', '$ 30.000']);
+    expect(pedro[5]).toBe('Devolvió');
+    const pie = Array.from(
+      fixture.nativeElement.querySelectorAll('.le-deben-card tr.mat-mdc-footer-row td'),
+    ).map((td) => limpio((td as HTMLElement).textContent));
+    expect(pie[4]).toBe(valorDe('Le deben a la turbo')!);
+    expect(fixture.nativeElement.querySelector('.le-deben-card .no-cuadra-kpi')).toBeNull();
     // «Pagar» solo en quienes de verdad se les debe algo: la quesera y Yojan.
     expect(botonesPagar().length).toBe(2);
     expect(componente.puedePagarse(PEDRO)).toBeFalse();
@@ -1152,7 +1223,7 @@ describe('CajaTurboPage', () => {
       expect(fixture.nativeElement.querySelector('button.boton-cuadrar')).toBeNull();
     });
 
-    it('el menú «Más» trae aporte, retiro y «Cuadrar con el banco», y cada uno abre lo de siempre', async () => {
+    it('el menú «Más» trae préstamos de la turbo, aporte, retiro y «Cuadrar con el banco», y cada uno abre lo de siempre', async () => {
       await armar();
       const aporte = await opcionDelMenu('item-aporte');
       // El menú se anuncia con su nombre (lector de pantalla).
@@ -1161,6 +1232,8 @@ describe('CajaTurboPage', () => {
         limpio(b.querySelector('.mat-mdc-menu-item-text')?.textContent ?? b.textContent),
       );
       expect(rotulos).toEqual([
+        'La turbo le prestó plata a alguien',
+        'Le devolvieron un préstamo',
         'Aporte: puse plata que no se devuelve',
         'Retiro: saqué plata de la caja',
         'Cuadrar con el banco',
@@ -1347,7 +1420,7 @@ describe('CajaTurboPage', () => {
       s.respuestaCaja = of({ ...base, estado: { ...base.estado, total_deuda: '0', posicion_neta: '1050000' } });
     });
     expect(texto()).toContain('La turbo no le debe nada a nadie');
-    expect(fixture.nativeElement.querySelector('.deudas-card table')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.deudas-card:not(.le-deben-card) table')).toBeNull();
   });
 
   it('sin filas pero con un total de deuda distinto de cero NO dice que no le debe nada a nadie', async () => {
@@ -1355,7 +1428,7 @@ describe('CajaTurboPage', () => {
       s.respuestaCaja = of(cajaCon([], { serie: [] })); // total_deuda 340.000 sin filas: no cuadra
     });
     expect(texto()).not.toContain('La turbo no le debe nada a nadie');
-    expect(fixture.nativeElement.querySelector('.deudas-card table')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.deudas-card:not(.le-deben-card) table')).not.toBeNull();
     expect(pieDeDeudas()[4]).toBe('$ 340.000');
   });
 

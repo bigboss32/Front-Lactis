@@ -37,6 +37,7 @@ import {
   desgloseDePagadores,
   desgloseDeSalidas,
   deudaCon,
+  deudasALaTurbo,
   deudasDeViaticosPendientes,
   deudasPendientes,
   dividir,
@@ -60,7 +61,14 @@ import {
   pagoValido,
   pesosCompactos,
   pesosEnteros,
+  leDebenDe,
+  loQueLeDebe,
+  mensajeDeLaDevolucion,
+  pagoDeViajesDe,
   posicionCuadra,
+  prestadoSinDevolver,
+  seLeDebia,
+  tipoLlevaContraparte,
   problemaDelPago,
   resumenDeDeudas,
   rotuloDelSaldo,
@@ -71,7 +79,6 @@ import {
   textoDelCuadre,
   textoPorcentaje,
   textoQuienTieneViaticos,
-  tipoLlevaContraparte,
   totalEgresosDe,
   utilidadPorRuta,
   viajesSinOdometro,
@@ -387,6 +394,8 @@ describe('caja-calculos', () => {
         pago: 'La turbo paga lo que debe',
         aporte: 'Puse plata que no se devuelve',
         retiro: 'Saqué plata de la caja',
+        prestamo_dado: 'La turbo le prestó plata a alguien',
+        devolucion: 'Le devolvieron plata que la turbo prestó',
       });
       for (const opcion of FRASES_MOVIMIENTO) {
         expect(opcion.frase.toLowerCase()).withContext(opcion.tipo).not.toContain('utilidad');
@@ -603,7 +612,7 @@ describe('caja-calculos', () => {
 
     it('rotuloDelSaldo: un saldo negativo no se esconde ni se pinta en cero', () => {
       expect(rotuloDelSaldo('-30000')).toEqual({
-        texto: 'Pagó de más · a favor de la turbo',
+        texto: 'Le debe a la turbo',
         aFavor: true,
         alDia: false,
       });
@@ -1186,6 +1195,20 @@ describe('caja-calculos', () => {
       expect(d.filas.reduce((t, f) => t + centavos(f.valor), 0)).toBe(centavos(870000));
     });
 
+    it('el pago de los viajes que se les debe a los conductores va en su renglón, y cuadra', () => {
+      const d = desgloseDePagadores({
+        caja: '500000', conductor: '0', quesera: '0', proveedor: '0', viaticos: '0',
+        pago_debido: '1200000', total: '1700000',
+      });
+      expect(d.filas.map((f) => [f.etiqueta, f.valor])).toEqual([
+        ['La caja de la turbo', 500000],
+        ['Los conductores, de su bolsillo', 0],
+        ['Pago de sus viajes, se les debe', 1200000],
+        ['La quesera', 0],
+      ]);
+      expect(d.cuadra).toBeTrue();
+    });
+
     it('un servidor de antes de lo fiado y de los viáticos: los tres de siempre, y cuadra', () => {
       const d = desgloseDePagadores({ caja: '300000', conductor: '120000', quesera: '0', total: '420000' });
       expect(d.filas.map((f) => f.etiqueta)).toEqual([
@@ -1289,6 +1312,94 @@ describe('caja-calculos', () => {
       });
       expect(viaticosSinGastarPorViaje(e).map((f) => f.viajeId)).toEqual(['v8']);
       expect(viaticosSinGastarCuadra(e)).toBeTrue();
+    });
+  });
+
+  describe('préstamos de la turbo y pago de los viajes que se le debe al conductor', () => {
+    /** Yeffer: la turbo le debe el pago de 2 viajes (1.200.000), le pagó 500.000 y le prestó 800.000. */
+    const YEFFER: DeudaTurbo = {
+      contraparte: 'conductor',
+      nombre: 'Yeffer Garzón',
+      prestado: '0',
+      gastos_pagados: '0',
+      pago_viajes: '1200000',
+      pagado: '500000',
+      le_presto: '800000',
+      devolvio: '0',
+      saldo: '-100000',
+    };
+    const PEDRO: DeudaTurbo = {
+      contraparte: 'persona',
+      nombre: 'Pedro Pérez',
+      prestado: '0',
+      gastos_pagados: '0',
+      pagado: '0',
+      le_presto: '300000',
+      devolvio: '120000',
+      saldo: '-180000',
+    };
+    const QUESERA_D: DeudaTurbo = {
+      contraparte: 'quesera', nombre: null, prestado: '300000', gastos_pagados: '0', pagado: '0', saldo: '300000',
+    };
+    const estado = (deudas: DeudaTurbo[], leDeben = '280000'): EstadoCajaTurbo => ({
+      hasta: '2026-12-31',
+      vehiculo_id: null,
+      caja: '1000000',
+      deudas,
+      total_deuda: '300000',
+      total_le_deben: leDeben,
+      por_cobrar: '0',
+      posicion_neta: '980000',
+    });
+
+    it('el saldo del servidor es lo que se le debía menos lo que se le prestó sin devolver', () => {
+      // 0 + 0 + 1.200.000 − 500.000 = 700.000 que se le debía; − 800.000 prestados = −100.000.
+      expect(seLeDebia(YEFFER)).toBe(700000);
+      expect(prestadoSinDevolver(YEFFER)).toBe(800000);
+      expect(pagoDeViajesDe(YEFFER)).toBe(1200000);
+      expect(centavos(seLeDebia(YEFFER) - prestadoSinDevolver(YEFFER))).toBe(centavos(aNumero(YEFFER.saldo)));
+      expect(seLeDebia(PEDRO) - prestadoSinDevolver(PEDRO)).toBe(aNumero(PEDRO.saldo));
+      // Un servidor de antes no manda los campos nuevos: valen 0.
+      expect(seLeDebia(QUESERA_D)).toBe(300000);
+      expect(prestadoSinDevolver(QUESERA_D)).toBe(0);
+      expect(pagoDeViajesDe(QUESERA_D)).toBe(0);
+    });
+
+    it('lo que le deben a la turbo: solo los saldos negativos, y suman exacto `total_le_deben`', () => {
+      const e = estado([QUESERA_D, YEFFER, PEDRO]);
+      expect(deudasALaTurbo(e).map((d) => d.nombre)).toEqual(['Yeffer Garzón', 'Pedro Pérez']);
+      const suma = deudasALaTurbo(e).reduce((t, d) => t - centavos(aNumero(d.saldo)), 0);
+      expect(suma).toBe(centavos(leDebenDe(e)));
+      expect(loQueLeDebe(e, 'conductor', 'yeffer  garzón')).toBe(100000);
+      expect(loQueLeDebe(e, 'persona', 'Pedro Pérez')).toBe(180000);
+      expect(loQueLeDebe(e, 'quesera', null)).toBe(0);
+      expect(leDebenDe(null)).toBe(0);
+    });
+
+    it('una persona es una deuda por nombre, aparte de un conductor con el mismo nombre', () => {
+      expect(contraparteLlevaNombre('persona')).toBeTrue();
+      expect(llaveDeDeuda('persona', '  Pedro   Pérez ')).toBe('persona:pedro pérez');
+      expect(llaveDeDeuda('persona', 'Pedro')).not.toBe(llaveDeDeuda('conductor', 'Pedro'));
+      expect(tipoLlevaContraparte('prestamo_dado')).toBeTrue();
+      expect(tipoLlevaContraparte('devolucion')).toBeTrue();
+      expect(entraALaCaja('devolucion')).toBeTrue();
+      expect(entraALaCaja('prestamo_dado')).toBeFalse();
+    });
+
+    it('la devolución: no más de lo que debe, y el mensaje dice lo cierto', () => {
+      expect(mensajeDeLaDevolucion('sin-deuda', 0, 'Pedro')).toBe('Pedro no le debe nada a la turbo.');
+      expect(mensajeDeLaDevolucion('excede', 180000, 'Pedro')).toMatch(
+        /^Pedro solo le debe \$\s?180\.000 a la turbo: no puede devolver más\.$/,
+      );
+      expect(mensajeDeLaDevolucion(null, 180000, 'Pedro')).toBeNull();
+    });
+
+    it('con lo que le deben, la cuenta de «Si cobra y paga todo» lo suma y cuadra', () => {
+      // 1.000.000 + 0 + 280.000 − 300.000 = 980.000
+      const e = estado([QUESERA_D, YEFFER, PEDRO]);
+      expect(subtituloPosicion(e)).toBe('Caja + por cobrar + lo que le deben − lo que debe');
+      expect(posicionCuadra(e)).toBeTrue();
+      expect(posicionCuadra({ ...e, total_le_deben: '0' })).toBeFalse();
     });
   });
 });

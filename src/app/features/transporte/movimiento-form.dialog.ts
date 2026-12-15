@@ -23,7 +23,7 @@ import {
 import { dateToIso, hoyDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
-import { MoneyPipe } from '../../shared/pipes';
+import { MoneyPipe, pesosExactos } from '../../shared/pipes';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { fechaIlegible } from '../../shared/rango-de-fechas';
 import { SpinnerBoton } from '../../shared/spinner-boton';
@@ -34,9 +34,12 @@ import {
   claveDeNombre,
   contraparteLlevaNombre,
   deudaCon,
+  deudasALaTurbo,
   deudasDeViaticosPendientes,
   deudasPendientes,
   llaveDeDeuda,
+  loQueLeDebe,
+  mensajeDeLaDevolucion,
   mensajeDelProblema,
   nombreDeLaContraparte,
   problemaDelPago,
@@ -72,6 +75,8 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
   pago: 'Sale de la caja y baja la deuda.',
   aporte: 'Entra a la caja y no queda como deuda.',
   retiro: 'Sale de la caja; no es el pago de una deuda.',
+  prestamo_dado: 'Sale de la caja y esa persona le queda debiendo a la turbo.',
+  devolucion: 'Entra a la caja y baja lo que esa persona le debe.',
 };
 
 /**
@@ -80,6 +85,11 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
  *   · «La turbo paga lo que debe»   → sale de la caja y baja la deuda.
  *   · «Puse plata que no se devuelve» → aporte: entra a la caja, sin deuda.
  *   · «Saqué plata de la caja»        → retiro: sale de la caja, sin deuda.
+ *   · «La turbo le prestó plata a alguien» → sale de la caja; esa persona le queda debiendo (al
+ *     chofer se le descuenta de lo que la turbo le debe: el diálogo dice cuánto le quedará).
+ *   · «Le devolvieron plata que la turbo prestó» → entra a la caja. Como en un pago, solo se elige a
+ *     quien de verdad le debe a la turbo y no se deja devolver más de lo que debe (la misma regla del
+ *     servidor, `problemaDelPago` con lo que debe).
  *
  * Cada opción empieza con el nombre con que sale en la lista de movimientos («Aporte: Puse plata…»).
  *
@@ -171,32 +181,65 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
               <p class="full nota nota-viaticos">{{ viaticos }}</p>
             }
           }
-        } @else if (tipoActual() === 'prestamo') {
+        } @else if (tipoActual() === 'devolucion') {
+          @if (cargandoEstado()) {
+            <p class="full nota" role="status">Consultando quién le debe a la turbo…</p>
+          } @else if (errorEstado(); as error) {
+            <div class="full aviso aviso-error" role="alert">
+              <span>{{ error }}</span>
+              <button mat-stroked-button type="button" (click)="cargarEstado(vehiculoActual())">
+                <mat-icon>refresh</mat-icon> Reintentar
+              </button>
+            </div>
+          } @else if (vehiculoActual() && leDeben().length === 0) {
+            <p class="full aviso" role="status">
+              Nadie le debe a la turbo en este vehículo: no hay nada que devolver.
+            </p>
+          } @else if (vehiculoActual()) {
+            <mat-form-field class="full">
+              <mat-label>¿Quién devuelve?</mat-label>
+              <mat-select formControlName="deuda" required>
+                @for (deuda of leDeben(); track llave(deuda)) {
+                  <mat-option [value]="llave(deuda)">
+                    {{ nombreDe(deuda) }} — debe {{ -aNumero(deuda.saldo) | money: true }}
+                  </mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            @if (avisoSinDeuda(); as aviso) {
+              <p class="full aviso" role="status">{{ aviso }}</p>
+            }
+          }
+        } @else if (tipoActual() === 'prestamo' || tipoActual() === 'prestamo_dado') {
           <mat-form-field>
-            <mat-label>¿Quién presta?</mat-label>
+            <mat-label>{{ tipoActual() === 'prestamo' ? '¿Quién presta?' : '¿A quién le presta la turbo?' }}</mat-label>
             <mat-select formControlName="contraparte" required>
-              <mat-option value="quesera">La quesera</mat-option>
               <mat-option value="conductor">Un conductor</mat-option>
+              <mat-option value="persona">Otra persona</mat-option>
+              <mat-option value="quesera">La quesera</mat-option>
               <mat-option value="admin">El administrador</mat-option>
             </mat-select>
           </mat-form-field>
-          @if (contraparteActual() === 'conductor') {
+          @if (contraparteActual() === 'conductor' || contraparteActual() === 'persona') {
             <mat-form-field>
-              <mat-label>Nombre del conductor</mat-label>
+              <mat-label>{{ contraparteActual() === 'conductor' ? 'Nombre del conductor' : 'Nombre de la persona' }}</mat-label>
               <input
                 matInput
                 formControlName="contraparte_nombre"
                 maxlength="150"
                 autocomplete="off"
-                list="choferes-del-prestamo"
+                list="nombres-del-prestamo"
                 required
               />
-              <datalist id="choferes-del-prestamo">
-                @for (nombre of choferesConocidos(); track nombre) {
+              <datalist id="nombres-del-prestamo">
+                @for (nombre of nombresConocidos(); track nombre) {
                   <option [value]="nombre"></option>
                 }
               </datalist>
             </mat-form-field>
+          }
+          @if (textoDescuento(); as texto) {
+            <p class="full nota nota-descuento" role="status">{{ texto }}</p>
           }
         }
 
@@ -214,12 +257,14 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
           <span matTextPrefix>$&nbsp;</span>
           @if (tipoActual() === 'pago' && deudaElegida()) {
             <mat-hint>La turbo le debe {{ deudaActual() | money: true }}</mat-hint>
+          } @else if (tipoActual() === 'devolucion' && deudaElegida()) {
+            <mat-hint>Le debe {{ deudaActual() | money: true }} a la turbo</mat-hint>
           }
         </mat-form-field>
-        @if (tipoActual() === 'pago' && deudaElegida() && deudaActual() > 0) {
+        @if (eligeDeuda() && deudaElegida() && deudaActual() > 0) {
           <div class="pagar-todo">
             <button mat-stroked-button type="button" (click)="pagarTodo()">
-              <mat-icon>done_all</mat-icon> Pagar todo
+              <mat-icon>done_all</mat-icon> {{ tipoActual() === 'pago' ? 'Pagar todo' : 'Devolvió todo' }}
             </button>
           </div>
         }
@@ -278,6 +323,7 @@ const AYUDA_CORTA: Record<TipoMovimientoTurbo, string> = {
 
     .nota { margin: 0; color: var(--mat-sys-on-surface-variant); }
     .nota-viaticos { font-size: 0.82rem; }
+    .nota-descuento { font-size: 0.85rem; }
 
     .aviso {
       margin: 0;
@@ -328,6 +374,7 @@ export class MovimientoFormDialog {
   readonly metodos = METODOS;
   /** El nombre de cada tipo en la lista de movimientos («Préstamo», «Aporte»…): encabeza su opción. */
   readonly etiquetas = ETIQUETAS_MOVIMIENTO;
+  readonly aNumero = aNumero;
 
   readonly vehiculos = signal<Vehiculo[]>([]);
   /** Ya llegó la lista de vehículos (o falló): mientras tanto no se le pide a nadie que elija. */
@@ -345,12 +392,13 @@ export class MovimientoFormDialog {
     tipo: [(this.data.tipo ?? 'prestamo') as TipoMovimientoTurbo, Validators.required],
     vehiculo_id: [(this.data.vehiculoId ?? null) as string | null, Validators.required],
     fecha: [hoyDate() as Date | null, Validators.required],
-    // Solo para el préstamo (en un pago manda la deuda elegida): un proveedor no presta, así que si
-    // se abrió para pagarle a uno, el préstamo arranca en la quesera, que es lo que se ve.
-    contraparte: [prestamista(this.data.contraparte)],
+    // Solo para los préstamos (en un pago o una devolución manda la deuda elegida): un proveedor no
+    // presta ni se le presta, así que si se abrió para pagarle a uno, arranca en la quesera (o, en un
+    // préstamo de la turbo, en un conductor), que es lo que se ve.
+    contraparte: [prestamista(this.data.contraparte, this.data.tipo)],
     // El nombre de un proveedor no es el de un chofer: no se ofrece para un préstamo.
     contraparte_nombre: [this.data.contraparte === 'proveedor' ? '' : (this.data.contraparteNombre ?? '')],
-    /** Solo en un pago: la deuda elegida (ver `llaveDeDeuda`). */
+    /** Solo en un pago o una devolución: la deuda elegida (ver `llaveDeDeuda`). */
     deuda: [null as string | null],
     valor: [(this.data.valor ?? null) as number | null, [Validators.required, Validators.min(0.01)]],
     metodo: ['efectivo'],
@@ -388,6 +436,17 @@ export class MovimientoFormDialog {
    */
   readonly pendientes = computed(() => deudasPendientes(this.estado()));
 
+  /** Quienes le deben a la turbo hoy: entre ellos se elige quién devuelve. */
+  readonly leDeben = computed(() => deudasALaTurbo(this.estado()));
+
+  /** En un pago se elige a quién se le paga; en una devolución, quién devuelve. */
+  readonly eligeDeuda = computed(() => this.tipoActual() === 'pago' || this.tipoActual() === 'devolucion');
+
+  /** Entre quiénes se elige: a quienes se les debe (pago) o quienes le deben a la turbo (devolución). */
+  private readonly opcionesDeDeuda = computed(() =>
+    this.tipoActual() === 'devolucion' ? this.leDeben() : this.pendientes(),
+  );
+
   /**
    * Si la turbo le debe a algún conductor por los viáticos de un viaje, dónde se le paga: así la lista
    * de «¿A quién le paga la turbo?» no se lee como si fuera todo lo que se debe.
@@ -412,21 +471,31 @@ export class MovimientoFormDialog {
   readonly deudaElegida = computed<DeudaTurbo | null>(() => {
     const clave = this.deudaClave();
     if (!clave) return null;
-    return this.pendientes().find((d) => this.llave(d) === clave) ?? null;
+    return this.opcionesDeDeuda().find((d) => this.llave(d) === clave) ?? null;
   });
 
-  /** Lo que la turbo debe a la contraparte elegida. */
+  /**
+   * En un pago, lo que la turbo debe a la contraparte elegida; en una devolución, lo que esa
+   * contraparte le debe a la turbo.
+   */
   readonly deudaActual = computed(() => {
     const elegida = this.deudaElegida();
-    return elegida ? deudaCon(this.estado(), elegida.contraparte, elegida.nombre) : 0;
+    if (!elegida) return 0;
+    return this.tipoActual() === 'devolucion'
+      ? loQueLeDebe(this.estado(), elegida.contraparte, elegida.nombre)
+      : deudaCon(this.estado(), elegida.contraparte, elegida.nombre);
   });
 
-  /** Choferes conocidos, para sugerir al registrar un préstamo de un chofer. */
-  readonly choferesConocidos = computed(() => {
+  /**
+   * Nombres conocidos de la contraparte elegida (choferes u otras personas), para sugerir al
+   * registrar un préstamo.
+   */
+  readonly nombresConocidos = computed(() => {
+    const contraparte = this.contraparteActual();
     const nombres = (this.estado()?.deudas ?? [])
-      .filter((d) => d.contraparte === 'conductor' && d.nombre)
+      .filter((d) => d.contraparte === contraparte && d.nombre)
       .map((d) => d.nombre as string);
-    if (this.data.contraparteNombre && this.data.contraparte !== 'proveedor') {
+    if (this.data.contraparteNombre && this.data.contraparte === contraparte) {
       nombres.push(this.data.contraparteNombre);
     }
     const vistos = new Set<string>();
@@ -438,9 +507,12 @@ export class MovimientoFormDialog {
     });
   });
 
-  /** El problema del pago, según LA regla compartida; null si no es un pago o está bien. */
+  /**
+   * El problema del pago (o de la devolución), según LA regla compartida: no más de lo que se debe.
+   * Null si no es un pago ni una devolución, o si está bien.
+   */
   private readonly problema = computed(() =>
-    this.tipoActual() === 'pago' && this.deudaElegida()
+    this.eligeDeuda() && this.deudaElegida()
       ? problemaDelPago(this.valorActual(), this.deudaActual())
       : null,
   );
@@ -448,6 +520,13 @@ export class MovimientoFormDialog {
   readonly mensajeProblema = computed(() => {
     const elegida = this.deudaElegida();
     if (!elegida) return null;
+    if (this.tipoActual() === 'devolucion') {
+      return mensajeDeLaDevolucion(
+        this.problema(),
+        this.deudaActual(),
+        nombreDeLaContraparte(elegida.contraparte, elegida.nombre),
+      );
+    }
     return mensajeDelProblema(
       this.problema(),
       this.deudaActual(),
@@ -460,15 +539,35 @@ export class MovimientoFormDialog {
     if (this.guardando() || !this.valorActual() || !this.fechaValida()) return false;
     if (!this.vehiculoActual()) return false;
     const tipo = this.tipoActual();
-    if (tipo === 'pago') {
+    if (this.eligeDeuda()) {
       // Sin la deuda a la vista no se puede saber si el pago es válido: no se deja guardar a ciegas.
       if (this.cargandoEstado() || this.errorEstado() || !this.deudaElegida()) return false;
       return this.problema() === null;
     }
-    if (tipo === 'prestamo' && this.contraparteActual() === 'conductor') {
+    if ((tipo === 'prestamo' || tipo === 'prestamo_dado') && contraparteLlevaNombre(this.contraparteActual())) {
       return this.nombreActual().trim().length > 0;
     }
     return true;
+  });
+
+  /**
+   * En un préstamo de la turbo a un conductor a quien ella le debe (su pago, lo que puso), cómo
+   * queda: se le descuenta de eso. La cuenta es la del servidor (saldo − préstamo).
+   */
+  readonly textoDescuento = computed(() => {
+    if (this.tipoActual() !== 'prestamo_dado' || this.contraparteActual() !== 'conductor') return null;
+    const nombre = this.nombreActual().trim();
+    if (!nombre || this.cargandoEstado() || !this.estado()) return null;
+    const leDebe = deudaCon(this.estado(), 'conductor', nombre);
+    const valor = Number(this.valorActual() ?? 0);
+    const cts = (n: number) => Math.round(n * 100);
+    if (cts(leDebe) <= 0) {
+      return `Sale de la caja y ${nombre} le queda debiendo a la turbo.`;
+    }
+    const queda = (cts(leDebe) - cts(Number.isFinite(valor) ? valor : 0)) / 100;
+    const debe = `La turbo le debe ${pesosExactos(leDebe)} a ${nombre}: el préstamo se le descuenta de eso`;
+    if (cts(queda) >= 0) return `${debe}, y le quedará debiendo ${pesosExactos(queda)}.`;
+    return `${debe}, y ${nombre} le quedará debiendo ${pesosExactos(-queda)} a la turbo.`;
   });
 
   /**
@@ -504,8 +603,14 @@ export class MovimientoFormDialog {
       },
     );
 
-    // Al cambiar de tipo, lo elegido para otro tipo ya no aplica.
-    this.form.controls.tipo.valueChanges.subscribe(() => this.avisoSinDeuda.set(null));
+    // Al cambiar de tipo, lo elegido para otro tipo ya no aplica: un pago y una devolución eligen
+    // entre listas distintas (a quién se le debe, quién le debe a la turbo).
+    this.form.controls.tipo.valueChanges.subscribe(() => {
+      this.avisoSinDeuda.set(null);
+      this.form.controls.deuda.setValue(null);
+      const estado = this.estado();
+      if (estado) this.preseleccionarDeuda(estado);
+    });
 
     // Mientras guarda, el clic afuera y Escape tampoco cierran (igual que «Cancelar», apagado).
     protegerCambios(this.dialogRef, () => this.form, { ocupado: () => this.guardando() });
@@ -519,7 +624,7 @@ export class MovimientoFormDialog {
     return nombreDeLaContraparte(deuda.contraparte, deuda.nombre);
   }
 
-  /** Pone en el valor todo lo que se debe a la contraparte elegida. */
+  /** Pone en el valor todo lo que se debe a la contraparte elegida (o todo lo que ella debe). */
   pagarTodo(): void {
     const deuda = this.deudaActual();
     if (deuda <= 0) return;
@@ -562,28 +667,32 @@ export class MovimientoFormDialog {
 
   /** Elige la deuda que se pidió (o la única que hay) y propone un valor que no pase de lo debido. */
   private preseleccionarDeuda(estado: EstadoCajaTurbo): void {
-    const pendientes = deudasPendientes(estado);
+    const tipo = this.tipoActual();
+    if (tipo !== 'pago' && tipo !== 'devolucion') return;
+    const devolucion = tipo === 'devolucion';
+    const opciones = devolucion ? deudasALaTurbo(estado) : deudasPendientes(estado);
     let elegida: DeudaTurbo | undefined;
-    if (this.data.contraparte) {
+    if (this.data.contraparte && this.data.tipo === tipo) {
       const clave = llaveDeDeuda(this.data.contraparte, this.data.contraparteNombre ?? null);
-      elegida = pendientes.find((d) => this.llave(d) === clave);
-      if (!elegida && this.tipoActual() === 'pago') {
+      elegida = opciones.find((d) => this.llave(d) === clave);
+      if (!elegida) {
+        const quien = nombreDeLaContraparte(this.data.contraparte, this.data.contraparteNombre ?? null);
         this.avisoSinDeuda.set(
-          `La turbo hoy no le debe nada a ${nombreDeLaContraparte(
-            this.data.contraparte,
-            this.data.contraparteNombre ?? null,
-          )}. Elija a quién le paga.`,
+          devolucion
+            ? `${quien} hoy no le debe nada a la turbo. Elija quién devuelve.`
+            : `La turbo hoy no le debe nada a ${quien}. Elija a quién le paga.`,
         );
       }
-    } else if (pendientes.length === 1) {
-      elegida = pendientes[0];
+    } else if (opciones.length === 1) {
+      elegida = opciones[0];
     }
     if (!elegida) return;
     this.form.controls.deuda.setValue(this.llave(elegida));
     const propuesto = this.data.valor;
     if (propuesto !== null && propuesto !== undefined && this.form.controls.valor.value === propuesto) {
       // Lo propuesto no puede pasar de lo que de verdad se debe.
-      this.form.controls.valor.setValue(Math.min(propuesto, aNumero(elegida.saldo)));
+      const debido = devolucion ? -aNumero(elegida.saldo) : aNumero(elegida.saldo);
+      this.form.controls.valor.setValue(Math.min(propuesto, debido));
     }
   }
 
@@ -604,18 +713,18 @@ export class MovimientoFormDialog {
 
   /**
    * Lo que se manda al servidor. Aporte y retiro son siempre de la quesera. El nombre viaja solo
-   * con un chofer o un proveedor (lo fiado): cada uno es una deuda aparte por su nombre.
+   * con un chofer, otra persona o un proveedor (lo fiado): cada uno es una deuda aparte por su nombre.
    */
   private armarPayload(): MovimientoTurboPayload {
     const v = this.form.getRawValue();
     let contraparte: ContraparteTurbo = 'quesera';
     let nombre: string | null = null;
-    if (v.tipo === 'pago') {
+    if (v.tipo === 'pago' || v.tipo === 'devolucion') {
       const elegida = this.deudaElegida();
       contraparte = (elegida?.contraparte as ContraparteTurbo) ?? 'quesera';
       nombre = elegida?.nombre ?? null;
-    } else if (tipoLlevaContraparte(v.tipo) && v.contraparte === 'conductor') {
-      contraparte = 'conductor';
+    } else if (tipoLlevaContraparte(v.tipo) && contraparteLlevaNombre(v.contraparte)) {
+      contraparte = v.contraparte as ContraparteTurbo;
       nombre = v.contraparte_nombre.split(/\s+/).filter(Boolean).join(' ') || null;
     } else if (tipoLlevaContraparte(v.tipo) && v.contraparte === 'admin') {
       contraparte = 'admin';
@@ -639,7 +748,17 @@ export class MovimientoFormDialog {
   }
 }
 
-/** Quién puede prestarle a la turbo: la quesera, un chofer o el administrador (nunca un proveedor). */
-function prestamista(contraparte: ContraparteTurbo | undefined): ContraparteTurbo {
-  return contraparte === 'conductor' || contraparte === 'admin' ? contraparte : 'quesera';
+/**
+ * Con quién arranca un préstamo: la contraparte pedida si puede prestar o recibir un préstamo (un
+ * chofer, otra persona, el administrador; nunca un proveedor). Si no, la quesera en un préstamo a la
+ * turbo, y un conductor en uno que hace la turbo (a quien más se le presta).
+ */
+function prestamista(
+  contraparte: ContraparteTurbo | undefined,
+  tipo: TipoMovimientoTurbo | undefined,
+): ContraparteTurbo {
+  if (contraparte === 'conductor' || contraparte === 'admin' || contraparte === 'persona') {
+    return contraparte;
+  }
+  return tipo === 'prestamo_dado' ? 'conductor' : 'quesera';
 }

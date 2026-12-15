@@ -1,13 +1,17 @@
 import { Component, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom } from 'rxjs';
 
 import { Vehiculo } from '../../core/models';
+import { dateToIso, isoToDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar } from '../../shared/errores-ui';
 import { MilesInputDirective } from '../../shared/miles-input.directive';
 import { protegerCambios } from '../../shared/proteger-cambios';
@@ -26,7 +30,7 @@ import { VehiculoPayload, VehiculosService } from './vehiculos.service';
   selector: 'app-vehiculo-form',
   imports: [
     ReactiveFormsModule, MatDialogModule, MatFormFieldModule, MatInputModule,
-    MatButtonModule, MilesInputDirective, SpinnerBoton,
+    MatButtonModule, MatSelectModule, MatDatepickerModule, MilesInputDirective, SpinnerBoton,
   ],
   // Clase para los estilos de «hoja inferior» en celular (src/styles/_transporte-dialogos.scss).
   host: { class: 'dlg-transporte' },
@@ -82,13 +86,30 @@ import { VehiculoPayload, VehiculosService } from './vehiculos.service';
           <span matTextSuffix>kg</span>
           <mat-error>Mayor que cero, o vacía si no se sabe</mat-error>
         </mat-form-field>
+        <!-- Cómo se le paga al conductor: por viaje (sale de la caja el día de salida) o se le queda
+             debiendo desde una fecha (p. ej., se le paga el mes completo de una vez). -->
+        <mat-form-field [class.full]="pagoActual() !== 'se_debe'">
+          <mat-label>Pago del conductor</mat-label>
+          <mat-select formControlName="pago_conductor">
+            <mat-option value="al_salir">Por viaje, sale de la caja</mat-option>
+            <mat-option value="se_debe">Se le queda debiendo</mat-option>
+          </mat-select>
+        </mat-form-field>
+        @if (pagoActual() === 'se_debe') {
+          <mat-form-field>
+            <mat-label>Se le debe desde</mat-label>
+            <input matInput [matDatepicker]="pDesde" (click)="pDesde.open()" formControlName="se_debe_desde" required />
+            <mat-datepicker-toggle matSuffix [for]="pDesde" />
+            <mat-datepicker #pDesde />
+          </mat-form-field>
+        }
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
           <textarea matInput formControlName="observaciones" rows="2" maxlength="500"></textarea>
         </mat-form-field>
       </form>
       <details class="explicacion">
-        <summary>¿Para qué sirven la tarifa y el odómetro?</summary>
+        <summary>¿Para qué sirven la tarifa, el odómetro y el pago del conductor?</summary>
         <p>
           La tarifa por kilo se sugiere en los fletes, para lo que se cobra por kilo; en cada flete se
           puede cambiar. Admite centavos con coma (1.200,50).
@@ -96,6 +117,12 @@ import { VehiculoPayload, VehiculosService } from './vehiculos.service';
         <p>
           El odómetro se actualiza solo con el de regreso de los viajes y el de los gastos y
           mantenimientos, cuando es mayor que el actual. Aquí se corrige a mano.
+        </p>
+        <p>
+          Pago del conductor: «por viaje» sale de la caja el día que sale el viaje. «Se le queda debiendo» (por
+          ejemplo, se le paga el mes completo de una vez): el pago de cada viaje que salga desde esa fecha queda en
+          «Caja y deudas» como lo que la turbo le debe, y la caja baja el día que se le paga con «Pagar deuda». La
+          utilidad de los viajes es la misma.
         </p>
       </details>
     </mat-dialog-content>
@@ -150,9 +177,24 @@ export class VehiculoFormDialog {
       [Validators.required, Validators.min(0)],
     ],
     observaciones: [this.data?.item?.observaciones ?? '', [Validators.maxLength(500)]],
+    pago_conductor: [this.data?.item?.pago_conductor_se_debe_desde ? 'se_debe' : 'al_salir'],
+    se_debe_desde: [isoToDate(this.data?.item?.pago_conductor_se_debe_desde ?? null) as Date | null],
+  });
+
+  readonly pagoActual = toSignal(this.form.controls.pago_conductor.valueChanges, {
+    initialValue: this.form.controls.pago_conductor.value,
   });
 
   constructor() {
+    // La fecha solo hace falta (y solo se valida) si el pago se le queda debiendo
+    this.form.controls.pago_conductor.valueChanges.subscribe((modo) => {
+      const fecha = this.form.controls.se_debe_desde;
+      fecha.setValidators(modo === 'se_debe' ? [Validators.required] : []);
+      fecha.updateValueAndValidity();
+    });
+    if (this.form.controls.pago_conductor.value === 'se_debe') {
+      this.form.controls.se_debe_desde.setValidators([Validators.required]);
+    }
     protegerCambios(this.dialogRef, () => this.form);
   }
 
@@ -177,6 +219,13 @@ export class VehiculoFormDialog {
       // un valor viejo si mientras tanto se finalizó un viaje en otro equipo.
       if (!this.data?.item || this.form.controls.odometro_actual.dirty) {
         payload.odometro_actual = Number(valores.odometro_actual ?? 0);
+      }
+      // Igual con el pago del conductor: solo si se tocó aquí (o al crear, si se puso)
+      const desde = valores.pago_conductor === 'se_debe' ? dateToIso(valores.se_debe_desde) : null;
+      const tocoPago =
+        this.form.controls.pago_conductor.dirty || this.form.controls.se_debe_desde.dirty;
+      if (this.data?.item ? tocoPago : desde !== null) {
+        payload.pago_conductor_se_debe_desde = desde;
       }
       if (this.data?.item) {
         await firstValueFrom(this.servicio.update(this.data.item.id, payload));

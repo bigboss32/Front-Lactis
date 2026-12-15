@@ -50,20 +50,24 @@ import {
   centavos,
   datosCajaYDeuda,
   datosEntradasSalidas,
+  deudasALaTurbo,
   desgloseDeEntradas,
   desgloseDePagadores,
   desgloseDeSalidas,
   entraALaCaja,
   esAjusteDeCaja,
   esDeudaDeViaticos,
+  leDebenDe,
   llaveDeDeuda,
   mensajeAlEliminarAjuste,
   nombreDeLaContraparte,
   nombreDeLaDeuda,
   opcionesDePesos,
   posicionCuadra,
+  prestadoSinDevolver,
   rotuloDelSaldo,
   rutaDeViaticos,
+  seLeDebia,
   subtituloPosicion,
   sumarMontos,
   textoQuienTieneViaticos,
@@ -149,11 +153,17 @@ const COLUMNAS_MOVIMIENTOS = [
           class="boton-mas"
           *hasPermission="'transporte:crear'"
           [matMenuTriggerFor]="masAcciones"
-          matTooltip="Aportes, retiros y cuadrar con el banco"
+          matTooltip="Préstamos de la turbo, aportes, retiros y cuadrar con el banco"
         >
           <mat-icon>more_vert</mat-icon> Más
         </button>
         <mat-menu #masAcciones="matMenu" xPosition="before" aria-label="Más acciones">
+          <button mat-menu-item type="button" class="item-prestamo-dado" (click)="otroMovimiento('prestamo_dado')">
+            <mat-icon>volunteer_activism</mat-icon> La turbo le prestó plata a alguien
+          </button>
+          <button mat-menu-item type="button" class="item-devolucion" (click)="otroMovimiento('devolucion')">
+            <mat-icon>keyboard_return</mat-icon> Le devolvieron un préstamo
+          </button>
           <button mat-menu-item type="button" class="item-aporte" (click)="otroMovimiento('aporte')">
             <mat-icon>savings</mat-icon> Aporte: puse plata que no se devuelve
           </button>
@@ -219,7 +229,7 @@ const COLUMNAS_MOVIMIENTOS = [
             Cómo quedaría la turbo al {{ fechaCorta(c.hasta) }}, según lo anotado — no es hoy: para ver hoy, ponga la fecha final en hoy.
           }
         </p>
-        <div class="kpi-grid" [class.con-viaticos]="viaticosSinGastar() !== 0">
+        <div class="kpi-grid" [class.con-viaticos]="viaticosSinGastar() !== 0" [class.con-le-deben]="leDeben() !== 0">
           <mat-card class="total-card">
             <p class="titulo">Caja de la turbo</p>
             <p class="valor" [class.negativa]="negativo(c.estado.caja)">{{ c.estado.caja | money: true }}</p>
@@ -269,6 +279,16 @@ const COLUMNAS_MOVIMIENTOS = [
             }
           }
 
+          <!-- Solo si alguien le debe a la turbo (lo que ella prestó): es plata suya que está afuera, y
+               «Si cobra y paga todo» la suma. -->
+          @if (leDeben() !== 0) {
+            <mat-card class="total-card tarjeta-le-deben" data-op="+">
+              <p class="titulo">Le deben a la turbo</p>
+              <p class="valor pendiente">{{ leDeben() | money: true }}</p>
+              <p class="sub">Lo que prestó y no le han devuelto</p>
+            </mat-card>
+          }
+
           <mat-card class="total-card" data-op="−">
             <p class="titulo">Debe la turbo</p>
             <p class="valor">{{ c.estado.total_deuda | money: true }}</p>
@@ -276,7 +296,7 @@ const COLUMNAS_MOVIMIENTOS = [
 
           <!-- En el celular va a lo ancho cuando quedaría sola en su renglón (cinco cifras, con la de
                los viáticos de a dos). -->
-          <mat-card class="total-card cifra-final" data-op="=" [class.kpi-ancho]="porViajeEnUnEnlace() !== null">
+          <mat-card class="total-card cifra-final" data-op="=" [class.kpi-ancho]="finalAncha()">
             <p class="titulo">Si cobra y paga todo, quedaría</p>
             <p
               class="valor"
@@ -323,10 +343,26 @@ const COLUMNAS_MOVIMIENTOS = [
                 <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Gastos que puso o fió'">{{ totales().gastos | money: true }}</td>
               </ng-container>
 
+              <!-- Solo si a algún chofer se le debe el pago de sus viajes (no sale de la caja al salir el
+                   viaje: se le paga, p. ej., el mes completo). -->
+              <ng-container matColumnDef="pagoViajes">
+                <th mat-header-cell *matHeaderCellDef class="num">Pago de sus viajes</th>
+                <td mat-cell *matCellDef="let fila" class="num deuda-linea" [class.cero]="esCero(fila.pago_viajes ?? 0)" [attr.data-label]="'Pago de sus viajes'">{{ (fila.pago_viajes ?? 0) | money: true }}</td>
+                <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Pago de sus viajes'">{{ totales().pagoViajes | money: true }}</td>
+              </ng-container>
+
               <ng-container matColumnDef="pagado">
                 <th mat-header-cell *matHeaderCellDef class="num">Ya se le pagó</th>
                 <td mat-cell *matCellDef="let fila" class="num deuda-linea" [class.cero]="esCero(fila.pagado)" [attr.data-label]="'Ya se le pagó'">{{ fila.pagado | money: true }}</td>
                 <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Ya se le pagó'">{{ totales().pagado | money: true }}</td>
+              </ng-container>
+
+              <!-- Solo si la turbo le prestó a alguien a quien también le debe: se le descuenta (lo que
+                   prestó menos lo que ya devolvió, en negativo). -->
+              <ng-container matColumnDef="descontado">
+                <th mat-header-cell *matHeaderCellDef class="num">Le prestó la turbo</th>
+                <td mat-cell *matCellDef="let fila" class="num deuda-linea" [class.cero]="esCero(prestadoSinDevolver(fila))" [attr.data-label]="'Le prestó la turbo'">{{ menos(prestadoSinDevolver(fila)) | money: true }}</td>
+                <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Le prestó la turbo'">{{ menos(totales().descontado) | money: true }}</td>
               </ng-container>
 
               <ng-container matColumnDef="saldo">
@@ -365,9 +401,9 @@ const COLUMNAS_MOVIMIENTOS = [
                 <td mat-footer-cell *matFooterCellDef class="col-acciones"></td>
               </ng-container>
 
-              <tr mat-header-row *matHeaderRowDef="columnasDeudas"></tr>
-              <tr mat-row *matRowDef="let fila; columns: columnasDeudas"></tr>
-              <tr mat-footer-row *matFooterRowDef="columnasDeudas"></tr>
+              <tr mat-header-row *matHeaderRowDef="columnasDeudas()"></tr>
+              <tr mat-row *matRowDef="let fila; columns: columnasDeudas()"></tr>
+              <tr mat-footer-row *matFooterRowDef="columnasDeudas()"></tr>
             </table>
             @if (hayDeudaDeViaticos()) {
               <!-- A la vista (no en el plegado): en el celular no hay tooltip que lo diga. -->
@@ -378,7 +414,14 @@ const COLUMNAS_MOVIMIENTOS = [
             }
             <details class="explicacion">
               <summary>¿Cómo se calcula el saldo?</summary>
-              <p>Saldo = lo que prestó + los gastos que puso de su bolsillo o le fió a la turbo − lo que ya se le pagó.</p>
+              <p>{{ formulaSaldo() }}</p>
+              @if (columnasDeudas().includes('pagoViajes')) {
+                <p>
+                  El pago de los viajes de un conductor sale de la caja el día del viaje, salvo desde la fecha que
+                  diga su vehículo («Vehículos» → editar): desde ahí se le queda debiendo y la caja baja el día que se
+                  le paga.
+                </p>
+              }
               @if (hayDeudaDeViaticos()) {
                 <p>
                   En la fila de los viáticos de un viaje, «Gastos que puso o fió» es lo que el conductor gastó de
@@ -393,6 +436,76 @@ const COLUMNAS_MOVIMIENTOS = [
             </div>
           }
         </mat-card>
+
+        <!-- Lo que le deben a la turbo: a quien ella le prestó (y no ha devuelto ni se le ha descontado
+             de lo que se le debía). Cada fila: debe = lo que se le prestó − lo que devolvió − lo que se le
+             descontó; el pie suma exacto «Le deben a la turbo». -->
+        @if (filasLeDeben().length > 0 || leDeben() !== 0) {
+          <mat-card class="table-card deudas-card le-deben-card fichas">
+            <h3 class="cabeza-tabla">Lo que le deben a la turbo al {{ fechaCorta(c.hasta) }}</h3>
+            <table mat-table [dataSource]="filasLeDeben()">
+              <ng-container matColumnDef="quien">
+                <th mat-header-cell *matHeaderCellDef>Quién</th>
+                <td mat-cell *matCellDef="let fila" class="f-titulo" [attr.data-label]="'Quién'">{{ nombreDeuda(fila) }}</td>
+                <td mat-footer-cell *matFooterCellDef class="pie-titulo">Total</td>
+              </ng-container>
+
+              <ng-container matColumnDef="lePresto">
+                <th mat-header-cell *matHeaderCellDef class="num">La turbo le prestó</th>
+                <td mat-cell *matCellDef="let fila" class="num deuda-linea" [class.cero]="esCero(fila.le_presto ?? 0)" [attr.data-label]="'La turbo le prestó'">{{ (fila.le_presto ?? 0) | money: true }}</td>
+                <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'La turbo le prestó'">{{ totalesLeDeben().lePresto | money: true }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="devolvio">
+                <th mat-header-cell *matHeaderCellDef class="num">Ya devolvió</th>
+                <td mat-cell *matCellDef="let fila" class="num deuda-linea" [class.cero]="esCero(fila.devolvio ?? 0)" [attr.data-label]="'Ya devolvió'">{{ (fila.devolvio ?? 0) | money: true }}</td>
+                <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Ya devolvió'">{{ totalesLeDeben().devolvio | money: true }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="seLeDebia">
+                <th mat-header-cell *matHeaderCellDef class="num">Lo que la turbo le debía</th>
+                <td mat-cell *matCellDef="let fila" class="num deuda-linea" [class.cero]="esCero(seLeDebia(fila))" [attr.data-label]="'Lo que la turbo le debía'">{{ seLeDebia(fila) | money: true }}</td>
+                <td mat-footer-cell *matFooterCellDef class="num" [attr.data-label]="'Lo que la turbo le debía'">{{ totalesLeDeben().seLeDebia | money: true }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="debe">
+                <th mat-header-cell *matHeaderCellDef class="num">Debe</th>
+                <td mat-cell *matCellDef="let fila" class="num deuda-saldo" [attr.data-label]="'Debe'">{{ -aNumero(fila.saldo) | money: true }}</td>
+                <td mat-footer-cell *matFooterCellDef class="num pie-saldo" [attr.data-label]="'Debe'">{{ leDeben() | money: true }}</td>
+              </ng-container>
+
+              <ng-container matColumnDef="acciones">
+                <th mat-header-cell *matHeaderCellDef class="col-acciones"></th>
+                <td mat-cell *matCellDef="let fila" class="col-acciones f-pie-acciones deuda-pagar">
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    *hasPermission="'transporte:crear'"
+                    (click)="registrarDevolucion(fila)"
+                  >
+                    Devolvió
+                  </button>
+                </td>
+                <td mat-footer-cell *matFooterCellDef class="col-acciones"></td>
+              </ng-container>
+
+              <tr mat-header-row *matHeaderRowDef="columnasLeDeben()"></tr>
+              <tr mat-row *matRowDef="let fila; columns: columnasLeDeben()"></tr>
+              <tr mat-footer-row *matFooterRowDef="columnasLeDeben()"></tr>
+            </table>
+            @if (!leDebenCuadra()) {
+              <p class="no-cuadra-kpi nota-viaticos" role="alert">No cuadra: las filas no suman el total. Avise para revisarlo.</p>
+            }
+            <details class="explicacion">
+              <summary>¿Cómo se calcula?</summary>
+              <p>
+                Debe = lo que la turbo le prestó − lo que ya devolvió en plata − lo que la turbo le debía (a un
+                conductor, su pago o lo que puso de su bolsillo, menos lo que ya se le pagó): eso se le descuenta. Si
+                se le pagó de más, va en negativo y suma a lo que debe.
+              </p>
+            </details>
+          </mat-card>
+        }
 
         <div class="chart-grid fila-flujo">
           <mat-card class="flujo-card">
@@ -443,8 +556,6 @@ const COLUMNAS_MOVIMIENTOS = [
                 Caja al final = caja al empezar + entradas − salidas.
                 Lo que puso el conductor o la quesera de su bolsillo, y lo que quedó fiado, no sale de la caja:
                 queda como deuda hasta que se paga.
-                El pago a un conductor sale el día que sale el viaje, salvo lo que se le adelantó: eso sale el
-                día del adelanto (se ve en cada viaje, en «Pago al conductor»).
                 @if (hayAjustes()) {
                   Los cuadres con el banco solo mueven la caja: no cuentan en la utilidad de
                   los viajes ni en lo que debe la turbo.
@@ -719,8 +830,10 @@ const COLUMNAS_MOVIMIENTOS = [
        que son, y la cifra se achica con el ancho de su tarjeta (no se sale de una tarjeta angosta). */
     @media (min-width: 1100px) {
       .kpi-grid.con-viaticos { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-      .kpi-grid.con-viaticos .total-card { container-type: inline-size; }
-      .kpi-grid.con-viaticos .total-card .valor { font-size: min(1.5rem, 13.5cqi); }
+      .kpi-grid.con-viaticos .total-card,
+      .kpi-grid.con-le-deben .total-card { container-type: inline-size; }
+      .kpi-grid.con-viaticos .total-card .valor,
+      .kpi-grid.con-le-deben .total-card .valor { font-size: min(1.5rem, 13.5cqi); }
     }
 
     /* Las tarjetas de la página, con el mismo borde fino y la misma esquina que las de las cifras. */
@@ -1029,6 +1142,13 @@ const COLUMNAS_MOVIMIENTOS = [
       :host .hero-caja .kpi-grid.con-viaticos:has(> .kpi-ancho) {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
       }
+      /* Con «Le deben a la turbo», una cifra más en el mismo renglón. */
+      :host .hero-caja .kpi-grid.con-le-deben { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+      :host .hero-caja .kpi-grid.con-viaticos.con-le-deben { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+      :host .hero-caja .kpi-grid.con-viaticos.con-le-deben:has(> .kpi-ancho) {
+        grid-template-columns:
+          minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+      }
       /* El signo de la cuenta (+ − =) en una bolita sobre la raya, a la altura de la cifra. Es adorno:
          el lector de pantalla no lo lee (la cuenta la dice la línea de «Si cobra y paga todo»). */
       :host .hero-caja .kpi-grid > [data-op]::before {
@@ -1108,7 +1228,43 @@ export class CajaTurboPage implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly auth = inject(AuthService);
 
-  readonly columnasDeudas = ['quien', 'prestado', 'gastos', 'pagado', 'saldo', 'acciones'];
+  /**
+   * Las columnas de «Lo que debe la turbo». «Pago de sus viajes» y «Le prestó la turbo» solo si
+   * alguna fila las usa: con todo en cero no dicen nada y quitan ancho.
+   */
+  readonly columnasDeudas = computed(() => {
+    const filas = this.filasDeudas();
+    const columnas = ['quien', 'prestado', 'gastos'];
+    if (filas.some((d) => !this.esCero(d.pago_viajes ?? 0))) columnas.push('pagoViajes');
+    columnas.push('pagado');
+    if (filas.some((d) => !this.esCero(prestadoSinDevolver(d)))) columnas.push('descontado');
+    columnas.push('saldo', 'acciones');
+    return columnas;
+  });
+
+  /** Las de «Lo que le deben a la turbo»: «Descontado…» solo si a alguno se le descontó algo. */
+  readonly columnasLeDeben = computed(() => {
+    const columnas = ['quien', 'lePresto', 'devolvio'];
+    if (this.filasLeDeben().some((d) => !this.esCero(seLeDebia(d)))) columnas.push('seLeDebia');
+    columnas.push('debe', 'acciones');
+    return columnas;
+  });
+
+  /** «¿Cómo se calcula el saldo?», con solo los pedazos que tienen columna en la tabla. */
+  readonly formulaSaldo = computed(() => {
+    const columnas = this.columnasDeudas();
+    return (
+      'Saldo = lo que prestó + los gastos que puso de su bolsillo o le fió a la turbo' +
+      (columnas.includes('pagoViajes') ? ' + el pago de sus viajes que se le debe' : '') +
+      ' − lo que ya se le pagó' +
+      (columnas.includes('descontado') ? ' − lo que la turbo le prestó y no ha devuelto' : '') +
+      '.'
+    );
+  });
+
+  readonly aNumero = aNumero;
+  readonly seLeDebia = seLeDebia;
+  readonly prestadoSinDevolver = prestadoSinDevolver;
 
   /** Hoy como 'yyyy-MM-dd': si la fecha final del período es anterior, la línea de las cifras lo avisa. */
   readonly hoyIso = dateToIso(hoyDate());
@@ -1199,8 +1355,13 @@ export class CajaTurboPage implements OnInit {
    * saldada (saldo en cero pero con plata que fue y volvió) sí se ve: sus cifras están en el pie.
    */
   readonly filasDeudas = computed(() =>
-    (this.caja()?.estado.deudas ?? []).filter((d) =>
-      [d.prestado, d.gastos_pagados, d.pagado, d.saldo].some((valor) => !this.esCero(valor)),
+    (this.caja()?.estado.deudas ?? []).filter(
+      (d) =>
+        // Las que le deben a la turbo van en su propia tabla
+        centavos(aNumero(d.saldo)) >= 0 &&
+        [d.prestado, d.gastos_pagados, d.pago_viajes ?? 0, d.pagado, d.le_presto ?? 0, d.devolvio ?? 0, d.saldo].some(
+          (valor) => !this.esCero(valor),
+        ),
     ),
   );
 
@@ -1210,8 +1371,34 @@ export class CajaTurboPage implements OnInit {
     return {
       prestado: sumarMontos(filas.map((d) => d.prestado)),
       gastos: sumarMontos(filas.map((d) => d.gastos_pagados)),
+      pagoViajes: sumarMontos(filas.map((d) => d.pago_viajes ?? 0)),
       pagado: sumarMontos(filas.map((d) => d.pagado)),
+      descontado: sumarMontos(filas.map((d) => prestadoSinDevolver(d))),
     };
+  });
+
+  /** Quienes le deben a la turbo (saldo negativo), y lo que le deben en total. */
+  readonly filasLeDeben = computed(() => deudasALaTurbo(this.caja()?.estado));
+  readonly leDeben = computed(() => leDebenDe(this.caja()?.estado));
+  readonly totalesLeDeben = computed(() => {
+    const filas = this.filasLeDeben();
+    return {
+      lePresto: sumarMontos(filas.map((d) => d.le_presto ?? 0)),
+      devolvio: sumarMontos(filas.map((d) => d.devolvio ?? 0)),
+      seLeDebia: sumarMontos(filas.map((d) => seLeDebia(d))),
+    };
+  });
+  /** ¿Las filas suman exacto «Le deben a la turbo» del servidor? */
+  readonly leDebenCuadra = computed(
+    () => centavos(-sumarMontos(this.filasLeDeben().map((d) => d.saldo))) === centavos(this.leDeben()),
+  );
+  /**
+   * En el celular las cifras van de a dos: «Si cobra y paga todo» va a lo ancho cuando quedaría sola
+   * en su renglón (un número par de tarjetas de un solo ancho antes de ella).
+   */
+  readonly finalAncha = computed(() => {
+    const antes = 3 + (this.porViajeEnUnEnlace() !== null ? 1 : 0) + (this.leDeben() !== 0 ? 1 : 0);
+    return antes % 2 === 0;
   });
 
   /** Los renglones de «Cómo se movió la caja», con los ajustes con el banco si los hubo. */
@@ -1484,9 +1671,20 @@ export class CajaTurboPage implements OnInit {
     });
   }
 
-  /** «Aporte: puse plata que no se devuelve» y «Retiro: saqué plata de la caja», del menú «Más». */
-  otroMovimiento(tipo: 'aporte' | 'retiro'): void {
+  /** Lo que se registra desde el menú «Más»: préstamos de la turbo, devoluciones, aportes y retiros. */
+  otroMovimiento(tipo: 'aporte' | 'retiro' | 'prestamo_dado' | 'devolucion'): void {
     this.abrirMovimiento({ tipo, vehiculoId: this.vehiculoId.value });
+  }
+
+  /** «Devolvió» de una fila de «Lo que le deben a la turbo»: arranca con quién y con todo lo que debe. */
+  registrarDevolucion(fila: DeudaTurbo): void {
+    this.abrirMovimiento({
+      tipo: 'devolucion',
+      vehiculoId: this.vehiculoId.value,
+      contraparte: fila.contraparte as ContraparteTurbo,
+      contraparteNombre: fila.nombre ?? null,
+      valor: -aNumero(fila.saldo),
+    });
   }
 
   /**
@@ -1646,6 +1844,11 @@ export class CajaTurboPage implements OnInit {
    * ¿Es cero al centavo? Es la misma vara con la que caja-calculos.ts decide si el renglón de los
    * ajustes aparece y si un desglose cuadra: lo que se esconde por cero nunca mueve una suma.
    */
+  /** El valor con el signo cambiado, sin «-$ 0» cuando es cero. */
+  menos(valor: number): number {
+    return valor === 0 ? 0 : -valor;
+  }
+
   esCero(valor: Monto): boolean {
     return centavos(aNumero(valor)) === 0;
   }

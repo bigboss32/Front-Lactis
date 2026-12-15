@@ -16,7 +16,6 @@ import { UPLOADS_BASE } from '../../core/api.service';
 import { AuthService } from '../../core/auth/auth.service';
 import { HasPermissionDirective } from '../../core/auth/has-permission.directive';
 import {
-  AdelantoConductor,
   Monto,
   MovimientoTurbo,
   VehiculoGasto,
@@ -28,12 +27,9 @@ import {
 import { ConfirmDialog } from '../../shared/confirm-dialog';
 import { EstadoChip } from '../../shared/estado-chip';
 import { CantidadPipe, MoneyPipe, pesosExactos } from '../../shared/pipes';
-import { comoFecha, dateToIso, hoyDate } from '../../shared/date-utils';
 import { avisarErrorAlGuardar, detalleDeError } from '../../shared/errores-ui';
 import { ESTILOS_CIFRAS, ESTILOS_TABLAS } from './estilos-transporte';
 import { AbonoFleteFormDialog } from './abono-flete-form.dialog';
-import { AdelantoConductorData, AdelantoConductorDialog } from './adelanto-conductor.dialog';
-import { motivoViajeConAdelantos, pagoDelConductor, textoPagoEnPartes } from './adelantos-conductor';
 import { AbonosFleteListDialog } from './abonos-flete-list.dialog';
 import { aNumero, choferQuePusoMas, deudaCon, etiquetaPagador, explicacionPagador, hayPagoAjeno } from './caja-calculos';
 import { CajaTurboService } from './caja.service';
@@ -170,28 +166,6 @@ function hayTexto(valor: string | null | undefined): boolean {
     @media (max-width: 700px) {
       .viaticos-entrada { padding: 12px 14px; margin-bottom: 14px; }
       .viaticos-entrada a, .viaticos-entrada button { flex: 1 1 100%; min-height: 44px; }
-    }
-    /* — «Pago al conductor»: la misma fila con borde, con los adelantos en renglones cortos. — */
-    .pago-entrada > span { flex: none; }
-    .adelantos-lista { list-style: none; margin: 6px 0 0; padding: 0; }
-    .adelantos-lista li {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 4px 12px;
-      font-size: 0.88rem;
-      border-top: 1px solid var(--mat-sys-outline-variant);
-      padding: 2px 0;
-    }
-    .adelantos-lista li:first-child { border-top: none; }
-    .ad-fecha { color: var(--mat-sys-on-surface-variant); font-variant-numeric: tabular-nums; }
-    .ad-valor { font-weight: 600; font-variant-numeric: tabular-nums; }
-    .ad-nota { color: var(--mat-sys-on-surface-variant); flex: 1 1 auto; min-width: 0; }
-    .viaticos-entrada .adelantos-lista button.ad-borrar { flex: none; min-height: 0; margin-left: auto; }
-    @media (max-width: 700px) {
-      .pago-entrada > span { flex: 1 1 100%; }
-      .pago-entrada > span button { width: 100%; }
-      .viaticos-entrada .adelantos-lista button.ad-borrar { width: 44px; height: 44px; }
     }
     /* Cuántos de los pagados con viáticos llegaron por Telegram (los anota el bot), en el mismo renglón. */
     .marca-telegram-pie {
@@ -439,6 +413,8 @@ function hayTexto(valor: string | null | undefined): boolean {
        así se lee como una cuenta (parte + parte = total) y no como tres totales. */
     :host .gastos tr.pie-linea td.mat-mdc-footer-cell { font-weight: 400; }
     :host .gastos tr.pie-linea.pie-total td.mat-mdc-footer-cell { font-weight: 600; }
+    .pie-se-debe { font-size: 0.82rem; color: var(--mat-sys-on-surface-variant); }
+    :host .gastos td.mat-mdc-footer-cell .editar-pago { margin: -8px 0; }
     @media (min-width: 701px) {
       :host .gastos tr.pie-total td.mat-mdc-footer-cell { border-top: 1px solid var(--mat-sys-outline-variant); }
     }
@@ -494,6 +470,14 @@ function hayTexto(valor: string | null | undefined): boolean {
          otra columna) y la cifra no se parte en dos renglones. */
       :host .gastos tr.mat-mdc-footer-row.pie-linea.pie-viaticos td.mat-mdc-footer-cell.pie-viat-etq { display: block; flex: 1 1 auto; }
       :host .gastos tr.mat-mdc-footer-row.pie-linea.pie-viaticos td.mat-mdc-footer-cell.num { flex: none; white-space: nowrap; }
+      :host .gastos tr.mat-mdc-footer-row.pie-linea td.mat-mdc-footer-cell.col-acciones { flex: none; width: auto; padding: 0; }
+      /* «Pago al conductor (Yeffer) · se le debe…»: el rótulo ocupa lo que sobra, la nota baja a su
+         renglón y la cifra no se parte. */
+      :host .gastos tr.mat-mdc-footer-row.pie-linea.pie-conductor td.mat-mdc-footer-cell.pie-cond-etq { display: block; flex: 1 1 auto; min-width: 0; }
+      :host .gastos tr.mat-mdc-footer-row.pie-linea.pie-conductor td.mat-mdc-footer-cell.num { flex: none; white-space: nowrap; }
+      :host .gastos tr.pie-conductor .pie-se-debe { display: block; }
+      :host .gastos tr.pie-conductor .pie-se-debe .sep { display: none; }
+      :host .gastos tr.mat-mdc-footer-row.pie-linea td.mat-mdc-footer-cell.col-acciones:empty { display: none; }
       .plata-card { padding: 14px; }
       .plata-cuentas { gap: 18px; }
     }
@@ -746,35 +730,6 @@ export class ViajeDetailPage implements OnInit {
   });
   /** El nombre con que se habla del conductor en los textos de viáticos. */
   readonly conductor = computed(() => this.viaje()?.conductor_nombre?.trim() || 'el conductor');
-
-  // ------------------------------------------------------- pago al conductor
-  /** El pago del conductor en sus dos partes: lo adelantado y el resto (centavos). */
-  readonly pagoConductor = computed(() => {
-    const v = this.viaje();
-    return v ? pagoDelConductor(v) : null;
-  });
-  readonly adelantos = computed<AdelantoConductor[]>(() => this.viaje()?.adelantos_conductor ?? []);
-  /**
-   * La fila-tarjeta «Pago al conductor»: con pago o con adelantos, en un viaje no anulado. En curso
-   * sin pago también sale (para poder anotarlo y adelantar); un servidor de antes de los adelantos
-   * no manda `adelantos_conductor` y entonces no sale.
-   */
-  readonly mostrarPagoConductor = computed(() => {
-    const v = this.viaje();
-    const p = this.pagoConductor();
-    if (!v || !p || v.estado === 'anulado' || v.adelantos_conductor === undefined) return false;
-    return p.pagoCts > 0 || this.adelantos().length > 0 || v.estado === 'en_curso';
-  });
-  readonly lineaPagoConductor = computed(() => {
-    const v = this.viaje();
-    const p = this.pagoConductor();
-    if (!v || !p) return '';
-    if (p.pagoCts <= 0) return 'Todavía no se ha anotado cuánto se le paga en este viaje.';
-    return (
-      textoPagoEnPartes(p, v.fecha_salida, dateToIso(hoyDate())!) ??
-      `Sale de la caja el día de salida (${comoFecha(v.fecha_salida)}). Si se le dio una parte antes, regístrela como adelanto.`
-    );
-  });
   /** = la guardia de ViajeService.anular: algún flete con abonado > 0. */
   readonly cobradoDelViajeCts = computed(() =>
     (this.viaje()?.servicios ?? []).reduce((a, s) => a + cts(s.abonado), 0),
@@ -848,7 +803,10 @@ export class ViajeDetailPage implements OnInit {
     const v = this.viaje();
     if (!v) return [];
     const partes: Omit<RenglonPlata, 'signo'>[] = [
-      { rotulo: 'Pago al conductor', valor: v.pago_conductor },
+      {
+        rotulo: v.pago_conductor_se_debe ? 'Pago al conductor (se le debe)' : 'Pago al conductor',
+        valor: v.pago_conductor,
+      },
       { rotulo: 'Gastos pagados con la caja', valor: v.gastos_pagados_caja ?? 0 },
       { rotulo: 'Puestos por el conductor, de su bolsillo', valor: v.puesto_por_conductor ?? 0, chofer: true },
       { rotulo: 'Puestos por la quesera', valor: v.puesto_por_quesera ?? 0 },
@@ -895,7 +853,8 @@ export class ViajeDetailPage implements OnInit {
     if (!v) return [];
     const renglones: RenglonPlata[] = [
       { rotulo: 'Cobrado (lo que ya entró)', signo: '', valor: v.total_cobrado ?? 0 },
-      { rotulo: 'Pago al conductor', signo: '−', valor: v.pago_conductor },
+      // Si se le quedó debiendo, no salió de la caja (un servidor viejo no lo dice: salía todo)
+      { rotulo: 'Pago al conductor', signo: '−', valor: v.pago_conductor_de_caja ?? v.pago_conductor },
       { rotulo: 'Gastos pagados con la caja', signo: '−', valor: v.gastos_pagados_caja ?? 0 },
       { rotulo: 'Viáticos entregados', signo: '−', valor: v.viaticos_entregados ?? 0 },
       { rotulo: 'Viáticos devueltos', signo: '+', valor: v.viaticos_devueltos ?? 0 },
@@ -937,9 +896,6 @@ export class ViajeDetailPage implements OnInit {
     if (cobrado > 0) {
       return `Tiene ${pesosCts(cobrado)} cobrados en abonos: para anularlo, primero hay que borrar esos abonos (en «Ver abonos» de cada flete).`;
     }
-    const v = this.viaje();
-    const porAdelantos = v ? motivoViajeConAdelantos(v, 'anular') : null;
-    if (porAdelantos) return porAdelantos;
     const r = this.viaticos();
     if (r && r.gastadoCts > 0) {
       // Como mensaje_anular_con_gastos_de_viaticos: si al borrar esos gastos al conductor le quedaría
@@ -1491,43 +1447,6 @@ export class ViajeDetailPage implements OnInit {
         if (!guardado) return;
         this.snackbar.open('Entrega registrada', 'OK', { duration: 3000 });
         this.cargar();
-      });
-  }
-
-  // ------------------------------------------------------- pago al conductor
-  /** «Registrar adelanto»: una parte del pago del conductor que se le dio antes. */
-  adelantar(): void {
-    const viaje = this.viaje();
-    if (!viaje) return;
-    const data: AdelantoConductorData = { viaje };
-    this.dialog
-      .open(AdelantoConductorDialog, { data, width: '560px' })
-      .afterClosed()
-      .subscribe((guardado?: AdelantoConductor) => {
-        if (!guardado) return;
-        this.snackbar.open('Adelanto registrado', 'OK', { duration: 3000 });
-        this.cargar();
-      });
-  }
-
-  eliminarAdelanto(adelanto: AdelantoConductor): void {
-    const viaje = this.viaje();
-    if (!viaje) return;
-    const mensaje =
-      `¿Eliminar el adelanto de ${pesosExactos(adelanto.valor)} del ${comoFecha(adelanto.fecha)} a ${this.conductor()}? ` +
-      `Esa plata vuelve a contarse como pagada el día de salida (${comoFecha(viaje.fecha_salida)}).`;
-    this.dialog
-      .open(ConfirmDialog, { data: { titulo: 'Eliminar adelanto', mensaje, accion: 'Eliminar', peligro: true } })
-      .afterClosed()
-      .subscribe(async (confirmado) => {
-        if (!confirmado) return;
-        try {
-          await firstValueFrom(this.servicio.eliminarAdelanto(viaje.id, adelanto.id));
-          this.snackbar.open('Adelanto eliminado', 'OK', { duration: 3000 });
-          this.cargar();
-        } catch (err) {
-          avisarErrorAlGuardar(this.snackbar, err, 'No fue posible eliminar el adelanto');
-        }
       });
   }
 

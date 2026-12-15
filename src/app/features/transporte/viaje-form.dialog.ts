@@ -17,12 +17,11 @@ import { MilesInputDirective } from '../../shared/miles-input.directive';
 import { protegerCambios } from '../../shared/proteger-cambios';
 import { SelectBuscable } from '../../shared/select-buscable';
 import { SpinnerBoton } from '../../shared/spinner-boton';
-import { mensajePagoMenorQueAdelantado, pagoDelConductor } from './adelantos-conductor';
 import { claveDeNombre } from './caja-calculos';
 import { avisoConductorSinTelegram } from './nombres-conductor';
 import { TelegramService } from './telegram.service';
 import { VehiculosService } from './vehiculos.service';
-import { tieneViaticosAnotados } from './viaje-cuentas';
+import { pagoConductorSeDebe, tieneViaticosAnotados } from './viaje-cuentas';
 import { ViajesService } from './viajes.service';
 
 /** Con viáticos anotados el conductor no se puede borrar (ni dejar solo espacios, que es lo mismo). */
@@ -130,12 +129,12 @@ export interface ViajeFormData {
           <mat-label>Pago al conductor</mat-label>
           <input matInput type="text" inputmode="numeric" appMiles formControlName="pago_conductor" />
           <span matTextPrefix>$&nbsp;</span>
-          @if (form.controls.pago_conductor.hasError('min') && adelantadoCts > 0) {
-            <!-- La misma regla del servidor: el pago no baja de lo que ya se le adelantó. -->
-            <mat-error>{{ errorPagoMenor }}</mat-error>
+          <!-- Evita anotar el pago otra vez como gasto del viaje. Si el vehículo se lo queda debiendo
+               (se le paga el mes), no sale de la caja: lo dice, con la misma regla del servidor. -->
+          @if (pagoSeLeDebe()) {
+            <mat-hint>Se le queda debiendo (se paga en «Caja y deudas») y cuenta como gasto del viaje.</mat-hint>
           } @else {
-            <!-- Evita anotar el pago otra vez como gasto del viaje. -->
-            <mat-hint>{{ adelantadoCts > 0 ? 'Ya se le adelantó una parte: el pago no puede quedar en menos.' : 'Sale de la caja y cuenta como gasto del viaje.' }}</mat-hint>
+            <mat-hint>Sale de la caja y cuenta como gasto del viaje.</mat-hint>
           }
         </mat-form-field>
         <mat-form-field class="full">
@@ -180,9 +179,6 @@ export class ViajeFormDialog {
    * deja quitarle el conductor (a él se le entregaron), así que el campo no puede quedar vacío.
    */
   readonly conViaticos = tieneViaticosAnotados(this.data?.item);
-  /** Lo que ya se le adelantó al conductor (centavos): el pago no puede quedar por debajo. */
-  readonly adelantadoCts = this.data?.item ? pagoDelConductor(this.data.item).adelantadoCts : 0;
-  readonly errorPagoMenor = mensajePagoMenorQueAdelantado(this.data?.item?.conductor_nombre, this.adelantadoCts);
   readonly vehiculos = signal<Vehiculo[]>([]);
   readonly guardando = signal(false);
 
@@ -205,7 +201,7 @@ export class ViajeFormDialog {
     origen: [this.data?.item?.origen ?? '', [Validators.required, Validators.minLength(2)]],
     destino: [this.data?.item?.destino ?? '', [Validators.required, Validators.minLength(2)]],
     conductor_nombre: [this.data?.item?.conductor_nombre ?? '', this.conViaticos ? [conductorNoVacio] : []],
-    pago_conductor: [Number(this.data?.item?.pago_conductor ?? 0), [Validators.min(this.adelantadoCts / 100)]],
+    pago_conductor: [Number(this.data?.item?.pago_conductor ?? 0), [Validators.min(0)]],
     odometro_salida: [
       (this.data?.item?.odometro_salida !== null && this.data?.item?.odometro_salida !== undefined
         ? Number(this.data.item.odometro_salida)
@@ -248,6 +244,17 @@ export class ViajeFormDialog {
     if (!this.vehiculosCargados()) return false;
     const lista = this.vehiculos();
     return !(lista.length === 1 && this.vehiculoElegido() === lista[0].id);
+  });
+
+  private readonly fechaSalida = toSignal(this.form.controls.fecha_salida.valueChanges, {
+    initialValue: this.form.controls.fecha_salida.value,
+  });
+
+  /** ¿El pago de este viaje se le queda debiendo al conductor? (vehículo elegido + fecha de salida) */
+  readonly pagoSeLeDebe = computed(() => {
+    const vehiculo = this.vehiculos().find((v) => v.id === this.vehiculoElegido());
+    const fecha = this.fechaSalida();
+    return pagoConductorSeDebe(vehiculo?.pago_conductor_se_debe_desde, fecha ? dateToIso(fecha) : null);
   });
 
   constructor() {

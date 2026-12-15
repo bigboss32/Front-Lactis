@@ -15,6 +15,8 @@ export interface VehiculoPayload {
   /** Al editar va solo si el usuario lo corrigió: sin él, el backend deja el que tiene. */
   odometro_actual?: number;
   observaciones?: string | null;
+  /** Desde qué fecha de salida el pago del conductor se le queda debiendo; null = sale de la caja. */
+  pago_conductor_se_debe_desde?: string | null;
   estado?: string;
 }
 

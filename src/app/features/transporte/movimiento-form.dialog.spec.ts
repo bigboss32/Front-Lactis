@@ -477,7 +477,9 @@ describe('MovimientoFormDialog', () => {
       expect(dialogo.form.controls.contraparte.value).toBe('quesera');
       expect(dialogo.form.controls.contraparte_nombre.value).toBe('');
       // Si eligen un chofer, la bomba no aparece como nombre sugerido.
-      expect(dialogo.choferesConocidos()).not.toContain('Bomba Texaco');
+      dialogo.form.controls.contraparte.setValue('conductor');
+      expect(dialogo.nombresConocidos()).not.toContain('Bomba Texaco');
+      dialogo.form.controls.contraparte.setValue('quesera');
 
       await dialogo.guardar();
       const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
@@ -717,11 +719,13 @@ describe('MovimientoFormDialog', () => {
         'Pago de deuda: La turbo paga lo que debe',
         'Aporte: Puse plata que no se devuelve',
         'Retiro: Saqué plata de la caja',
+        'Préstamo de la turbo: La turbo le prestó plata a alguien',
+        'Devolución de préstamo: Le devolvieron plata que la turbo prestó',
       ]);
       // El nombre va resaltado; la frase, en letra normal.
       expect(
         (Array.from(fixture.nativeElement.querySelectorAll('.frase strong')) as HTMLElement[]).map((s) => s.textContent),
-      ).toEqual(['Préstamo:', 'Pago de deuda:', 'Aporte:', 'Retiro:']);
+      ).toEqual(['Préstamo:', 'Pago de deuda:', 'Aporte:', 'Retiro:', 'Préstamo de la turbo:', 'Devolución de préstamo:']);
     });
 
     it('la deuda elegida dice a quién y cuánto se le debe («— se le debe $X»)', async () => {
@@ -742,6 +746,8 @@ describe('MovimientoFormDialog', () => {
         'Sale de la caja y baja la deuda.',
         'Entra a la caja y no queda como deuda.',
         'Sale de la caja; no es el pago de una deuda.',
+        'Sale de la caja y esa persona le queda debiendo a la turbo.',
+        'Entra a la caja y baja lo que esa persona le debe.',
       ]);
     });
 
@@ -793,6 +799,90 @@ describe('MovimientoFormDialog', () => {
       await abrir({ tipo: 'pago', vehiculoId: 'veh-1', contraparte: 'quesera' });
       expect(pistasDe('deuda')).toEqual([]);
       expect(pistasDe('valor')).toEqual(['La turbo le debe $ 250.000']);
+    });
+  });
+
+  describe('la turbo le presta a alguien y se lo devuelven', () => {
+    /** Pedro Pérez le debe 50.000 a la turbo (le prestó 80.000 y devolvió 30.000). */
+    const DEBE_PEDRO: DeudaTurbo = {
+      contraparte: 'persona',
+      nombre: 'Pedro Pérez',
+      prestado: '0',
+      gastos_pagados: '0',
+      pagado: '0',
+      le_presto: '80000',
+      devolvio: '30000',
+      saldo: '-50000',
+    };
+
+    it('préstamo a otra persona: pide su nombre y lo manda como «persona»', async () => {
+      await abrir({ tipo: 'prestamo_dado', vehiculoId: 'veh-1' });
+      expect(texto()).toContain('¿A quién le presta la turbo?');
+      // Por omisión, a un conductor.
+      expect(dialogo.form.controls.contraparte.value).toBe('conductor');
+      dialogo.form.controls.contraparte.setValue('persona');
+      await ponerValor(80000);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+      dialogo.form.controls.contraparte_nombre.setValue('  Pedro   Pérez ');
+      await estabilizar();
+      expect(dialogo.puedeGuardar()).toBeTrue();
+
+      await dialogo.guardar();
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.tipo).toBe('prestamo_dado');
+      expect(payload.contraparte).toBe('persona');
+      expect(payload.contraparte_nombre).toBe('Pedro Pérez');
+      expect(payload.valor).toBe(80000);
+    });
+
+    it('préstamo a un conductor a quien la turbo le debe: dice que se le descuenta y cómo queda', async () => {
+      await abrir({ tipo: 'prestamo_dado', vehiculoId: 'veh-1' });
+      dialogo.form.controls.contraparte_nombre.setValue('Yojan Pérez');
+      await ponerValor(100000);
+      // Se le deben 120.000: queda debiéndole 20.000.
+      expect(texto()).toMatch(
+        /La turbo le debe \$\s?120\.000 a Yojan Pérez: el préstamo se le descuenta de eso, y le quedará debiendo \$\s?20\.000\./,
+      );
+      await ponerValor(200000);
+      expect(texto()).toMatch(/y Yojan Pérez le quedará debiendo \$\s?80\.000 a la turbo\./);
+      // A quien no se le debe nada: sale de la caja y queda debiendo.
+      dialogo.form.controls.contraparte_nombre.setValue('Carlos');
+      await estabilizar();
+      expect(texto()).toContain('Sale de la caja y Carlos le queda debiendo a la turbo.');
+    });
+
+    it('devolución: se elige entre quienes le deben, con su hint, «Devolvió todo» y el tope', async () => {
+      await abrir(
+        { tipo: 'devolucion', vehiculoId: 'veh-1', contraparte: 'persona', contraparteNombre: 'Pedro Pérez' },
+        (c) => (c.respuestaEstado = of(estadoCon(DEBE_QUESERA, DEBE_YOJAN, DEBE_PEDRO))),
+      );
+      // Solo Pedro le debe a la turbo: viene elegido.
+      expect(dialogo.leDeben().map((d) => d.nombre)).toEqual(['Pedro Pérez']);
+      expect(dialogo.deudaElegida()?.nombre).toBe('Pedro Pérez');
+      expect(pistasDe('valor').join(' ')).toMatch(/Le debe \$\s?50\.000 a la turbo/);
+
+      await ponerValor(60000);
+      expect(dialogo.puedeGuardar()).toBeFalse();
+      expect(texto()).toMatch(/Pedro Pérez solo le debe \$\s?50\.000 a la turbo: no puede devolver más\./);
+
+      botonPorTexto('Devolvió todo')!.click();
+      await estabilizar();
+      expect(dialogo.form.controls.valor.value).toBe(50000);
+      expect(dialogo.puedeGuardar()).toBeTrue();
+
+      await dialogo.guardar();
+      const payload = caja.registrarMovimiento.calls.mostRecent().args[0] as MovimientoTurboPayload;
+      expect(payload.tipo).toBe('devolucion');
+      expect(payload.contraparte).toBe('persona');
+      expect(payload.contraparte_nombre).toBe('Pedro Pérez');
+      expect(payload.valor).toBe(50000);
+    });
+
+    it('devolución sin nadie que le deba a la turbo: lo dice y no deja guardar', async () => {
+      await abrir({ tipo: 'devolucion', vehiculoId: 'veh-1' });
+      expect(texto()).toContain('Nadie le debe a la turbo en este vehículo: no hay nada que devolver.');
+      await ponerValor(10000);
+      expect(dialogo.puedeGuardar()).toBeFalse();
     });
   });
 });

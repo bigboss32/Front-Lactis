@@ -188,6 +188,8 @@ export const ETIQUETAS_MOVIMIENTO: Record<TipoMovimientoLeido, string> = {
   pago: 'Pago de deuda',
   aporte: 'Aporte',
   retiro: 'Retiro',
+  prestamo_dado: 'Préstamo de la turbo',
+  devolucion: 'Devolución de préstamo',
   ajuste_entra: 'Cuadre con el banco (sobraba)',
   ajuste_sale: 'Cuadre con el banco (faltaba)',
 };
@@ -214,16 +216,30 @@ export const FRASES_MOVIMIENTO: { tipo: TipoMovimientoTurbo; frase: string; ayud
     frase: 'Saqué plata de la caja',
     ayuda: 'Sale de la caja de la turbo; no es el pago de una deuda.',
   },
+  {
+    tipo: 'prestamo_dado',
+    frase: 'La turbo le prestó plata a alguien',
+    ayuda:
+      'Sale de la caja de la turbo y esa persona le queda debiendo. Al chofer se le descuenta de lo que ' +
+      'la turbo le debe a él.',
+  },
+  {
+    tipo: 'devolucion',
+    frase: 'Le devolvieron plata que la turbo prestó',
+    ayuda: 'Entra a la caja de la turbo y baja lo que esa persona le debe.',
+  },
 ];
 
-/** Los dos tipos que mueven plata entre la turbo y alguien que se la presta o se la cobra. */
+/** Los tipos que mueven plata entre la turbo y alguien: quien le presta o le cobra, o a quien ella le presta. */
 export function tipoLlevaContraparte(tipo: TipoMovimientoTurbo): boolean {
-  return tipo === 'prestamo' || tipo === 'pago';
+  return tipo === 'prestamo' || tipo === 'pago' || tipo === 'prestamo_dado' || tipo === 'devolucion';
 }
 
 /** ¿Entra plata a la caja de la turbo (true) o sale de ella (false)? */
 export function entraALaCaja(tipo: string): boolean {
-  return tipo === 'prestamo' || tipo === 'aporte' || tipo === 'ajuste_entra';
+  return (
+    tipo === 'prestamo' || tipo === 'aporte' || tipo === 'ajuste_entra' || tipo === 'devolucion'
+  );
 }
 
 /** ¿Es un ajuste para cuadrar con el banco? (No es plata de nadie: solo mueve la caja.) */
@@ -236,7 +252,7 @@ export function esAjusteDeCaja(tipo: string): tipo is TipoAjusteCaja {
  * cuenta aparte); la quesera y el administrador son una sola cuenta cada uno, sin nombre.
  */
 export function contraparteLlevaNombre(contraparte: string | null | undefined): boolean {
-  return contraparte === 'conductor' || contraparte === 'proveedor';
+  return contraparte === 'conductor' || contraparte === 'proveedor' || contraparte === 'persona';
 }
 
 /**
@@ -249,6 +265,7 @@ export function nombreDeLaContraparte(contraparte: string, nombre: string | null
   // Sin el viaje (ver `nombreDeLaDeuda`, que sí lo dice): al menos que no se lea «La quesera».
   if (contraparte === 'viaticos') return nombre?.trim() ? `${nombre.trim()} · viáticos` : 'Viáticos de un viaje';
   if (contraparte === 'proveedor') return `${nombre?.trim() || 'Proveedor sin nombre'} (fiado)`;
+  if (contraparte === 'persona') return nombre?.trim() || 'Persona sin nombre';
   return contraparte === 'conductor' ? (nombre?.trim() || 'Conductor sin nombre') : 'La quesera';
 }
 
@@ -314,6 +331,7 @@ export function llaveDeDeuda(
 ): string {
   if (contraparte === 'conductor') return `conductor:${claveDeNombre(nombre)}`;
   if (contraparte === 'proveedor') return `proveedor:${claveDeNombre(nombre)}`;
+  if (contraparte === 'persona') return `persona:${claveDeNombre(nombre)}`;
   // Una por viaje: el mismo conductor puede tener la de varios viajes.
   if (contraparte === 'viaticos') return `viaticos:${viajeId ?? ''}`;
   return contraparte === 'admin' ? 'admin' : 'quesera';
@@ -336,6 +354,45 @@ export function deudaCon(
  */
 export function deudasPendientes(estado: EstadoCajaTurbo | null | undefined): DeudaTurbo[] {
   return (estado?.deudas ?? []).filter((d) => !esDeudaDeViaticos(d) && centavos(aNumero(d.saldo)) > 0);
+}
+
+/**
+ * Las contrapartes que le DEBEN a la turbo (saldo menor que cero): a quien ella le prestó y no le ha
+ * devuelto ni se le ha descontado, o a quien se le pagó de más. Lo que cada una debe es −saldo.
+ */
+export function deudasALaTurbo(estado: EstadoCajaTurbo | null | undefined): DeudaTurbo[] {
+  return (estado?.deudas ?? []).filter((d) => !esDeudaDeViaticos(d) && centavos(aNumero(d.saldo)) < 0);
+}
+
+/** Lo que esa contraparte le debe a la turbo (−saldo si es negativo; 0 si no le debe nada). */
+export function loQueLeDebe(estado: EstadoCajaTurbo | null | undefined, contraparte: string, nombre: string | null): number {
+  const saldo = deudaCon(estado, contraparte, nombre);
+  return centavos(saldo) < 0 ? -saldo : 0;
+}
+
+/**
+ * Lo que la turbo le debía a esa contraparte SIN contar lo que ella le prestó ni lo que le devolvió:
+ * prestado + gastos + pago de sus viajes − pagado (como `se_le_debia` del servidor). En «Lo que le
+ * deben a la turbo» es lo que se le descontó del préstamo.
+ */
+export function seLeDebia(deuda: DeudaTurbo): number {
+  return (
+    (centavos(aNumero(deuda.prestado)) +
+      centavos(aNumero(deuda.gastos_pagados)) +
+      centavos(aNumero(deuda.pago_viajes ?? 0)) -
+      centavos(aNumero(deuda.pagado))) /
+    100
+  );
+}
+
+/** Lo que la turbo le prestó y aún no le ha devuelto (le_presto − devolvio). */
+export function prestadoSinDevolver(deuda: DeudaTurbo): number {
+  return (centavos(aNumero(deuda.le_presto ?? 0)) - centavos(aNumero(deuda.devolvio ?? 0))) / 100;
+}
+
+/** Lo que la turbo le debe al conductor por el pago de sus viajes (0 si no hay). */
+export function pagoDeViajesDe(deuda: DeudaTurbo): number {
+  return aNumero(deuda.pago_viajes ?? 0);
 }
 
 /** Lo que el conductor de cada viaje puso de su bolsillo en los viáticos y todavía se le debe. */
@@ -400,7 +457,7 @@ export function sumarMontos(valores: Monto[]): number {
  */
 export function rotuloDelSaldo(saldo: Monto): { texto: string; aFavor: boolean; alDia: boolean } {
   const cts = centavos(aNumero(saldo));
-  if (cts < 0) return { texto: 'Pagó de más · a favor de la turbo', aFavor: true, alDia: false };
+  if (cts < 0) return { texto: 'Le debe a la turbo', aFavor: true, alDia: false };
   if (cts === 0) return { texto: 'Al día', aFavor: false, alDia: true };
   return { texto: 'Debe', aFavor: false, alDia: false };
 }
@@ -446,6 +503,23 @@ export function mensajeDelProblema(
         ? 'Si es un gasto nuevo, anótelo como gasto del vehículo.'
         : 'Si es otra cosa, regístrela como aporte o retiro.')
     );
+  }
+  return null;
+}
+
+/**
+ * El aviso de una devolución que no se puede: `debe` es lo que esa persona le debe a la turbo (la
+ * misma regla del servidor: no se devuelve más de lo que se debe). Null si no hay problema o si solo
+ * falta el valor.
+ */
+export function mensajeDeLaDevolucion(
+  problema: ProblemaDelPago | null,
+  debe: number,
+  quien: string,
+): string | null {
+  if (problema === 'sin-deuda') return `${quien} no le debe nada a la turbo.`;
+  if (problema === 'excede') {
+    return `${quien} solo le debe ${pesosExactos(debe)} a la turbo: no puede devolver más.`;
   }
   return null;
 }
@@ -549,6 +623,8 @@ export function ajustesDe(lado: { ajustes?: Monto } | null | undefined): number 
 const ROTULO_AJUSTES = 'Cuadres con el banco';
 export const ROTULO_VIATICOS_DEVUELTOS = 'Viáticos devueltos por conductores';
 export const ROTULO_VIATICOS_ENTREGADOS = 'Viáticos entregados a conductores';
+export const ROTULO_PRESTAMOS_DEVUELTOS = 'Le devolvieron préstamos';
+export const ROTULO_PRESTAMOS_DADOS = 'Préstamos que hizo la turbo';
 
 /** Un renglón que solo se agrega si no es cero (los ajustes y los viáticos: casi siempre lo son). */
 interface FilaOpcional extends FilaDelFlujo {
@@ -590,6 +666,11 @@ export function desgloseDeEntradas(entradas: EntradasCaja): DesgloseDelFlujo {
       { etiqueta: 'Préstamos recibidos', valor: aNumero(entradas.prestamos) },
       { etiqueta: 'Aportes (plata que no se devuelve)', valor: aNumero(entradas.aportes) },
       { etiqueta: ROTULO_VIATICOS_DEVUELTOS, valor: viaticosDevueltosDe(entradas), opcional: true },
+      {
+        etiqueta: ROTULO_PRESTAMOS_DEVUELTOS,
+        valor: aNumero(entradas.prestamos_devueltos ?? 0),
+        opcional: true,
+      },
       { etiqueta: ROTULO_AJUSTES, valor: ajustesDe(entradas), opcional: true },
     ],
     entradas.total,
@@ -614,6 +695,7 @@ export function desgloseDeSalidas(salidas: SalidasCaja): DesgloseDelFlujo {
         valor: aNumero(salidas.pagos_deudas),
       },
       { etiqueta: 'Retiros', valor: aNumero(salidas.retiros) },
+      { etiqueta: ROTULO_PRESTAMOS_DADOS, valor: aNumero(salidas.prestamos_dados ?? 0), opcional: true },
       { etiqueta: ROTULO_AJUSTES, valor: ajustesDe(salidas), opcional: true },
     ],
     salidas.total,
@@ -634,6 +716,8 @@ export function desgloseDePagadores(egresos: EgresosPorPagador): DesgloseDelFluj
     [
       { etiqueta: ROTULO_PAGADOR_CAJA, valor: aNumero(egresos.caja) },
       { etiqueta: 'Los conductores, de su bolsillo', valor: aNumero(egresos.conductor) },
+      // Su pago, cuando el vehículo se lo queda debiendo: no lo pusieron ellos ni salió de la caja
+      { etiqueta: 'Pago de sus viajes, se les debe', valor: aNumero(egresos.pago_debido ?? 0), opcional: true },
       { etiqueta: 'La quesera', valor: aNumero(egresos.quesera) },
       { etiqueta: 'Quedó fiado', valor: aNumero(egresos.proveedor ?? 0), opcional: true },
       { etiqueta: ROTULO_PAGADO_CON_VIATICOS, valor: aNumero(egresos.viaticos ?? 0), opcional: true },
@@ -711,7 +795,13 @@ export function subtituloPosicion(
 ): string {
   const porCobrar = porCobrarAl ? `por cobrar al ${porCobrarAl}` : 'por cobrar';
   const viaticos = centavos(viaticosEnPoderDe(estado)) !== 0 ? ' + viáticos sin gastar' : '';
-  return `Caja + ${porCobrar}${viaticos} − lo que debe`;
+  const leDeben = centavos(leDebenDe(estado)) !== 0 ? ' + lo que le deben' : '';
+  return `Caja + ${porCobrar}${viaticos}${leDeben} − lo que debe`;
+}
+
+/** Lo que le deben a la turbo al corte; 0 si el servidor no lo manda. */
+export function leDebenDe(estado: EstadoCajaTurbo | null | undefined): number {
+  return aNumero(estado?.total_le_deben ?? 0);
 }
 
 /**
@@ -723,7 +813,8 @@ export function posicionCuadra(estado: EstadoCajaTurbo): boolean {
   const suma =
     centavos(aNumero(estado.caja)) +
     centavos(aNumero(estado.por_cobrar)) +
-    centavos(viaticosEnPoderDe(estado)) -
+    centavos(viaticosEnPoderDe(estado)) +
+    centavos(leDebenDe(estado)) -
     centavos(aNumero(estado.total_deuda));
   return suma === centavos(aNumero(estado.posicion_neta));
 }

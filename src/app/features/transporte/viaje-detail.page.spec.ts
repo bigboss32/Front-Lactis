@@ -893,6 +893,44 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
     expect(texto()).not.toContain('No cuadra');
   });
 
+  it('el pago que se le queda debiendo al conductor: está en los gastos pero no sale de la caja', async () => {
+    // Mismo viaje Nº 5, pero el vehículo le debe el pago (se le paga el mes): la caja del viaje es
+    // 1.100.000 − 850.000 = 250.000, y los gastos y la utilidad no cambian.
+    await armar(
+      viajeCinco({ pago_conductor_se_debe: true, pago_conductor_de_caja: '0', caja_del_viaje: '250000' }),
+    );
+    const [quienPuso, caja] = cuentasPlata();
+    expect(quienPuso[0]).toEqual(['Pago al conductor (se le debe)', '', '$ 300.000']);
+    expect(quienPuso[quienPuso.length - 1]).toEqual(['Gastos del viaje', '=', '$ 1.270.000']);
+    expect(caja).toEqual([
+      ['Cobrado (lo que ya entró)', '', '$ 1.100.000'],
+      ['Gastos pagados con la caja', '−', '$ 850.000'],
+      ['Caja del viaje', '=', '$ 250.000'],
+    ]);
+    expect(normal(raiz().querySelector('.gastos .pie-se-debe')?.textContent)).toBe(
+      '· se le debe: no salió de la caja',
+    );
+    const filaPago = raiz().querySelector<HTMLTableRowElement>('.gastos tfoot tr.pie-conductor')!;
+    expect(Array.from(filaPago.querySelectorAll('td')).map((td) => normal(td.textContent))).toEqual([
+      'Pago al conductor (Yojan Pérez) · se le debe: no salió de la caja', '+ $ 300.000', 'edit',
+    ]);
+    expect(texto()).not.toContain('No cuadra');
+  });
+
+  it('el lápiz del pago al conductor abre «Editar» del viaje', async () => {
+    await armar(viajeCinco());
+    const lapiz = raiz().querySelector<HTMLButtonElement>('button[aria-label="Cambiar el pago al conductor"]');
+    expect(lapiz).not.toBeNull();
+    const editar = spyOn(fixture.componentInstance, 'editar');
+    lapiz!.click();
+    expect(editar).toHaveBeenCalled();
+  });
+
+  it('un viaje finalizado no trae el lápiz del pago (se reabre primero)', async () => {
+    await armar(viajeCinco({ estado: 'finalizado' }));
+    expect(raiz().querySelector('button[aria-label="Cambiar el pago al conductor"]')).toBeNull();
+  });
+
   it('la Plata del viaje con todo en $ 0: una línea por cuenta', async () => {
     // Solo queso de la quesera (no entra a la caja) y ni un gasto.
     await armar(
@@ -1237,7 +1275,8 @@ describe('ViajeDetailPage: ida y regreso, botones y cuentas', () => {
       const pie = pieVisible();
       expect(pie[0]).toEqual(['Gastos registrados (2)', '$ 970.000', '']);
       expect(pie[1][1]).toBe('+ $ 120.000');
-      expect(pie[2]).toEqual(['Pago al conductor (Yojan Pérez)', '+ $ 300.000', '']);
+      // El pago no es un gasto de la lista: su lápiz abre «Editar» del viaje (en curso).
+      expect(pie[2]).toEqual(['Pago al conductor (Yojan Pérez)', '+ $ 300.000', 'edit']);
       expect(pie[3]).toEqual(['Total gastos del viaje', '= $ 1.390.000', '']);
       // El rótulo y el enlace, parte por parte.
       const viat = raiz().querySelector('.gastos tr.pie-viaticos td')!;

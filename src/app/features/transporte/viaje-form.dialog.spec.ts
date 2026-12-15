@@ -184,6 +184,20 @@ describe('ViajeFormDialog', () => {
     ]);
   });
 
+  it('si el vehículo le queda debiendo el pago desde una fecha, la pista lo dice según la fecha de salida', async () => {
+    const DEBE = { ...LA_TURBO, pago_conductor_se_debe_desde: '2026-12-01' } as Vehiculo;
+    await abrir(pagina([DEBE]));
+    const pistaPago = (): string =>
+      (Array.from(raiz().querySelectorAll('mat-hint')).pop()?.textContent ?? '').trim();
+    dialogo.form.controls.fecha_salida.setValue(new Date(2026, 11, 3));
+    fixture.detectChanges();
+    expect(pistaPago()).toBe('Se le queda debiendo (se paga en «Caja y deudas») y cuenta como gasto del viaje.');
+    // Un viaje que salió antes de esa fecha sí lo pagó de la caja.
+    dialogo.form.controls.fecha_salida.setValue(new Date(2026, 10, 28));
+    fixture.detectChanges();
+    expect(pistaPago()).toBe('Sale de la caja y cuenta como gasto del viaje.');
+  });
+
   it('el campo del pago se llama «Pago al conductor» y la pista del nombre va en el campo Conductor', async () => {
     await abrir();
     const etiquetas = Array.from(raiz().querySelectorAll('mat-label')).map((l) => (l.textContent ?? '').trim());
