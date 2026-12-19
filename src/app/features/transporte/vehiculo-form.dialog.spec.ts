@@ -272,6 +272,7 @@ describe('VehiculoFormDialog', () => {
         'anio',
         'capacidad_kg',
         'pago_conductor',
+        'cuota',
         'observaciones',
       ]);
     });
@@ -282,7 +283,7 @@ describe('VehiculoFormDialog', () => {
       expect(plegado).not.toBeNull();
       expect(plegado!.open).toBeFalse();
       expect((plegado!.querySelector('summary')?.textContent ?? '').trim()).toBe(
-        '¿Para qué sirven la tarifa, el odómetro y el pago del conductor?',
+        '¿Para qué sirven la tarifa, el odómetro, la cuota y el pago del conductor?',
       );
       const texto = (plegado!.textContent ?? '').replace(/\s+/g, ' ');
       expect(texto).toContain('La tarifa por kilo se sugiere en los fletes');

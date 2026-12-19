@@ -14,8 +14,15 @@ export const CATEGORIAS_GASTO_VEHICULO = [
   'lavada',
   'parqueadero',
   'multa',
+  'cuota_turbo',
   'otros',
 ] as const;
+
+/**
+ * La cuota mensual de la turbo (la del crédito): un gasto GENERAL del vehículo, nunca de un viaje
+ * (el servidor la rechaza en un viaje). El vehículo dice desde cuándo y por cuánto se paga.
+ */
+export const CATEGORIA_CUOTA = 'cuota_turbo';
 
 export const ETIQUETAS_CATEGORIA_GASTO: Record<string, string> = {
   combustible: 'Combustible',
@@ -25,6 +32,7 @@ export const ETIQUETAS_CATEGORIA_GASTO: Record<string, string> = {
   lavada: 'Lavada',
   parqueadero: 'Parqueadero',
   multa: 'Multa',
+  cuota_turbo: 'Cuota de la turbo',
   otros: 'Otros',
 };
 

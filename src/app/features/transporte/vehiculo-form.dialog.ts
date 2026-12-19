@@ -103,13 +103,37 @@ import { VehiculoPayload, VehiculosService } from './vehiculos.service';
             <mat-datepicker #pDesde />
           </mat-form-field>
         }
+        <!-- La cuota mensual de la turbo (la del crédito): cuánto y cuándo vence la próxima. Desde esa
+             fecha, cada mes, «Mantenimiento» avisa la cuota que falta por pagar. -->
+        <mat-form-field [class.full]="cuotaActual() !== 'mensual'">
+          <mat-label>Cuota de la turbo</mat-label>
+          <mat-select formControlName="cuota">
+            <mat-option value="no">No tiene</mat-option>
+            <mat-option value="mensual">Se paga cada mes</mat-option>
+          </mat-select>
+        </mat-form-field>
+        @if (cuotaActual() === 'mensual') {
+          <mat-form-field>
+            <mat-label>Valor de la cuota</mat-label>
+            <input matInput type="text" inputmode="numeric" appMiles formControlName="cuota_valor" required />
+            <span matTextPrefix>$&nbsp;</span>
+            <mat-error>Mayor que cero</mat-error>
+          </mat-form-field>
+          <mat-form-field class="full" subscriptSizing="dynamic">
+            <mat-label>Vence la próxima cuota el</mat-label>
+            <input matInput [matDatepicker]="pCuota" (click)="pCuota.open()" formControlName="cuota_desde" required />
+            <mat-datepicker-toggle matSuffix [for]="pCuota" />
+            <mat-datepicker #pCuota />
+            <mat-hint>Ese día de cada mes vence la cuota</mat-hint>
+          </mat-form-field>
+        }
         <mat-form-field class="full">
           <mat-label>Observaciones</mat-label>
           <textarea matInput formControlName="observaciones" rows="2" maxlength="500"></textarea>
         </mat-form-field>
       </form>
       <details class="explicacion">
-        <summary>¿Para qué sirven la tarifa, el odómetro y el pago del conductor?</summary>
+        <summary>¿Para qué sirven la tarifa, el odómetro, la cuota y el pago del conductor?</summary>
         <p>
           La tarifa por kilo se sugiere en los fletes, para lo que se cobra por kilo; en cada flete se
           puede cambiar. Admite centavos con coma (1.200,50).
@@ -117,6 +141,11 @@ import { VehiculoPayload, VehiculosService } from './vehiculos.service';
         <p>
           El odómetro se actualiza solo con el de regreso de los viajes y el de los gastos y
           mantenimientos, cuando es mayor que el actual. Aquí se corrige a mano.
+        </p>
+        <p>
+          Cuota de la turbo: la que se paga cada mes. Desde la fecha de la próxima cuota, cinco días antes de cada
+          vencimiento sale el aviso en «Mantenimiento» hasta que se anote el pago con «Pagar cuota» (queda como un
+          gasto general «Cuota de la turbo»).
         </p>
         <p>
           Pago del conductor: «por viaje» sale de la caja el día que sale el viaje. «Se le queda debiendo» (por
@@ -179,6 +208,15 @@ export class VehiculoFormDialog {
     observaciones: [this.data?.item?.observaciones ?? '', [Validators.maxLength(500)]],
     pago_conductor: [this.data?.item?.pago_conductor_se_debe_desde ? 'se_debe' : 'al_salir'],
     se_debe_desde: [isoToDate(this.data?.item?.pago_conductor_se_debe_desde ?? null) as Date | null],
+    cuota: [this.data?.item?.cuota_desde ? 'mensual' : 'no'],
+    cuota_valor: [
+      (this.data?.item?.cuota_valor != null ? Number(this.data.item.cuota_valor) : null) as number | null,
+    ],
+    cuota_desde: [isoToDate(this.data?.item?.cuota_desde ?? null) as Date | null],
+  });
+
+  readonly cuotaActual = toSignal(this.form.controls.cuota.valueChanges, {
+    initialValue: this.form.controls.cuota.value,
   });
 
   readonly pagoActual = toSignal(this.form.controls.pago_conductor.valueChanges, {
@@ -195,6 +233,17 @@ export class VehiculoFormDialog {
     if (this.form.controls.pago_conductor.value === 'se_debe') {
       this.form.controls.se_debe_desde.setValidators([Validators.required]);
     }
+    // Con cuota, el valor (mayor que cero, como pide el servidor) y la fecha son obligatorios
+    const validarCuota = (modo: string): void => {
+      const conCuota = modo === 'mensual';
+      const { cuota_valor, cuota_desde } = this.form.controls;
+      cuota_valor.setValidators(conCuota ? [Validators.required, Validators.min(1)] : []);
+      cuota_desde.setValidators(conCuota ? [Validators.required] : []);
+      cuota_valor.updateValueAndValidity();
+      cuota_desde.updateValueAndValidity();
+    };
+    this.form.controls.cuota.valueChanges.subscribe(validarCuota);
+    validarCuota(this.form.controls.cuota.value);
     protegerCambios(this.dialogRef, () => this.form);
   }
 
@@ -226,6 +275,14 @@ export class VehiculoFormDialog {
         this.form.controls.pago_conductor.dirty || this.form.controls.se_debe_desde.dirty;
       if (this.data?.item ? tocoPago : desde !== null) {
         payload.pago_conductor_se_debe_desde = desde;
+      }
+      // La cuota, igual: solo si se tocó aquí (o al crear, si se puso). «No tiene» la quita.
+      const conCuota = valores.cuota === 'mensual';
+      const { cuota, cuota_valor, cuota_desde } = this.form.controls;
+      const tocoCuota = cuota.dirty || cuota_valor.dirty || cuota_desde.dirty;
+      if (this.data?.item ? tocoCuota : conCuota) {
+        payload.cuota_desde = conCuota ? dateToIso(valores.cuota_desde) : null;
+        payload.cuota_valor = conCuota ? Number(valores.cuota_valor) : null;
       }
       if (this.data?.item) {
         await firstValueFrom(this.servicio.update(this.data.item.id, payload));

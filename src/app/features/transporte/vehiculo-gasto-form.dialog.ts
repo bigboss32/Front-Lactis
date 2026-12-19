@@ -23,6 +23,7 @@ import { SpinnerBoton } from '../../shared/spinner-boton';
 import { aNumero, centavos, cuerpoPagador, normalizarPagador } from './caja-calculos';
 import { PagadorCampos } from './pagador-campos';
 import {
+  CATEGORIA_CUOTA,
   CATEGORIAS_GASTO_VEHICULO,
   ETIQUETAS_CATEGORIA_GASTO,
   TransporteGastosService,
@@ -40,6 +41,11 @@ export interface VehiculoGastoFormData {
   vehiculoId?: string;
   /** Gasto a editar; si falta, se crea uno nuevo. */
   item?: VehiculoGasto;
+  /**
+   * «Pagar cuota»: el gasto general nuevo llega listo como «Cuota de la turbo», con el valor de la
+   * cuota del vehículo (si lo tiene) y el mes en el concepto. Todo se puede cambiar antes de guardar.
+   */
+  cuota?: { valor: number | null; concepto: string };
 }
 
 /**
@@ -59,7 +65,7 @@ export interface VehiculoGastoFormData {
   host: { class: 'dlg-transporte' },
   template: `
     <h2 mat-dialog-title>
-      {{ data.item ? 'Editar gasto' : (data.viaje ? 'Nuevo gasto del viaje Nº ' + data.viaje.numero : 'Nuevo gasto general') }}
+      {{ data.item ? 'Editar gasto' : (data.viaje ? 'Nuevo gasto del viaje Nº ' + data.viaje.numero : (data.cuota ? 'Pagar cuota de la turbo' : 'Nuevo gasto general')) }}
     </h2>
     <mat-dialog-content>
       @if (!gastoGuardado()) {
@@ -194,9 +200,14 @@ export class VehiculoGastoFormDialog {
    */
   private readonly nuevoDeViaje =
     !!this.data.viaje && !this.data.item && this.data.viaje.viaticos_entregados !== undefined;
-  readonly categorias: readonly string[] = this.nuevoDeViaje
-    ? CATEGORIAS_GASTO_VEHICULO.filter((c) => c !== 'viaticos')
-    : CATEGORIAS_GASTO_VEHICULO;
+  /**
+   * La cuota de la turbo es un gasto general: en un viaje no se ofrece (el servidor la rechaza con
+   * «La cuota de la turbo es un gasto general del vehículo: no va en un viaje»).
+   */
+  private readonly deViaje = !!this.data.viaje || !!this.data.item?.viaje_id;
+  readonly categorias: readonly string[] = CATEGORIAS_GASTO_VEHICULO.filter(
+    (c) => !(this.nuevoDeViaje && c === 'viaticos') && !(this.deViaje && c === CATEGORIA_CUOTA),
+  );
   /**
    * La pista de arriba en un gasto nuevo de un viaje (null = no sale: sin viaje, al editar, o con un
    * servidor de antes de los viáticos, que no tendría esa pantalla). Con plata sin gastar se dice
@@ -249,9 +260,15 @@ export class VehiculoGastoFormDialog {
       this.data.item ? (isoToDate(this.data.item.fecha) ?? hoyDate()) : hoyDate(),
       Validators.required,
     ],
-    categoria: [this.data.item?.categoria ?? '', Validators.required],
-    concepto: [this.data.item?.concepto ?? ''],
-    valor: [Number(this.data.item?.valor ?? 0), [Validators.required, Validators.min(1)]],
+    categoria: [
+      this.data.item?.categoria ?? (this.data.cuota ? CATEGORIA_CUOTA : ''),
+      Validators.required,
+    ],
+    concepto: [this.data.item?.concepto ?? this.data.cuota?.concepto ?? ''],
+    valor: [
+      Number(this.data.item?.valor ?? this.data.cuota?.valor ?? 0),
+      [Validators.required, Validators.min(1)],
+    ],
     odometro: [
       (this.data.item?.odometro !== null && this.data.item?.odometro !== undefined
         ? Number(this.data.item.odometro)

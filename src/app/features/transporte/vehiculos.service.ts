@@ -17,6 +17,9 @@ export interface VehiculoPayload {
   observaciones?: string | null;
   /** Desde qué fecha de salida el pago del conductor se le queda debiendo; null = sale de la caja. */
   pago_conductor_se_debe_desde?: string | null;
+  /** La cuota mensual: vencimiento de la primera que vigila Lactis (null = sin cuota) y su valor. */
+  cuota_desde?: string | null;
+  cuota_valor?: number | null;
   estado?: string;
 }
 

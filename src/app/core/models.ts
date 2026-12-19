@@ -1410,6 +1410,13 @@ export interface Vehiculo extends TenantFields {
    * lo manda.
    */
   pago_conductor_se_debe_desde?: string | null;
+  /**
+   * La cuota mensual de la turbo: vencimiento de la primera cuota que vigila Lactis (su DÍA es el de
+   * cada mes; el 31 cae el último día de los meses cortos) y cuánto se paga. Null: no hay cuota.
+   * Opcionales: un servidor viejo no los manda.
+   */
+  cuota_desde?: string | null;
+  cuota_valor?: Monto | null;
 }
 
 export interface AbonoFlete {
@@ -1706,9 +1713,26 @@ export interface AlertaMantenimiento {
   estado: 'vencido' | 'por_vencer';
 }
 
+/** La cuota mensual de un vehículo por vencer (desde 5 días antes) o sin pagar. */
+export interface AlertaCuota {
+  vehiculo_id: string;
+  vehiculo_placa: string;
+  vehiculo_nombre: string | null;
+  /** La más vieja de las que faltan: la que hay que pagar primero. */
+  fecha_vencimiento: string;
+  /** Negativo = ya se pasó. */
+  dias_restantes: number;
+  /** Cuántas faltan por pagar, contando la que está por vencer. */
+  cuotas_sin_pagar: number;
+  valor_cuota: Monto | null;
+  estado: 'vencido' | 'por_vencer';
+}
+
 export interface AlertasTransporte {
   documentos: AlertaDocumento[];
   mantenimientos: AlertaMantenimiento[];
+  /** Opcional: un servidor de antes de la cuota no lo manda. */
+  cuotas?: AlertaCuota[];
 }
 
 // ------------------------------------------- caja y deudas de la turbo (transporte)

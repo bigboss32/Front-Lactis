@@ -654,4 +654,37 @@ describe('VehiculoGastoFormDialog: quién puso la plata', () => {
       expect(pista()).toBeNull();
     });
   });
+  describe('la cuota de la turbo', () => {
+    it('es un gasto general: se ofrece sin viaje', async () => {
+      await abrir({ vehiculoId: 'veh-1' });
+      expect(dialogo.categorias).toContain('cuota_turbo');
+    });
+
+    it('en un viaje nuevo no se ofrece (el servidor la rechaza)', async () => {
+      await abrir({ viaje: VIAJE });
+      expect(dialogo.categorias).not.toContain('cuota_turbo');
+    });
+
+    it('al editar un gasto de un viaje tampoco', async () => {
+      await abrir({ item: { id: 'g-3', vehiculo_id: 'veh-1', viaje_id: 'viaje-1', categoria: 'peajes' } as VehiculoGasto });
+      expect(dialogo.categorias).not.toContain('cuota_turbo');
+    });
+
+    it('«Pagar cuota» llega lista: categoría, valor y concepto, y se guarda como gasto general', async () => {
+      await abrir({ vehiculoId: 'veh-1', cuota: { valor: 1500000, concepto: 'Cuota de diciembre de 2026' } });
+      expect(dialogo.form.controls.categoria.value).toBe('cuota_turbo');
+      expect(dialogo.form.controls.valor.value).toBe(1500000);
+      expect(dialogo.form.controls.concepto.value).toBe('Cuota de diciembre de 2026');
+      await dialogo.guardar();
+      expect(gastos.create).toHaveBeenCalledWith(
+        jasmine.objectContaining({ vehiculo_id: 'veh-1', categoria: 'cuota_turbo', valor: 1500000 }),
+      );
+    });
+
+    it('sin valor de cuota en el vehículo, el valor queda por escribir', async () => {
+      await abrir({ vehiculoId: 'veh-1', cuota: { valor: null, concepto: 'Cuota de enero de 2027' } });
+      expect(dialogo.form.controls.valor.value).toBe(0);
+      expect(dialogo.form.invalid).toBeTrue();
+    });
+  });
 });
