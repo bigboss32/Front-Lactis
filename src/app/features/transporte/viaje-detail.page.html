@@ -618,7 +618,10 @@
             }
           }
           @if ((viaticos()?.entregadoCts ?? 0) > 0) {
-            <p class="explica-viaticos">Los viáticos salieron de la caja el día que se le entregaron al conductor, y {{ (viaticos()?.devueltoCts ?? 0) > 0 ? 'lo que devolvió volvió a entrar' : 'lo que devuelva vuelve a entrar' }}. Lo que se gasta con ellos ya no vuelve a salir de la caja: se ve en «<a [routerLink]="['/transporte/viajes', v.id, 'viaticos']">Viáticos del viaje</a>».</p>
+            @if ((viaticos()?.recibidoCts ?? 0) > 0 || (viaticos()?.pasadoCts ?? 0) > 0) {
+              <p>Lo que sobró de los viáticos de un viaje y pasó a otro no entró ni salió de la caja: aquí se descuenta del viaje que recibió la plata y se le devuelve al que la pasó.</p>
+            }
+            <p class="explica-viaticos">Los viáticos salieron de la caja el día que se le entregaron al conductor, y {{ (viaticos()?.devueltoCts ?? 0) > (viaticos()?.pasadoCts ?? 0) ? 'lo que devolvió volvió a entrar' : 'lo que devuelva vuelve a entrar' }}. Lo que se gasta con ellos ya no vuelve a salir de la caja: se ve en «<a [routerLink]="['/transporte/viajes', v.id, 'viaticos']">Viáticos del viaje</a>».</p>
           }
         </details>
         <mat-card class="plata-card">

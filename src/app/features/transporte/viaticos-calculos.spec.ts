@@ -354,6 +354,8 @@ describe('viaticos-calculos: qué se ofrece (la misma pregunta del servidor)', (
       anotar: true,
       devolver: true,
       pagar: false,
+      pasar: false,
+      traer: false,
       corregirGasto: true,
       eliminarGasto: true,
       eliminarMovimiento: true,

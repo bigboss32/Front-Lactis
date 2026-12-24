@@ -46,8 +46,24 @@ export function esDevolucion(m: Pick<ViaticoMovimiento, 'tipo'>): boolean {
   return m.tipo === 'devolucion';
 }
 
-/** «Entrega» o «Devolución», como se lee en la lista. */
-export function etiquetaMovimiento(m: Pick<ViaticoMovimiento, 'tipo'>): string {
+/** ¿Esta plata pasó de un viaje a otro (sin salir de la caja ni volver a ella)? */
+export function esTraspaso(m: Pick<ViaticoMovimiento, 'traspaso_id'>): boolean {
+  return !!m.traspaso_id;
+}
+
+type ConOtroViaje = Pick<ViaticoMovimiento, 'traspaso_viaje_numero'>;
+/** «al viaje Nº 9», o «a otro viaje» si el servidor no dijo cuál. */
+const alOtroViaje = (m: ConOtroViaje): string =>
+  m.traspaso_viaje_numero ? `al viaje Nº ${m.traspaso_viaje_numero}` : 'a otro viaje';
+/** «del viaje Nº 8», o «de otro viaje». */
+const delOtroViaje = (m: ConOtroViaje): string =>
+  m.traspaso_viaje_numero ? `del viaje Nº ${m.traspaso_viaje_numero}` : 'de otro viaje';
+
+/** «Entrega», «Devolución», «Venía del viaje Nº 8» o «Pasó al viaje Nº 9», como se lee en la lista. */
+export function etiquetaMovimiento(
+  m: Pick<ViaticoMovimiento, 'tipo' | 'traspaso_id' | 'traspaso_viaje_numero'>,
+): string {
+  if (esTraspaso(m)) return esEntrega(m) ? `Venía ${delOtroViaje(m)}` : `Pasó ${alOtroViaje(m)}`;
   if (esEntrega(m)) return 'Entrega';
   if (esDevolucion(m)) return 'Devolución';
   return m.tipo;
@@ -172,15 +188,40 @@ function textoVacio(r: ViaticosDelViaje): string {
 export function fraseViaticos(r: ViaticosDelViaje): string | null {
   const d = cts(r.entregado);
   const g = cts(r.gastado);
-  const dev = cts(r.devuelto);
-  if (d === 0 && g === 0 && dev === 0) return null;
-  const inicio = d > 0 ? `Se le entregaron ${pesosDeCts(d)}` : 'Todavía no se le ha entregado plata';
+  const pasado = cts(r.pasado);
+  const recibido = cts(r.recibido);
+  const dev = cts(r.devuelto) - pasado;
+  if (d === 0 && g === 0 && dev === 0 && pasado === 0) return null;
+  const nuevo = d - recibido;
+  const inicio =
+    d === 0
+      ? 'Todavía no se le ha entregado plata'
+      : recibido === 0
+        ? `Se le entregaron ${pesosDeCts(d)}`
+        : nuevo === 0
+          ? `Traía ${pesosDeCts(recibido)} de otro viaje`
+          : `Traía ${pesosDeCts(recibido)} de otro viaje, se le entregaron ${pesosDeCts(nuevo)} más`;
   const resto: string[] = [];
   if (g > 0) resto.push(`gastó ${pesosDeCts(g)}`);
   if (dev > 0) resto.push(`devolvió ${pesosDeCts(dev)}`);
+  if (pasado > 0) resto.push(`pasó ${pesosDeCts(pasado)} a otro viaje`);
   if (resto.length === 0) return `${inicio}.`;
-  if (resto.length === 1) return `${inicio} y ${resto[0]}.`;
-  return `${inicio}, ${resto[0]} y ${resto[1]}.`;
+  const ultimo = resto.pop();
+  return `${[inicio, ...resto].join(', ')} y ${ultimo}.`;
+}
+
+/**
+ * Qué hacer si lo que sobra se queda para el siguiente viaje. Si ese viaje ya existe, el botón lo
+ * dice solo; si no, dónde aparecerá. Nada con un servidor de antes (no manda `siguiente`) ni sin
+ * conductor.
+ */
+function paraElSiguiente(r: ViaticosDelViaje): string[] {
+  if (r.siguiente === undefined || !conductorDe(r)) return [];
+  return [
+    r.siguiente
+      ? `Si la va a usar en el viaje Nº ${r.siguiente.numero}, pásela a ese viaje: no vuelve a la caja.`
+      : 'Si la va a usar en su siguiente viaje, no hay que devolverla: cuando cree ese viaje en Lactis, la podrá pasar.',
+  ];
 }
 
 /**
@@ -213,6 +254,7 @@ export function resultadoViaticos(r: ViaticosDelViaje): ResultadoViaticos {
         titulo: `Debe devolver ${x}`,
         textos: [
           `Según lo anotado, ${c} todavía tiene esa plata de la turbo. Si ya la devolvió, registre la devolución; si la gastó, anote en qué.`,
+          ...paraElSiguiente(r),
         ],
         frase,
         boton: 'devolver',
@@ -223,6 +265,7 @@ export function resultadoViaticos(r: ViaticosDelViaje): ResultadoViaticos {
       titulo: `Le quedan ${x} por gastar o devolver`,
       textos: [
         `Según lo anotado, ${c} todavía tiene esa plata de la turbo. Anote en qué la gasta; lo que no gaste lo devuelve a la caja.`,
+        ...paraElSiguiente(r),
       ],
       frase,
       boton: 'devolver',
@@ -243,9 +286,13 @@ export function resultadoViaticos(r: ViaticosDelViaje): ResultadoViaticos {
   }
 
   const gasto = cts(r.gastado) > 0;
-  const devolvio = cts(r.devuelto) > 0;
+  const pasado = cts(r.pasado);
+  const devolvio = cts(r.devuelto) - pasado > 0;
   let texto = 'Lo que se le entregó es lo que gastó.';
-  if (devolvio) texto = gasto ? 'Lo que se le entregó es lo que gastó más lo que devolvió.' : 'Devolvió todo lo que se le entregó.';
+  if (pasado > 0) {
+    const partes = [...(gasto ? ['lo que gastó'] : []), ...(devolvio ? ['lo que devolvió'] : []), 'lo que pasó a otro viaje'];
+    texto = `Lo que se le entregó es ${partes.join(' más ')}.`;
+  } else if (devolvio) texto = gasto ? 'Lo que se le entregó es lo que gastó más lo que devolvió.' : 'Devolvió todo lo que se le entregó.';
   // Que diga que no queda nada pendiente (también después de «Pagarle»): con estos viáticos nadie le
   // debe a nadie. Solo de estos viáticos: el conductor puede tener otras cuentas en «Caja y deudas».
   if (!anulado) texto += ` Con estos viáticos, ni ${c} le debe plata a la turbo ni la turbo a él.`;
@@ -309,6 +356,10 @@ export interface AccionesViaticos {
   anotar: boolean;
   devolver: boolean;
   pagar: boolean;
+  /** Pasar lo que le queda al siguiente viaje (ya tiene que existir). */
+  pasar: boolean;
+  /** Traer a este viaje lo que le quedó del anterior. */
+  traer: boolean;
   corregirGasto: boolean;
   eliminarGasto: boolean;
   eliminarMovimiento: boolean;
@@ -342,6 +393,8 @@ export function accionesViaticos(r: ViaticosDelViaje, puede: (accion: string) =>
     anotar,
     devolver: crear && cts(r.por_devolver) > 0,
     pagar: crear && cts(r.puesto_de_mas) > 0,
+    pasar: crear && cts(r.por_devolver) > 0 && !!r.siguiente,
+    traer: crear && !!r.anterior && cts(r.anterior.por_devolver) > 0,
     corregirGasto: vivo && puede('editar'),
     eliminarGasto: vivo && puede('eliminar'),
     eliminarMovimiento: vivo && puede('eliminar'),
@@ -369,6 +422,12 @@ export function mensajeEliminarGasto(r: ViaticosDelViaje, g: VehiculoGasto): str
 export function mensajeEliminarMovimiento(r: ViaticosDelViaje, m: ViaticoMovimiento): string {
   const valor = cts(m.valor);
   const x = pesosDeCts(valor);
+  if (esTraspaso(m)) {
+    const despues = despuesDelCambio(cts(r.saldo) + (esDevolucion(m) ? valor : -valor), r);
+    return esDevolucion(m)
+      ? `¿Deshacer el paso de ${x} ${alOtroViaje(m)}? Esa plata vuelve a contar en este viaje y deja de contar en el otro. La caja no cambia. Después, en este viaje: ${despues}.`
+      : `¿Deshacer el paso de ${x} que venían ${delOtroViaje(m)}? Esa plata vuelve a contar en ese viaje y deja de contar en este. La caja no cambia. Después, en este viaje: ${despues}.`;
+  }
   if (esDevolucion(m)) {
     const despues = despuesDelCambio(cts(r.saldo) + valor, r);
     return `¿Eliminar la devolución de ${x} del ${comoFecha(m.fecha)}? La caja de la turbo tendrá ${x} menos desde ese día. Después: ${despues}.`;

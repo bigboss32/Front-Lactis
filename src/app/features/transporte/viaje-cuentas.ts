@@ -113,6 +113,9 @@ export interface ViaticosDelViajeCts {
   entregadoCts: number;
   gastadoCts: number;
   devueltoCts: number;
+  /** La parte de lo entregado que venía de otro viaje y la de lo devuelto que pasó a otro (sin caja). */
+  recibidoCts: number;
+  pasadoCts: number;
   porDevolverCts: number;
   puestoDeMasCts: number;
   /** Tiene algo anotado en «Viáticos del viaje»: entregas, gastos o devoluciones. */
@@ -131,6 +134,8 @@ export function viaticosDelViaje(
     | 'viaticos_entregados'
     | 'viaticos_gastados'
     | 'viaticos_devueltos'
+    | 'viaticos_recibidos'
+    | 'viaticos_pasados'
     | 'viaticos_por_devolver'
     | 'viaticos_puesto_de_mas'
     | 'gastos'
@@ -144,6 +149,8 @@ export function viaticosDelViaje(
     entregadoCts,
     gastadoCts,
     devueltoCts,
+    recibidoCts: cts(v.viaticos_recibidos),
+    pasadoCts: cts(v.viaticos_pasados),
     porDevolverCts: cts(v.viaticos_por_devolver),
     puestoDeMasCts: cts(v.viaticos_puesto_de_mas),
     hay: entregadoCts > 0 || gastadoCts > 0 || devueltoCts > 0,
@@ -199,9 +206,11 @@ export function entradaViaticos(
   const titulo = conductor ? `Viáticos de ${conductor}` : 'Viáticos';
   if (r.hay) {
     const partes: string[] = [];
-    if (r.entregadoCts > 0) partes.push(`se le entregó ${pesosCts(r.entregadoCts)}`);
+    if (r.recibidoCts > 0) partes.push(`traía ${pesosCts(r.recibidoCts)} de otro viaje`);
+    if (r.entregadoCts > r.recibidoCts) partes.push(`se le entregó ${pesosCts(r.entregadoCts - r.recibidoCts)}`);
     if (r.gastadoCts > 0) partes.push(`gastó ${pesosCts(r.gastadoCts)}`);
-    if (r.devueltoCts > 0) partes.push(`devolvió ${pesosCts(r.devueltoCts)}`);
+    if (r.devueltoCts > r.pasadoCts) partes.push(`devolvió ${pesosCts(r.devueltoCts - r.pasadoCts)}`);
+    if (r.pasadoCts > 0) partes.push(`pasó ${pesosCts(r.pasadoCts)} a otro viaje`);
     if (r.porDevolverCts > 0) {
       const p = pesosCts(r.porDevolverCts);
       partes.push(

@@ -845,6 +845,15 @@ export class ViajeDetailPage implements OnInit {
     if (!r || r.gastadoCts <= 0) return null;
     const quien = this.conductor();
     const deLaCaja = r.entregadoCts - r.devueltoCts;
+    if (r.recibidoCts > 0 && deLaCaja > 0) {
+      // Esa plata (o parte) salió de la caja en otro viaje: no se reparte, solo se dice lo que es cierto
+      if (r.puestoDeMasCts <= 0) {
+        return r.entregadoCts > r.recibidoCts
+          ? `Esa plata la tenía ${quien}: una parte se le entregó para este viaje y otra le había sobrado de otro.`
+          : `Esa plata la tenía ${quien}: le había sobrado de otro viaje.`;
+      }
+      return `${pesosCts(deLaCaja)} los tenía ${quien} y ${pesosCts(r.puestoDeMasCts)} los puso de su bolsillo, según lo anotado: la turbo se los debe.`;
+    }
     if (r.puestoDeMasCts <= 0) return `Esa plata salió de la caja cuando se le entregó a ${quien}.`;
     if (deLaCaja <= 0) return `Según lo anotado, la puso ${quien} de su bolsillo: la turbo se la debe.`;
     return (
@@ -871,8 +880,11 @@ export class ViajeDetailPage implements OnInit {
       // Si se le quedó debiendo, no salió de la caja (un servidor viejo no lo dice: salía todo)
       { rotulo: 'Pago al conductor', signo: '−', valor: v.pago_conductor_de_caja ?? v.pago_conductor },
       { rotulo: 'Gastos pagados con la caja', signo: '−', valor: v.gastos_pagados_caja ?? 0 },
-      { rotulo: 'Viáticos entregados', signo: '−', valor: v.viaticos_entregados ?? 0 },
-      { rotulo: 'Viáticos devueltos', signo: '+', valor: v.viaticos_devueltos ?? 0 },
+      // Lo que pasó de un viaje a otro no tocó la caja, pero sí cuenta en lo que deja cada viaje
+      { rotulo: 'Viáticos entregados', signo: '−', valor: (cts(v.viaticos_entregados) - cts(v.viaticos_recibidos)) / 100 },
+      { rotulo: 'Viáticos que venían de otro viaje', signo: '−', valor: v.viaticos_recibidos ?? 0 },
+      { rotulo: 'Viáticos devueltos', signo: '+', valor: (cts(v.viaticos_devueltos) - cts(v.viaticos_pasados)) / 100 },
+      { rotulo: 'Viáticos que pasaron a otro viaje', signo: '+', valor: v.viaticos_pasados ?? 0 },
     ];
     return renglones.filter((r) => cts(r.valor) !== 0);
   });
@@ -888,7 +900,9 @@ export class ViajeDetailPage implements OnInit {
     const quien = this.conductor();
     const notas: string[] = [];
     if (v.estado === 'anulado') {
-      if (r.entregadoCts > 0) {
+      if (r.recibidoCts > 0 || r.pasadoCts > 0) {
+        notas.push('Los viáticos de este viaje siguen contando en sus fechas.');
+      } else if (r.entregadoCts > 0) {
         notas.push('Los viáticos que se le entregaron y devolvió sí pasaron por la caja en sus fechas.');
       }
     } else if (r.porDevolverCts > 0) {
@@ -1224,10 +1238,13 @@ export class ViajeDetailPage implements OnInit {
     // se anula (el ítem del menú sale deshabilitado, con el motivo).
     if (this.motivoNoAnular()) return;
     // Lo entregado y devuelto de viáticos sigue en la caja después de anular: se dice antes.
+    const deViaticos = this.viaticos();
     const viaticos =
-      (this.viaticos()?.entregadoCts ?? 0) > 0
-        ? ' Los viáticos que se le entregaron y devolvió siguen en la caja: fueron plata de verdad.'
-        : '';
+      (deViaticos?.recibidoCts ?? 0) > 0 || (deViaticos?.pasadoCts ?? 0) > 0
+        ? ' Lo anotado en sus viáticos sigue contando en sus fechas y ya no se podrá cambiar.'
+        : (deViaticos?.entregadoCts ?? 0) > 0
+          ? ' Los viáticos que se le entregaron y devolvió siguen en la caja: fueron plata de verdad.'
+          : '';
     this.dialog
       .open(ConfirmDialog, {
         data: {

@@ -29,6 +29,7 @@ import {
   conductorDe,
   cuadresViaticos,
   esDevolucion,
+  esTraspaso,
   etiquetaMovimiento,
   mensajeEliminarGasto,
   mensajeEliminarMovimiento,
@@ -95,6 +96,9 @@ import { ViaticosService } from './viaticos.service';
     .aviso-estado p { margin: 0; }
     .aviso-estado a { color: var(--mat-sys-primary); }
     .aviso-estado mat-icon { flex: none; color: var(--mat-sys-on-surface-variant); }
+    .aviso-traer { flex-wrap: wrap; align-items: center; border-left-color: var(--mat-sys-primary); }
+    .aviso-traer p { flex: 1 1 260px; }
+    .c-tipo a { color: var(--mat-sys-primary); white-space: nowrap; }
     .aviso-cuadre { margin: 8px 0 0; color: var(--mat-sys-error); font-size: 0.82rem; font-weight: 500; }
 
     /* — estado vacío: una tarjeta con la frase y el botón para empezar — */
@@ -117,6 +121,7 @@ import { ViaticosService } from './viaticos.service';
 
     /* — cifras: tres tarjetas y el resultado a todo el ancho — */
     @media (min-width: 701px) { :host .kpi-grid.cifras-viaticos { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 16px; } }
+    @media (min-width: 701px) { :host .kpi-grid.cifras-viaticos.cuatro { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); } }
     .resultado {
       margin: 0 0 16px;
       padding: 18px;
@@ -198,6 +203,7 @@ export class ViaticosViajePage implements OnInit {
   /** Para la plantilla. */
   readonly etiquetaMovimiento = etiquetaMovimiento;
   readonly esDevolucion = esDevolucion;
+  readonly esTraspaso = esTraspaso;
   readonly motivoParaNoEliminar = motivoParaNoEliminar;
 
   readonly conductor = computed(() => {
@@ -232,8 +238,18 @@ export class ViaticosViajePage implements OnInit {
     const r = this.resumen();
     return r ? notaViaticosViejos(r) : null;
   });
-  readonly entregas = computed(() => (this.resumen()?.movimientos ?? []).filter((m) => m.tipo === 'entrega').length);
+  readonly entregas = computed(
+    () => (this.resumen()?.movimientos ?? []).filter((m) => m.tipo === 'entrega' && !esTraspaso(m)).length,
+  );
+  /** Salidas de la lista (devoluciones y lo que pasó a otro viaje): las que suma «Devuelto». */
   readonly hayDevoluciones = computed(() => (this.resumen()?.movimientos ?? []).some(esDevolucion));
+  /** Lo que de verdad volvió a la caja (sin lo que pasó a otro viaje), en centavos. */
+  readonly devueltoALaCajaCts = computed(() => cts(this.resumen()?.devuelto) - cts(this.resumen()?.pasado));
+  readonly hayTraspasos = computed(() => (this.resumen()?.movimientos ?? []).some(esTraspaso));
+  readonly etiquetaDevuelto = computed(() => {
+    if (cts(this.resumen()?.pasado) <= 0) return 'Devuelto';
+    return this.devueltoALaCajaCts() > 0 ? 'Devuelto o pasado a otro viaje' : 'Pasado a otro viaje';
+  });
   /** «Pagarle $ 50.000»: la cifra que el diálogo va a llenar. */
   readonly textoPagar = computed(() => `Pagarle ${pesosDeCts(cts(this.resumen()?.puesto_de_mas))}`);
   readonly textoEntregar = computed(() => (cts(this.resumen()?.entregado) > 0 ? 'Entregar más' : 'Entregar viáticos'));
@@ -315,7 +331,11 @@ export class ViaticosViajePage implements OnInit {
         if (!guardado) return;
         const c = this.conductor() ?? 'el conductor';
         const texto =
-          modo === 'devolucion' ? 'Devolución registrada' : modo === 'pago' ? `Pago a ${c} anotado` : 'Entrega registrada';
+          modo === 'pasar'
+            ? `Pasó al viaje Nº ${r.siguiente?.numero}`
+            : modo === 'traer'
+              ? `Llegó del viaje Nº ${r.anterior?.numero}`
+              : modo === 'devolucion' ? 'Devolución registrada' : modo === 'pago' ? `Pago a ${c} anotado` : 'Entrega registrada';
         this.snackbar.open(texto, 'OK', { duration: 3000 });
         void this.cargar();
       });
@@ -371,12 +391,13 @@ export class ViaticosViajePage implements OnInit {
     // La misma pregunta del servidor: con motivo, el botón ya sale deshabilitado.
     if (!r || motivoParaNoEliminar(m)) return;
     const devolucion = esDevolucion(m);
+    const traspaso = esTraspaso(m);
     this.dialog
       .open(ConfirmDialog, {
         data: {
-          titulo: devolucion ? 'Eliminar devolución' : 'Eliminar entrega de viáticos',
+          titulo: traspaso ? 'Deshacer el paso entre viajes' : devolucion ? 'Eliminar devolución' : 'Eliminar entrega de viáticos',
           mensaje: mensajeEliminarMovimiento(r, m),
-          accion: 'Eliminar',
+          accion: traspaso ? 'Deshacer' : 'Eliminar',
           peligro: true,
         },
       })
@@ -385,7 +406,7 @@ export class ViaticosViajePage implements OnInit {
         if (!confirmado) return;
         try {
           await firstValueFrom(this.servicio.eliminarMovimiento(r.viaje_id, m.id));
-          this.snackbar.open(devolucion ? 'Devolución eliminada' : 'Entrega eliminada', 'OK', { duration: 3000 });
+          this.snackbar.open(traspaso ? 'La plata volvió al viaje de antes' : devolucion ? 'Devolución eliminada' : 'Entrega eliminada', 'OK', { duration: 3000 });
           void this.cargar();
         } catch (err) {
           avisarErrorAlGuardar(this.snackbar, err, 'No fue posible eliminar el movimiento');

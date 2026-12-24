@@ -1565,6 +1565,10 @@ export interface Viaje extends TenantFields {
   viaticos_gastados?: Monto;
   /** Lo que el conductor devolvió a la caja. */
   viaticos_devueltos?: Monto;
+  /** La parte de `viaticos_entregados` que venía de lo que sobró de otro viaje (no salió de la caja). */
+  viaticos_recibidos?: Monto;
+  /** La parte de `viaticos_devueltos` que pasó a otro viaje (no volvió a la caja). */
+  viaticos_pasados?: Monto;
   /** entregados - gastados - devueltos (con signo). */
   viaticos_saldo?: Monto;
   /** Lo que el conductor tiene sin gastar, según lo anotado (si el saldo es > 0; si no, 0). */
@@ -2075,6 +2079,29 @@ export interface ViaticoMovimiento extends TenantFields {
    * muestra este texto (visible, no solo en un tooltip). Las respuestas de POST lo traen en null.
    */
   motivo_para_no_eliminar?: string | null;
+  /** Si no es null, esta plata pasó de un viaje a otro: ni salió de la caja ni volvió. */
+  traspaso_id?: string | null;
+  /** El OTRO viaje del traspaso (solo en GET .../viaticos). */
+  traspaso_viaje_id?: string | null;
+  traspaso_viaje_numero?: number | null;
+}
+
+/** Cuerpo de POST .../viaticos/traspasos: pasar lo que sobró del viaje de la ruta a otro posterior. */
+export interface ViaticoTraspasoPayload extends ViaticoMovimientoPayload {
+  destino_viaje_id: string;
+}
+
+/** El otro viaje al que se pueden pasar los viáticos que sobraron, o del que se pueden traer. */
+export interface ViajeParaTraspaso {
+  viaje_id: string;
+  numero: number;
+  origen: string;
+  destino: string;
+  fecha_salida: string;
+  /** Lo que el conductor tiene sin gastar de ESE viaje. */
+  por_devolver: Monto;
+  /** Un día en que el servidor acepta pasar todo lo que sobró. */
+  fecha_sugerida: string;
 }
 
 /** Cuerpo de POST .../viaticos/entregas y .../viaticos/devoluciones (el tipo lo da la ruta). */
@@ -2145,6 +2172,13 @@ export interface ViaticosDelViaje {
    * son 0.
    */
   viaticos_como_gasto_normal: Monto;
+  /** Parte de `entregado` que venía de otro viaje, y parte de `devuelto` que se fue para otro. */
+  recibido?: Monto;
+  pasado?: Monto;
+  /** El siguiente viaje del mismo conductor en la misma turbo; null si todavía no existe. */
+  siguiente?: ViajeParaTraspaso | null;
+  /** El viaje anterior más reciente en que le quedó plata; null si no hay. */
+  anterior?: ViajeParaTraspaso | null;
 }
 
 // ----------------------------------------------------------------------------- Telegram

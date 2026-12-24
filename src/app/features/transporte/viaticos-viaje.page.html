@@ -46,7 +46,7 @@
         <p>
           Viaje anulado: sus viáticos ya no se modifican.
           @if (r.movimientos.length > 0) {
-            {{ hayDevoluciones() ? 'Las entregas y las devoluciones sí pasaron por la caja en sus fechas.' : 'Las entregas sí salieron de la caja en sus fechas.' }}
+            {{ hayTraspasos() ? 'Lo que está anotado aquí sigue contando en sus fechas.' : hayDevoluciones() ? 'Las entregas y las devoluciones sí pasaron por la caja en sus fechas.' : 'Las entregas sí salieron de la caja en sus fechas.' }}
           }
         </p>
       </div>
@@ -57,6 +57,21 @@
           Este viaje no tiene conductor: para entregar, anotar gastos o registrar devoluciones, escriba primero
           quién maneja en «Editar viaje». <a [routerLink]="['/transporte/viajes', id()]">Volver al viaje</a>
         </p>
+      </div>
+    }
+
+    @if (a.traer && r.anterior; as ant) {
+      <!-- Lo que le quedó del viaje anterior: se ofrece aquí, en el viaje nuevo, porque al terminar el
+           otro este todavía no existía. -->
+      <div class="aviso-estado aviso-traer" role="status">
+        <mat-icon aria-hidden="true">move_down</mat-icon>
+        <p>
+          Según lo anotado, a {{ conductor() }} le quedaron {{ ant.por_devolver | money: true }} de los viáticos
+          del <a [routerLink]="['/transporte/viajes', ant.viaje_id, 'viaticos']">viaje Nº {{ ant.numero }}</a>.
+        </p>
+        <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="abrirMovimiento('traer')">
+          Traer a este viaje
+        </button>
       </div>
     }
 
@@ -81,12 +96,15 @@
       }
     } @else {
       <!-- ------------------------------------------------------------- cifras -->
-      <div class="kpi-grid cifras-viaticos">
+      <div class="kpi-grid cifras-viaticos" [class.cuatro]="devueltoALaCajaCts() > 0 && positivo(r.pasado)">
         <mat-card class="total-card">
           <p class="titulo">Se le entregó</p>
           <p class="valor">{{ r.entregado | money: true }}</p>
           @if (entregas() > 1) {
             <p class="sub">{{ entregas() }} entregas</p>
+          }
+          @if (positivo(r.recibido)) {
+            <p class="sub">{{ r.recibido | money: true }} venían de otro viaje</p>
           }
         </mat-card>
         <mat-card class="total-card">
@@ -97,10 +115,16 @@
           }
         </mat-card>
         <!-- «Devolvió» en $ 0 no dice nada: solo sale si devolvió algo (o si la lista trae devoluciones). -->
-        @if (positivo(r.devuelto) || hayDevoluciones()) {
+        @if (devueltoALaCajaCts() > 0 || (hayDevoluciones() && !positivo(r.pasado))) {
           <mat-card class="total-card">
             <p class="titulo">Devolvió</p>
-            <p class="valor">{{ r.devuelto | money: true }}</p>
+            <p class="valor">{{ pesos(devueltoALaCajaCts()) | money: true }}</p>
+          </mat-card>
+        }
+        @if (positivo(r.pasado)) {
+          <mat-card class="total-card">
+            <p class="titulo">Pasó a otro viaje</p>
+            <p class="valor">{{ r.pasado | money: true }}</p>
           </mat-card>
         }
       </div>
@@ -120,6 +144,11 @@
               <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="abrirMovimiento('devolucion')">
                 <mat-icon>undo</mat-icon> Registrar devolución
               </button>
+              @if (a.pasar) {
+                <button mat-stroked-button type="button" *hasPermission="'transporte:crear'" (click)="abrirMovimiento('pasar')">
+                  <mat-icon>move_down</mat-icon> Pasar al viaje Nº {{ r.siguiente?.numero }}
+                </button>
+              }
             } @else {
               <button
                 mat-stroked-button
@@ -282,7 +311,13 @@
 
               <ng-container matColumnDef="tipo">
                 <th mat-header-cell *matHeaderCellDef class="c-tipo">Qué fue</th>
-                <td mat-cell *matCellDef="let m" class="c-tipo f-titulo">{{ etiquetaMovimiento(m) }}</td>
+                <td mat-cell *matCellDef="let m" class="c-tipo f-titulo">
+                  @if (m.traspaso_viaje_id) {
+                    <a [routerLink]="['/transporte/viajes', m.traspaso_viaje_id, 'viaticos']">{{ etiquetaMovimiento(m) }}</a>
+                  } @else {
+                    {{ etiquetaMovimiento(m) }}
+                  }
+                </td>
               </ng-container>
 
               <!-- La nota y, si el servidor no deja borrarlo, el porqué A LA VISTA (en el celular no
@@ -322,8 +357,8 @@
                       *hasPermission="'transporte:eliminar'"
                       [disabled]="!!motivoParaNoEliminar(m)"
                       [attr.aria-describedby]="motivoParaNoEliminar(m) ? 'motivo-' + m.id : null"
-                      [matTooltip]="motivoParaNoEliminar(m) ?? 'Eliminar'"
-                      [attr.aria-label]="(esDevolucion(m) ? 'Eliminar la devolución de ' : 'Eliminar la entrega de ') + (m.valor | money: true)"
+                      [matTooltip]="motivoParaNoEliminar(m) ?? (esTraspaso(m) ? 'Deshacer' : 'Eliminar')"
+                      [attr.aria-label]="(esTraspaso(m) ? 'Deshacer el paso entre viajes de ' : esDevolucion(m) ? 'Eliminar la devolución de ' : 'Eliminar la entrega de ') + (m.valor | money: true)"
                       (click)="eliminarMovimiento(m)"
                     >
                       <mat-icon>delete</mat-icon>
@@ -340,7 +375,7 @@
                 <td mat-footer-cell *matFooterCellDef class="num c-num">{{ pesos(c.sumaEntregasCts) | money: true }}</td>
               </ng-container>
               <ng-container matColumnDef="pieDevEtq">
-                <td mat-footer-cell *matFooterCellDef [attr.colspan]="3">Devuelto</td>
+                <td mat-footer-cell *matFooterCellDef [attr.colspan]="3">{{ etiquetaDevuelto() }}</td>
               </ng-container>
               <ng-container matColumnDef="pieDevValor">
                 <td mat-footer-cell *matFooterCellDef class="num c-num">{{ pesos(c.sumaDevolucionesCts) | money: true }}</td>
@@ -371,6 +406,7 @@
       <p>Al salir, la caja de la turbo le entrega al conductor una plata para viáticos. Esa plata sale de la caja el día que se le entrega.</p>
       <p>Cada gasto que él haga con ella (almuerzo, hotel, parqueadero…) se anota aquí y cuenta como gasto del viaje: baja la utilidad. Todo lo que se paga con los viáticos sale como «Viáticos» en el resumen, aunque sea un parqueadero.</p>
       <p>Si le sobra, la devuelve y vuelve a entrar a la caja. Si gastó más de lo que se le entregó, lo que puso de su bolsillo la turbo se lo debe, y se le paga con «Pagarle»: es una entrega más, que sale de la caja.</p>
+      <p>Si lo que le sobró lo va a usar en su siguiente viaje, no hay que devolverlo y volverlo a entregar: se pasa a ese viaje y la caja no cambia.</p>
       <p>Con el viaje finalizado se puede seguir anotando todo, porque el conductor suele rendir cuentas al volver. Un viaje anulado ya no se modifica.</p>
     </details>
 

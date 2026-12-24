@@ -909,8 +909,11 @@ export class ViajeListPage implements OnInit {
     const mensaje =
       viaje.estado === 'anulado'
         ? `El viaje Nº ${viaje.numero} está anulado, pero a ${quien} se le entregaron ` +
-          `${pesosExactos(aNumero(viaje.viaticos_entregados))} de viáticos y los devolvió: esa plata sí ` +
-          'pasó por la caja en sus fechas. Por eso el viaje no se puede eliminar: la caja dejaría de mostrarla.'
+          `${pesosExactos(aNumero(viaje.viaticos_entregados))} de viáticos` +
+          (centavos(aNumero(viaje.viaticos_pasados)) > 0
+            ? ` y ${pesosExactos(aNumero(viaje.viaticos_pasados))} pasaron a otro viaje: es plata que de verdad se movió. `
+            : ' y los devolvió: esa plata sí pasó por la caja en sus fechas. ') +
+          'Por eso el viaje no se puede eliminar: la caja dejaría de mostrarla.'
         : `El viaje Nº ${viaje.numero} tiene viáticos anotados (entregas, gastos o devoluciones): es plata ` +
           'que de verdad se movió. Para eliminar el viaje, elimine primero sus viáticos en «Viáticos del viaje».';
     this.dialog

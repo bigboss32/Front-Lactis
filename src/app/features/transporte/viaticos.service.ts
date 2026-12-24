@@ -9,6 +9,7 @@ import {
   ViaticoMovimiento,
   ViaticoMovimientoPayload,
   ViaticosDelViaje,
+  ViaticoTraspasoPayload,
 } from '../../core/models';
 
 /**
@@ -45,7 +46,12 @@ export class ViaticosService {
     return this.api.post<ViaticoMovimiento>(`${this.base(viajeId)}/devoluciones`, payload);
   }
 
-  /** Elimina una entrega o una devolución (el servidor puede negarse: ver `motivo_para_no_eliminar`). */
+  /** Lo que sobró de `viajeId` pasa a otro viaje posterior del mismo conductor (la caja no cambia). */
+  traspasar(viajeId: string, payload: ViaticoTraspasoPayload): Observable<ViaticoMovimiento> {
+    return this.api.post<ViaticoMovimiento>(`${this.base(viajeId)}/traspasos`, payload);
+  }
+
+  /** Elimina una entrega o una devolución; un traspaso se elimina en los dos viajes (el servidor puede negarse: ver `motivo_para_no_eliminar`). */
   eliminarMovimiento(viajeId: string, movimientoId: string): Observable<void> {
     return this.api.delete(`${this.base(viajeId)}/movimientos/${movimientoId}`);
   }

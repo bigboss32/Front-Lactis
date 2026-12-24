@@ -25,8 +25,10 @@ import { ViaticosService } from './viaticos.service';
  * - pago: «Pagarle» lo que puso de su bolsillo. Para el servidor es UNA ENTREGA MÁS (primero
  *   cubre lo que él puso), con la nota «Se le pagó lo que puso de su bolsillo».
  * - devolucion: el conductor devolvió lo que le quedaba (vuelve a la caja ese día).
+ * - pasar: lo que le queda de este viaje pasa al siguiente. La caja no cambia.
+ * - traer: lo mismo, visto desde el viaje nuevo: trae lo que le quedó del anterior.
  */
-export type ModoMovimientoViatico = 'entrega' | 'pago' | 'devolucion';
+export type ModoMovimientoViatico = 'entrega' | 'pago' | 'devolucion' | 'pasar' | 'traer';
 
 export interface ViaticosMovimientoData {
   modo: ModoMovimientoViatico;
@@ -188,10 +190,19 @@ export class ViaticosMovimientoDialog {
   private readonly conductor = conductorDe(this.r) ?? 'el conductor';
   private readonly porDevolverCts = cts(this.r.por_devolver);
   private readonly puestoCts = cts(this.r.puesto_de_mas);
+  /** El otro viaje de un traspaso (null en los demás modos). */
+  private readonly otro =
+    (this.data.modo === 'pasar' ? this.r.siguiente : this.data.modo === 'traer' ? this.r.anterior : null) ?? null;
+  /** Lo que se puede pasar: lo que le queda en el viaje de donde sale. */
+  private readonly porPasarCts = this.data.modo === 'traer' ? cts(this.otro?.por_devolver) : this.porDevolverCts;
 
   /** El tope del valor, en pesos (null = sin tope: una entrega puede ser de cualquier valor). */
   private readonly tope: number | null =
-    this.data.modo === 'devolucion' ? this.porDevolverCts / 100 : this.data.modo === 'pago' ? this.puestoCts / 100 : null;
+    this.data.modo === 'devolucion'
+      ? this.porDevolverCts / 100
+      : this.otro
+        ? this.porPasarCts / 100
+        : this.data.modo === 'pago' ? this.puestoCts / 100 : null;
 
   readonly titulo: string;
   readonly textos: string[];
@@ -221,8 +232,8 @@ export class ViaticosMovimientoDialog {
     const valor = Number(this.valor());
     if (!Number.isFinite(valor) || valor <= 0) return null;
     const v = Math.round(valor * 100);
-    const saldo = cts(this.r.saldo) + (this.data.modo === 'devolucion' ? -v : v);
-    return `Después: ${despuesDelCambio(saldo, this.r)}.`;
+    const saldo = cts(this.r.saldo) + (this.data.modo === 'devolucion' || this.data.modo === 'pasar' ? -v : v);
+    return `Después${this.otro ? ', en este viaje' : ''}: ${despuesDelCambio(saldo, this.r)}.`;
   });
 
   /**
@@ -267,6 +278,21 @@ export class ViaticosMovimientoDialog {
       this.textoGuardando = 'Registrando…';
       this.errorValor = 'Escriba cuánto devolvió';
       this.errorTope = `No puede ser más de lo que le queda (${pesosDeCts(this.porDevolverCts)})`;
+    } else if (this.otro) {
+      const n = this.otro.numero;
+      const x = pesosDeCts(this.porPasarCts);
+      const pasar = this.data.modo === 'pasar';
+      this.titulo = pasar ? `Pasar lo que sobró al viaje Nº ${n}` : `Traer lo que sobró del viaje Nº ${n}`;
+      this.textos = [
+        pasar
+          ? `Según lo anotado, a ${c} le quedan ${x} de los viáticos de este viaje.`
+          : `Según lo anotado, a ${c} le quedaron ${x} de los viáticos del viaje Nº ${n}.`,
+        `Sigue teniendo la plata, pero cuenta en los viáticos ${pasar ? `del viaje Nº ${n}` : 'de este viaje'}. La caja de la turbo no cambia.`,
+      ];
+      this.textoBoton = pasar ? `Pasar al viaje Nº ${n}` : 'Traer a este viaje';
+      this.textoGuardando = 'Pasando…';
+      this.errorValor = 'Escriba cuánto pasa de un viaje al otro';
+      this.errorTope = `No puede ser más de lo que ${pasar ? 'le queda' : 'le quedó'} (${x})`;
     } else if (this.data.modo === 'pago') {
       this.titulo = `Pagarle a ${c} lo que puso de su bolsillo`;
       this.textos = [
@@ -312,7 +338,7 @@ export class ViaticosMovimientoDialog {
 
     protegerCambios(this.dialogRef, () => this.form, { ocupado: () => this.guardando() });
 
-    if (this.data.modo !== 'devolucion') void this.consultarCaja();
+    if (this.data.modo !== 'devolucion' && !this.otro) void this.consultarCaja();
   }
 
   private async consultarCaja(): Promise<void> {
@@ -325,7 +351,10 @@ export class ViaticosMovimientoDialog {
   }
 
   private fechaInicial(): Date {
-    const iso = this.data.modo === 'entrega' ? fechaInicialEntrega(this.data.resumen, dateToIso(hoyDate())) : null;
+    const iso =
+      this.data.modo === 'entrega'
+        ? fechaInicialEntrega(this.data.resumen, dateToIso(hoyDate())!)
+        : (this.otro?.fecha_sugerida ?? null);
     return (iso && isoToDate(iso)) || hoyDate();
   }
 
@@ -344,10 +373,15 @@ export class ViaticosMovimientoDialog {
         valor: Number(v.valor),
         concepto: v.concepto.trim() || null,
       };
+      const otro = this.otro;
+      const [sale, llega] =
+        this.data.modo === 'traer' ? [otro?.viaje_id, this.r.viaje_id] : [this.r.viaje_id, otro?.viaje_id];
       const peticion: Observable<ViaticoMovimiento> =
         this.data.modo === 'devolucion'
           ? this.servicio.devolver(this.r.viaje_id, cuerpo)
-          : this.servicio.entregar(this.r.viaje_id, cuerpo);
+          : sale && llega
+            ? this.servicio.traspasar(sale, { ...cuerpo, destino_viaje_id: llega })
+            : this.servicio.entregar(this.r.viaje_id, cuerpo);
       const guardado = await firstValueFrom(peticion);
       this.dialogRef.close(guardado);
     } catch (err) {
@@ -356,7 +390,9 @@ export class ViaticosMovimientoDialog {
           ? 'No fue posible registrar la devolución'
           : this.data.modo === 'pago'
             ? 'No fue posible registrar el pago'
-            : 'No fue posible registrar la entrega';
+            : this.otro
+              ? 'No fue posible pasar la plata al otro viaje'
+              : 'No fue posible registrar la entrega';
       avisarErrorAlGuardar(this.snackbar, err, respaldo);
     } finally {
       this.guardando.set(false);
