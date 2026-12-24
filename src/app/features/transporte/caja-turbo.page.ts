@@ -28,6 +28,7 @@ import {
   GranularidadCaja,
   Monto,
   MovimientoTurbo,
+  PuntoCajaTurbo,
   TipoMovimientoLeido,
   TipoMovimientoTurbo,
   Vehiculo,
@@ -87,6 +88,17 @@ import { VehiculosService } from './vehiculos.service';
 function primerDiaDelMes(): Date {
   const hoy = hoyDate();
   return new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+}
+
+/** Cuántos años atrás busca «Todo el historial» (el servidor no acepta rangos de más de 20). */
+const ANIOS_DE_HISTORIAL = 19;
+
+/** ¿En ese tramo se movió la caja, hubo un egreso (aunque no saliera de la caja) o se debía algo? */
+function tramoConRegistros(p: PuntoCajaTurbo): boolean {
+  return (
+    [p.entradas, p.salidas, p.saldo, p.deuda].some((monto) => Number(monto) !== 0) ||
+    Object.keys(p.egresos_por_rubro).length > 0
+  );
 }
 
 const TRAMO: Record<GranularidadCaja, string> = {
@@ -192,10 +204,16 @@ const COLUMNAS_MOVIMIENTOS = [
           </mat-form-field>
         }
         <app-rango-de-fechas [desde]="desde" [hasta]="hasta" />
-        <app-rango-fechas-rapido [desde]="desde" [hasta]="hasta" />
+        <app-rango-fechas-rapido
+          [desde]="desde"
+          [hasta]="hasta"
+          [conHistorial]="true"
+          [buscandoHistorial]="buscandoHistorial()"
+          (historial)="verTodoElHistorial()"
+        />
       </div>
 
-      @if (cargando()) {
+      @if (cargando() || buscandoHistorial()) {
         <mat-progress-bar mode="indeterminate" class="barra-carga" />
       }
 
@@ -1280,6 +1298,8 @@ export class CajaTurboPage implements OnInit {
 
   readonly caja = signal<CajaTurbo | null>(null);
   readonly cargando = signal(false);
+  /** Mientras se averigua desde cuándo hay algo anotado (ver verTodoElHistorial). */
+  readonly buscandoHistorial = signal(false);
   /**
    * Mensaje de la consulta fallida. Mientras esté puesto NO se pintan cifras: unas viejas sobre
    * un fallo de red se leerían como las del rango recién pedido.
@@ -1540,6 +1560,44 @@ export class CajaTurboPage implements OnInit {
     this.pagina.set(1);
     void this.cargar();
     void this.cargarMovimientos();
+  }
+
+  /**
+   * «Todo el historial»: del mes del primer registro hasta hoy. La fecha inicial se le pregunta al
+   * servidor (la serie por meses de los últimos años) en vez de poner una muy vieja, que dejaría las
+   * gráficas con años de meses vacíos. Se busca en todos los vehículos: así, si después se cambia el
+   * vehículo, las fechas siguen abarcando todo.
+   */
+  async verTodoElHistorial(): Promise<void> {
+    if (this.buscandoHistorial()) return;
+    const turno = this.turnoCaja;
+    const hoy = hoyDate();
+    const desdeMuyAtras = new Date(hoy.getFullYear() - ANIOS_DE_HISTORIAL, 0, 1);
+    this.buscandoHistorial.set(true);
+    try {
+      const datos = await firstValueFrom(
+        this.servicio.caja(dateToIso(desdeMuyAtras)!, dateToIso(hoy)!, null),
+      );
+      // Mientras tanto se cambiaron las fechas o el vehículo: manda lo último que se eligió.
+      if (turno !== this.turnoCaja) return;
+      const primero = datos.serie.find(tramoConRegistros);
+      if (!primero) {
+        this.snackbar.open('Todavía no hay nada anotado hasta hoy.', 'OK', { duration: 4000 });
+        return;
+      }
+      // «Hasta» primero, para no pasar por un rango al revés.
+      this.hasta.setValue(hoy);
+      this.desde.setValue(isoToDate(primero.periodo));
+    } catch (err) {
+      if (turno !== this.turnoCaja) return;
+      this.snackbar.open(
+        detalleDeError(err, 'No se pudo traer todo el historial. Revise la conexión e intente de nuevo.'),
+        'OK',
+        { duration: 6000 },
+      );
+    } finally {
+      this.buscandoHistorial.set(false);
+    }
   }
 
   recargarMovimientos(): void {

@@ -1493,6 +1493,68 @@ describe('CajaTurboPage', () => {
     expect(componente.cargando()).toBeFalse();
   });
 
+  describe('«Todo el historial»', () => {
+    const VACIO: PuntoCajaTurbo = {
+      periodo: '2025-09-01', entradas: '0', salidas: '0.00', saldo: '0', deuda: '0', egresos_por_rubro: {},
+    };
+    const pulsar = async (): Promise<void> => {
+      const boton = (
+        Array.from(fixture.nativeElement.querySelectorAll('app-rango-fechas-rapido button')) as HTMLElement[]
+      ).find((b) => limpio(b.textContent) === 'Todo el historial');
+      expect(boton).toBeDefined();
+      boton!.click();
+      await estabilizar();
+    };
+
+    it('pone las fechas del mes del primer registro hasta hoy y recarga cifras y lista', async () => {
+      await armar();
+      componente.hasta.setValue(new Date(2026, 2, 31));
+      servicio.respuestaCaja = of(
+        cajaCon([], {
+          serie: [
+            VACIO,
+            // Un gasto que puso otro: no movió la caja, pero ya es historial.
+            { ...VACIO, periodo: '2025-10-01', egresos_por_rubro: { combustible: '20000' } },
+            { ...VACIO, periodo: '2025-11-01', entradas: '5000' },
+          ],
+        }),
+      );
+      await pulsar();
+      const hoy = dateToIso(hoyDate());
+      expect(dateToIso(componente.desde.value)).toBe('2025-10-01');
+      expect(dateToIso(componente.hasta.value)).toBe(hoy);
+      expect(servicio.caja.calls.mostRecent().args).toEqual(['2025-10-01', hoy, null]);
+      expect(servicio.movimientos.calls.mostRecent().args[0]).toEqual(
+        jasmine.objectContaining({ desde: '2025-10-01', hasta: hoy }),
+      );
+    });
+
+    it('sin nada anotado, o si falla la red, no toca las fechas y lo dice', async () => {
+      await armar();
+      const antes = dateToIso(componente.desde.value);
+      servicio.respuestaCaja = of(cajaCon([], { serie: [VACIO] }));
+      await pulsar();
+      expect(avisar.calls.mostRecent().args[0]).toContain('Todavía no hay nada anotado');
+      servicio.respuestaCaja = throwError(() => new HttpErrorResponse({ status: 0 }));
+      await pulsar();
+      expect(avisar).toHaveBeenCalledTimes(2);
+      expect(dateToIso(componente.desde.value)).toBe(antes);
+      expect(componente.buscandoHistorial()).toBeFalse();
+    });
+
+    it('si mientras busca se cambian las fechas, manda lo último que se eligió', async () => {
+      await armar();
+      const lenta = new Subject<CajaTurbo>();
+      servicio.respuestaCaja = lenta;
+      await pulsar();
+      servicio.respuestaCaja = of(CAJA);
+      componente.desde.setValue(new Date(2026, 1, 5));
+      lenta.next(CAJA);
+      await estabilizar();
+      expect(dateToIso(componente.desde.value)).toBe('2026-02-05');
+    });
+  });
+
   it('con un rango de fechas que no sirve no consulta ni deja cifras viejas', async () => {
     await armar();
     expect(componente.caja()).not.toBeNull();

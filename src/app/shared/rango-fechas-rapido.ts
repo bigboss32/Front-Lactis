@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { Component, input, output } from '@angular/core';
 import { FormControl } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 
@@ -29,6 +29,8 @@ export function rangoRapido(rango: RangoRapido, hoy: Date = new Date()): { desde
  * Chips para fijar rápido el rango de fechas de un listado/reporte.
  * Uso: <app-rango-fechas-rapido [desde]="desde" [hasta]="hasta" />
  * (desde/hasta son los mismos FormControl<Date|null> de la pantalla).
+ * Con [conHistorial]="true" sale además «Todo el historial»: la pantalla recibe (historial) y pone
+ * ella las fechas, porque solo ella sabe desde cuándo hay algo anotado.
  */
 @Component({
   selector: 'app-rango-fechas-rapido',
@@ -40,6 +42,11 @@ export function rangoRapido(rango: RangoRapido, hoy: Date = new Date()): { desde
       <button mat-stroked-button type="button" (click)="aplicar('quincena')">Esta quincena</button>
       <button mat-stroked-button type="button" (click)="aplicar('mes')">Este mes</button>
       <button mat-stroked-button type="button" (click)="aplicar('mesPasado')">Mes pasado</button>
+      @if (conHistorial()) {
+        <button mat-stroked-button type="button" [disabled]="buscandoHistorial()" (click)="historial.emit()">
+          Todo el historial
+        </button>
+      }
     </div>
   `,
   styles: `
@@ -65,6 +72,9 @@ export function rangoRapido(rango: RangoRapido, hoy: Date = new Date()): { desde
 export class RangoFechasRapido {
   readonly desde = input.required<FormControl<Date | null>>();
   readonly hasta = input.required<FormControl<Date | null>>();
+  readonly conHistorial = input(false);
+  readonly buscandoHistorial = input(false);
+  readonly historial = output<void>();
 
   aplicar(rango: RangoRapido): void {
     const { desde, hasta } = rangoRapido(rango);
