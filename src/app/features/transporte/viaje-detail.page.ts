@@ -208,7 +208,7 @@ function hayTexto(valor: string | null | undefined): boolean {
       align-items: center;
       gap: 4px;
 
-      mat-icon { font-size: 16px; width: 16px; height: 16px; color: var(--mat-sys-on-surface-variant); }
+      mat-icon { flex: none; font-size: 16px; width: 16px; height: 16px; color: var(--mat-sys-on-surface-variant); }
     }
     .mat-mdc-footer-cell { font-weight: 600; }
 
@@ -372,6 +372,8 @@ function hayTexto(valor: string | null | undefined): boolean {
       color: var(--mat-sys-on-surface-variant);
     }
 
+    .hueco-menu { display: none; }
+
     /* Columnas de la derecha con ancho fijo: la columna Valor de la ida queda encima de la del regreso.
        Solo fuera del celular: en las fichas un «width» rompería la rejilla.
        Medido: «Abonar» + ⋮ ocupan ~182 px con el relleno de la celda; con menos, la tabla que tiene
@@ -398,6 +400,19 @@ function hayTexto(valor: string | null | undefined): boolean {
       :host .fletes td.col-acciones button { vertical-align: middle; }
       :host .fletes .btn-abonar { min-width: 0; padding: 0 12px; }
       :host .fletes .btn-abonar mat-icon { display: none; }
+      /* El sitio del ⋮ (40 px, como el botón) en las filas que no lo tienen. */
+      :host .fletes .hueco-menu { display: inline-block; width: 40px; }
+      :host .fletes th.c-estado, :host .fletes td.c-estado { text-align: center; }
+      :host .fletes .cliente-directorio { vertical-align: middle; }
+      /* Con la tarjeta ancha, lo que sobra se reparte entre todas las columnas en vez de irse entero
+         a «Qué lleva» (quedaba un hueco grande en la mitad). En porcentajes, para que la ida y el
+         regreso sigan alineados. */
+      :host .fletes .zona-tabla { container-type: inline-size; }
+      @container (min-width: 1100px) {
+        :host .fletes th.c-cliente, :host .fletes td.c-cliente { width: 18%; }
+        :host .fletes th.c-num, :host .fletes td.c-num { width: 13%; }
+        :host .fletes th.c-estado, :host .fletes td.c-estado { width: 12%; padding-left: 8px; }
+      }
       /* El pie de gastos («+ $ 200.000», «= $ 556.000») no se parte en dos renglones. */
       :host .gastos td.mat-mdc-footer-cell.num { white-space: nowrap; }
     }

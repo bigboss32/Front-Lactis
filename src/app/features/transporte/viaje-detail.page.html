@@ -350,6 +350,9 @@
                     >
                       <mat-icon>more_vert</mat-icon>
                     </button>
+                  } @else if (a.abonar) {
+                    <!-- Sin menú se guarda su sitio: así todos los «Abonar» quedan uno debajo del otro. -->
+                    <span class="hueco-menu" aria-hidden="true"></span>
                   }
                 </td>
                 <td mat-footer-cell *matFooterCellDef class="col-acciones"></td>
